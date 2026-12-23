@@ -1545,7 +1545,7 @@ pub(crate) mod tests {
         let listing = fs.dirs.get_mut(&root).unwrap();
         listing.push(test_fs::dir(".a", 0));
         let changes = Changes {
-            folders: [root].into(),
+            paths: [root.join(".a")].into(),
             ..Changes::default()
         };
         flow_for_event(app, AppEvent::Changed(changes), &fs);

@@ -68,11 +68,12 @@ impl ShownTouches<'_> {
     /// a closed folder, those on everything inside it too.
     pub fn on_row(&self, node: &Node, path: &Path) -> impl Iterator<Item = &Touch> {
         let is_closed_folder = matches!(node.kind(), NodeKind::Dir) && !node.is_expanded();
+        let own = self.rows.get(path).filter(|_| !is_closed_folder);
+        let inside = is_closed_folder.then(|| in_root(self.rows, path));
 
-        // The path itself sorts first.
-        in_root(self.rows, path)
-            .take_while(move |(touched, _)| is_closed_folder || *touched == path)
-            .flat_map(|(_, row)| row)
+        own.into_iter()
+            .chain(inside.into_iter().flatten().map(|(_, row)| row))
+            .flatten()
             .filter(|touch| self.shows(touch))
     }
 
@@ -89,10 +90,19 @@ impl ShownTouches<'_> {
 
     /// Whether the call behind `touch` was denied, so its row flashes instead of shimmering.
     pub fn is_denied(&self, touch: &Touch) -> bool {
-        self.feed
-            .iter()
-            .rfind(|line| line.call_id == touch.call_id)
+        self.line(touch)
             .is_some_and(|line| matches!(line.outcome, Outcome::Denied { .. }))
+    }
+
+    /// Whether the call behind `touch` searched, so it names no one file.
+    pub(super) fn is_search(&self, touch: &Touch) -> bool {
+        self.line(touch)
+            .is_some_and(|line| line.kind == Kind::Search)
+    }
+
+    /// The line of the call behind `touch`, while the feed holds it.
+    fn line(&self, touch: &Touch) -> Option<&FeedLine> {
+        self.feed.iter().rfind(|line| line.call_id == touch.call_id)
     }
 
     /// Whether a call other than `touch`'s changed the file at `path` after `since`.

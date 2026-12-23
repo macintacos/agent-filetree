@@ -9,7 +9,7 @@ use agent_filetree::claude::{self, context::ContextFile};
 use agent_filetree::commits;
 use agent_filetree::corners::Corners;
 use agent_filetree::follow::Followed;
-use agent_filetree::git_status::GitReader;
+use agent_filetree::git_status::{Attention, GitReader};
 use agent_filetree::grep::{Grepper, Progress};
 use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
@@ -27,7 +27,9 @@ use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::{self, Event};
 use crossterm::style::Print;
-use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, window_size};
+use crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, WindowSize, window_size,
+};
 use crossterm::{execute, queue};
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
@@ -42,7 +44,7 @@ use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_m
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
-const PARENT_POLL: Duration = Duration::from_millis(500);
+const PARENT_POLL: Duration = Duration::from_secs(2);
 /// How often a pane without the focus asks for the terminal's colours, which can change with the
 /// system's appearance at any moment.
 const COLOUR_POLL: Duration = Duration::from_secs(5);
@@ -117,7 +119,7 @@ impl Workers {
 
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
     /// queues the git read and opens the guards a re-root asked for. Returns whether the tree moved.
-    fn start_turn(&self, app: &mut App) -> bool {
+    fn start_turn(&mut self, app: &mut App) -> bool {
         let has_moved = app.make_agent_move(SystemTime::now(), &RealFs);
         self.submit_git(app);
         self.submit_guards(app);
@@ -125,11 +127,23 @@ impl Workers {
         has_moved
     }
 
-    /// Queues the git read `app` asked for. Outside `submit`, which runs only before a draw,
-    /// because a request changes nothing on screen until its read arrives.
-    fn submit_git(&self, app: &mut App) {
+    /// Queues the git read `app` asked for, or, after an agent's call, only makes sure of a poll
+    /// when the watcher reports each file the call changed. Outside `submit`, which runs only
+    /// before a draw, because a request changes nothing on screen until its read arrives.
+    fn submit_git(&mut self, app: &mut App) {
+        let is_watched = self.watcher.sees_work_tree();
+        self.git.attend(Attention {
+            is_focused: !app.is_focus_elsewhere(),
+            is_watched,
+        });
+
+        let is_change_expected = app.take_expected_git_change();
         if let Some(root) = app.take_git_request() {
             self.git.submit(root);
+        } else if is_change_expected && is_watched {
+            self.git.expect_change();
+        } else if is_change_expected {
+            self.git.submit(app.root().to_path_buf());
         }
     }
 
@@ -169,6 +183,8 @@ pub async fn run(
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut colour_tick = interval(COLOUR_POLL);
     colour_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    // Kept between resizes, because asking for it opens the terminal's device.
+    let mut window = window_size().ok();
     let mut title = String::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
@@ -180,7 +196,8 @@ pub async fn run(
             drawn_at = SystemTime::now();
             app.advance(drawn_at, &RealFs);
             workers.submit(app);
-            match draw(terminal, app, corners.as_deref_mut(), drawn_at) {
+            let corners = corners.as_deref_mut().zip(window.as_ref());
+            match draw(terminal, app, corners, drawn_at) {
                 Ok(()) => {}
                 Err(error) if hung_up(io::stdout()) => {
                     tracing::info!(%error, "terminal gone");
@@ -198,6 +215,9 @@ pub async fn run(
             input = input.next() => match input {
                 Some(input) => {
                     let input = input.context("reading terminal input")?;
+                    if matches!(input, Event::Resize(..)) {
+                        window = window_size().ok();
+                    }
                     let now = SystemTime::now();
                     let noted = app.note_input(&input, now);
                     let flow = match input {
@@ -214,7 +234,7 @@ pub async fn run(
             Some(event) = events.recv() => {
                 log_event(&event);
                 if let AppEvent::Changed(changes) = &event {
-                    workers.watcher.rewatch(&changes.folders);
+                    workers.watcher.rewatch(&changes.folders());
                 }
                 flow_for_event(app, event, &RealFs)
             }
@@ -250,7 +270,7 @@ pub async fn run(
 fn draw(
     terminal: &mut DefaultTerminal,
     app: &mut App,
-    corners: Option<&mut Corners>,
+    corners: Option<(&mut Corners, &WindowSize)>,
     now: SystemTime,
 ) -> io::Result<()> {
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
@@ -269,8 +289,7 @@ fn draw(
     let knows_colours = app.shades().colour(Ground::Plain, Ground::Plain).is_some();
     let pictures = corners
         .filter(|_| knows_colours)
-        .zip(window_size().ok())
-        .map(|(corners, window)| corners.show(app.rounded(), &app.shades(), &window));
+        .map(|(corners, window)| corners.show(app.rounded(), &app.shades(), window));
     execute!(
         terminal.backend_mut(),
         Print(pictures.unwrap_or_default()),
@@ -315,7 +334,7 @@ fn log_event(event: &AppEvent) {
         // git dir is if that loop matters.
         AppEvent::Changed(changes) => {
             tracing::debug!(
-                folders = changes.folders.len(),
+                paths = changes.paths.len(),
                 git = changes.git,
                 rescan = changes.rescan,
                 "outside changes"

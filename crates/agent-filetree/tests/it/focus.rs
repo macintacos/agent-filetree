@@ -165,3 +165,23 @@ async fn the_newest_write_wins_after_opencode() {
 
     assert_eq!(next(&mut focus).await, parse(&claude));
 }
+
+#[tokio::test]
+async fn a_focus_shows_when_it_is_written_not_at_the_next_attempt() {
+    let dir = scratch();
+    let (channel, mut focus, tx) = follow(dir.path());
+    let paths = channel.paths.clone();
+    let pid = std::process::id();
+    fs::write(&paths.state_file, claude_line("ses_a", pid)).unwrap();
+    tokio::spawn(follow_pane(channel, Duration::from_hours(1), tx));
+    assert_eq!(next(&mut focus).await, parse(&claude_line("ses_a", pid)));
+
+    let tmp = dir.path().join("next.tmp");
+    fs::write(&tmp, claude_line("ses_b", pid)).unwrap();
+    fs::rename(&tmp, &paths.state_file).unwrap();
+    assert_eq!(next(&mut focus).await, parse(&claude_line("ses_b", pid)));
+
+    let reporter = FakeReporter::bind(&paths.socket);
+    reporter.publish(&focus_line("ses_c", pid));
+    assert_eq!(next(&mut focus).await, parse(&focus_line("ses_c", pid)));
+}

@@ -932,7 +932,6 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, VecDeque};
-    use std::time::Instant;
 
     use agent_filetree::git_status::{Branch, Head};
     use agent_filetree::guards::paths::PathCase;
@@ -946,7 +945,7 @@ mod tests {
 
     use super::*;
     use crate::app::flow_for_input;
-    use crate::test_fs::{self, MemFs, NOW_MS, SyntheticFs, dir, file, link};
+    use crate::test_fs::{self, Folders, MemFs, NOW_MS, dir, file, link};
     use crate::ui::tests::{
         alucard_shades, app_with_config, press, render_sized, row_text, van_helsing_shades,
     };
@@ -2971,46 +2970,33 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_20000_rows_keeps_each_frame_under_16ms() {
-        let mut tree =
-            Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
-        for row in tree.visible_rows() {
-            tree.expand(row.id, &SyntheticFs).unwrap();
-        }
-        let scene = Scene::of(tree);
-        assert_eq!(scene.rows.len(), 20_000);
-        let matcher = literal("f1");
-        let area = Rect::new(0, 0, 80, 40);
-        let offsets = (0..scene.rows.len())
-            .step_by(97)
-            .chain([scene.rows.len() - 40]);
-
-        let slowest = offsets
-            .map(|offset| {
-                (0..3)
-                    .map(|_| {
-                        let mut buffer = Buffer::empty(area);
-                        let start = Instant::now();
-                        TreeView {
-                            offset,
-                            cursor: offset,
-                            matcher: Some(&matcher),
-                            shades: van_helsing_shades(),
-                            ..scene.view()
-                        }
-                        .render(area, &mut buffer);
-                        start.elapsed()
-                    })
-                    .min()
-                    .unwrap()
-            })
-            .max()
+    fn a_frame_over_20000_rows_looks_only_at_the_rows_it_shows() {
+        const ROWS: usize = 20_000;
+        const SHOWN: usize = 40;
+        let mut scene = Scene::of(test_fs::synthetic_tree(Folders::Closed));
+        let known = scene.rows.clone();
+        // Of a node that only the open tree has, so looking at one of these panics.
+        let unknown = *test_fs::synthetic_tree(Folders::Open)
+            .visible_rows()
+            .last()
             .unwrap();
+        let matcher = literal("d0");
 
-        assert!(
-            slowest < Duration::from_millis(16),
-            "slowest frame {slowest:?}"
-        );
+        for offset in [0, 7, ROWS / 2, ROWS - SHOWN] {
+            scene.rows = vec![unknown; ROWS];
+            scene.rows[offset..offset + SHOWN].copy_from_slice(&known[..SHOWN]);
+            let area = Rect::new(0, 0, 80, SHOWN.try_into().unwrap());
+            let mut buffer = Buffer::empty(area);
+
+            TreeView {
+                offset,
+                cursor: offset + 1,
+                matcher: Some(&matcher),
+                shades: van_helsing_shades(),
+                ..scene.view()
+            }
+            .render(area, &mut buffer);
+        }
     }
 
     #[test]

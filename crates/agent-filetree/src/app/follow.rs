@@ -27,7 +27,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             app.flash_denied(&batch);
 
             if batch.iter().any(changes_git) {
-                app.request_git();
+                app.expect_git_change();
             }
 
             let folders = batch
@@ -36,13 +36,9 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 .filter(|dir| dir.starts_with(app.root()))
                 .map(Path::to_path_buf)
                 .collect();
-            let changes = Changes {
-                folders,
-                ..Default::default()
-            };
 
             // A folded call can add a badge or a ghost row without changing a listing.
-            if app.apply_changes(changes, fs) == Flow::Continue {
+            if app.relist(&folders, fs).is_empty() {
                 app.refresh_rows(app.cursor_node());
             }
             Flow::Redraw
@@ -50,7 +46,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
         Followed::EventsLost(gap) => {
             app.store.events_lost(gap.agent);
             app.apply_changes(
-                Changes {
+                &Changes {
                     git: true,
                     rescan: true,
                     ..Default::default()
@@ -59,7 +55,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             )
         }
         Followed::GitRescan => app.apply_changes(
-            Changes {
+            &Changes {
                 git: true,
                 ..Default::default()
             },
@@ -292,11 +288,11 @@ mod tests {
     }
 
     #[test]
-    fn a_write_or_a_commit_asks_for_git_and_a_read_does_not() {
+    fn a_write_or_a_commit_may_change_git_and_a_read_does_not() {
         let mut app = app();
         app.take_git_request();
 
-        for (kind, phase, asks) in [
+        for (kind, phase, changes) in [
             (Kind::Read, Phase::Succeeded, false),
             (Kind::Write, Phase::Started, false),
             (Kind::Write, Phase::Succeeded, true),
@@ -305,7 +301,11 @@ mod tests {
         ] {
             follow(&mut app, Followed::Activity(vec![activity(kind, phase)]));
 
-            assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
+            assert_eq!(
+                app.take_expected_git_change(),
+                changes,
+                "{kind:?} {phase:?}"
+            );
         }
     }
 

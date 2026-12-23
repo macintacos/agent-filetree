@@ -1,7 +1,7 @@
 //! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
 //! view, and folders activity opened close again.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::num::NonZeroU64;
 use std::ops::Bound;
@@ -11,11 +11,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
-use agent_filetree::tree::{Fs, NodeId};
-use agent_filetree_core::{Family, Kind, Touch};
+use agent_filetree::tree::{Fs, NodeId, Row};
+use agent_filetree_core::{Family, Touch};
 use serde::Deserialize;
 
 use super::corner::next_count;
+use super::row_lines::LineAt;
 use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
@@ -97,10 +98,12 @@ pub fn shimmer_of(touch: &Touch, now: SystemTime) -> theme::shimmer::Shimmer {
 /// for what it holds, so the longest name on the way from `root` counts.
 fn widest_row(root: &Path, path: &Path) -> u16 {
     let names = path.strip_prefix(root).unwrap_or(path).iter();
-    // No name takes more cells than bytes.
-    let longest = names.map(OsStr::len).max().unwrap_or_default();
+    names.map(widest_name).max().unwrap_or(theme::ICON_WIDTH)
+}
 
-    u16::try_from(longest)
+/// The most cells an icon and `name` can take: no name takes more cells than bytes.
+fn widest_name(name: &OsStr) -> u16 {
+    u16::try_from(name.len())
         .unwrap_or(u16::MAX)
         .saturating_add(theme::ICON_WIDTH)
 }
@@ -108,6 +111,10 @@ fn widest_row(root: &Path, path: &Path) -> u16 {
 /// How long after its call ends a touch can still open the folders above its file, and take the
 /// cursor to a row that has yet to come.
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
+
+/// More than any light outlasts its call, in milliseconds: one takes 43 seconds to cross the longest
+/// name a file can have, and waits for its row no longer than `FOLLOW_FOR`.
+const LONGEST_LIGHT_MS: u64 = 60_000;
 
 /// Whether `touch` still opens folders at `now`.
 fn is_followed(touch: &Touch, now: SystemTime) -> bool {
@@ -288,22 +295,16 @@ impl App {
     /// `FOLLOW_FOR` of it, oldest first, whether or not the shimmer draws, less those of searches
     /// and those `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let (Some(family), Some(touches)) = (self.shown_family(), self.shown_touches()) else {
+        let Some(touches) = self.shown_touches() else {
             return Vec::new();
         };
-        let searches: HashSet<&str> = family
-            .feed
-            .iter()
-            .filter(|line| line.kind == Kind::Search)
-            .map(|line| line.call_id.as_str())
-            .collect();
 
         let mut recent: Vec<_> = in_root(touches.rows, self.root())
+            .filter(|(_, row)| row.iter().any(|touch| is_followed(touch, now)))
             .filter_map(|(path, row)| {
                 let shown = row
                     .iter()
-                    .filter(|touch| touches.shows(touch))
-                    .filter(|touch| !searches.contains(touch.call_id.as_str()));
+                    .filter(|touch| touches.shows(touch) && !touches.is_search(touch));
                 let newest = shown.max_by_key(|touch| touch.at)?;
                 is_followed(newest, now).then(|| (path.clone(), newest.at))
             })
@@ -316,8 +317,6 @@ impl App {
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
     // newest-touch time in the store if a family's touched files ever make that slow.
-    // ponytail: a quick call's frames run on for as long as the longest name on its path would
-    // take, past the shorter or cut one a row shows; time the drawn row if those matter.
     /// Those of `touches` under the root, other than on the root itself, that still light a row at
     /// `now`.
     pub(super) fn lit_touches<'a>(
@@ -325,38 +324,75 @@ impl App {
         touches: &'a ShownTouches<'a>,
         now: SystemTime,
     ) -> impl Iterator<Item = &'a Touch> {
-        in_root(touches.rows, self.root())
+        late_touches(touches, self.root(), now)
             // The root has no row to light.
             .filter(|(path, _)| path.as_path() != self.root())
-            .flat_map(|(path, row)| {
+            .filter(move |&(path, touch)| {
                 let width = widest_row(self.root(), path);
-                row.iter().map(move |touch| (touch, width))
+                self.cascades().is_lit(touch, width, now)
             })
-            .filter(move |&(touch, width)| self.cascades().is_lit(touch, width, now))
-            .map(|(touch, _)| touch)
+            .map(|(_, touch)| touch)
             .filter(|touch| touches.shows(touch) && !touches.is_denied(touch))
     }
 
-    /// Whether a touch lights a row at `now`.
+    // ponytail: the frames for a cut name run on for as long as the whole one would take; time the
+    // drawn row if those matter.
+    /// Whether a touch lights a row on screen at `now`, or is about to.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        self.shown_touches()
-            .filter(|_| self.is_shimmer_on())
-            .is_some_and(|touches| self.lit_touches(&touches, now).next().is_some())
+        if !self.is_shimmer_on() || self.is_page_covering() {
+            return false;
+        }
+        let Some(touches) = self.shown_touches() else {
+            return false;
+        };
+        if late_touches(&touches, self.root(), now).next().is_none() {
+            return false;
+        }
+
+        self.rows_on_screen().any(|row| {
+            let (node, path) = (self.tree.node(row.id), self.tree.path(row.id));
+            let width = widest_name(node.name());
+            touches.on_row(node, &path).any(|touch| {
+                let delay = self.cascades.delay(&touch.call_id, &path);
+                let shimmer = shimmer_of(touch, now).after(delay);
+                shimmer.is_none_or(|shimmer| shimmer.is_lit(width)) && !touches.is_denied(touch)
+            })
+        })
+    }
+
+    /// The tree's rows that its scroll and height leave on screen.
+    pub(super) fn rows_on_screen(&self) -> impl Iterator<Item = &Row> {
+        let lines = self.tree_lines();
+        let shown = self.view.offset()..self.view.offset() + self.view.height().get();
+        shown.filter_map(move |line| match lines.at(line)? {
+            LineAt::Row(row) => self.rows.get(row),
+            LineAt::Block(_) => None,
+        })
     }
 
     /// Reveals each file touched until `FOLLOW_FOR` after its call ends and not yet revealed for
     /// that touch, keeping the cursor on its node. A search names no one file, so it reveals none.
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
         let revealed = std::mem::take(&mut self.shimmer.revealed);
-        for (path, at) in self.recent(now) {
-            if revealed.get(&path) != Some(&at) {
-                self.reveal_touched(&path, at, fs);
-                if self.lacks_row(&path) {
-                    continue;
-                }
-            }
-            self.shimmer.revealed.insert(path, at);
+        let is_revealed = |(path, at): &(PathBuf, u64)| revealed.get(path) == Some(at);
+        let recent = self.recent(now);
+        if recent.len() == revealed.len() && recent.iter().all(is_revealed) {
+            self.shimmer.revealed = revealed;
+            return;
         }
+
+        let mut has_opened = false;
+        for (path, at) in recent.iter().filter(|file| !is_revealed(file)) {
+            has_opened |= self.open_above(path, *at, fs);
+        }
+        if has_opened {
+            self.refresh_rows(self.cursor_node());
+        }
+
+        self.shimmer.revealed = recent
+            .into_iter()
+            .filter(|file| is_revealed(file) || !self.lacks_row(&file.0))
+            .collect();
     }
 
     /// Whether `touch` waits at `now` for the row of `path`: its call has yet to create the file,
@@ -374,15 +410,23 @@ impl App {
     /// Opens the folders above `path`, which a call touched at `at`, keeping the cursor on its
     /// node, and records them while auto-collapse is on.
     pub(super) fn reveal_touched(&mut self, path: &Path, at: u64, fs: &impl Fs) {
-        let closed = self.closed_ancestors(path);
-        if !closed.is_empty() && !self.tree.lacks(path) {
-            if let Err(error) = self.tree.reveal(path, fs) {
-                tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
-            }
+        if self.open_above(path, at, fs) {
             self.refresh_rows(self.cursor_node());
+        }
+    }
+
+    /// [`Self::reveal_touched`] for one of many files: returns whether the rows need a refresh,
+    /// which walks the whole tree, instead of making it.
+    fn open_above(&mut self, path: &Path, at: u64, fs: &impl Fs) -> bool {
+        let closed = self.closed_ancestors(path);
+        let opens = !closed.is_empty() && !self.tree.lacks(path);
+        if opens && let Err(error) = self.tree.reveal(path, fs) {
+            tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
         }
 
         self.note_opened(path, closed, at);
+
+        opens
     }
 
     /// Records the `closed` folders the reveal of `path` opened, and stamps every folder
@@ -431,14 +475,35 @@ fn is_inside(path: Option<&Path>, folder: &Path) -> bool {
     path.is_some_and(|path| path != folder && path.starts_with(folder))
 }
 
+/// Those of `touches` under `root` late enough that their light can still be on at `now`. Told by
+/// their ends alone, so the thousands of old ones in a long session cost a frame next to nothing.
+fn late_touches<'a>(
+    touches: &'a ShownTouches<'a>,
+    root: &'a Path,
+    now: SystemTime,
+) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
+    let oldest = epoch_millis(now).saturating_sub(LONGEST_LIGHT_MS);
+
+    in_root(touches.rows, root)
+        .flat_map(|(path, row)| row.iter().map(move |touch| (path, touch)))
+        .filter(move |(_, touch)| touch.ended_at() >= oldest)
+}
+
 /// The `touches` under `root`, which sort together.
 pub(super) fn in_root<'a>(
     touches: &'a BTreeMap<PathBuf, Vec<Touch>>,
     root: &Path,
-) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Touch>)> {
-    touches
-        .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
-        .take_while(move |(path, _)| path.starts_with(root))
+) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Touch>)> + use<'a> {
+    // No name sorts between the root's own and this one, so it bounds them without comparing each
+    // path to the root, which every frame would do for every file of a long session.
+    let after = root.file_name().map(|name| {
+        let mut after = name.to_owned();
+        after.push("\0");
+        root.with_file_name(after)
+    });
+    let end = after.as_deref().map_or(Bound::Unbounded, Bound::Excluded);
+
+    touches.range::<Path, _>((Bound::Included(root), end))
 }
 
 #[cfg(test)]
@@ -448,14 +513,25 @@ pub(super) mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Phase, RUN_CAP};
+    use agent_filetree_core::{Activity, Kind, Phase, RUN_CAP};
 
     use super::*;
 
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
-    use crate::app::tests::{app, app_with_config, feed};
+    use crate::app::tests::feed;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
+
+    fn app() -> App {
+        app_with_config("")
+    }
+
+    /// An app tall enough to show every row, since only a row on screen animates.
+    fn app_with_config(config: &str) -> App {
+        let mut app = crate::app::tests::app_with_config(config);
+        app.set_viewport(20);
+        app
+    }
 
     fn read(at: u64) -> Activity {
         Activity {
@@ -1183,5 +1259,35 @@ pub(super) mod tests {
 
         app.advance(now + secs(10), &fs);
         assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn the_touches_under_a_root_are_its_own_and_those_below_it() {
+        let paths = [
+            "/a",
+            "/a/b",
+            "/a/b/c",
+            "/a/b/c d/e",
+            "/a/b/\u{10ffff}",
+            "/a/b c",
+            "/a/b-c/d",
+            "/a/ba",
+            "/c",
+        ];
+        let touches: BTreeMap<PathBuf, Vec<Touch>> = paths
+            .iter()
+            .map(|path| (PathBuf::from(path), Vec::new()))
+            .collect();
+
+        for root in ["/", "/a", "/a/b", "/a/b/c", "/a/b/x", "/b"] {
+            let found: Vec<_> = in_root(&touches, Path::new(root))
+                .map(|(path, _)| path)
+                .collect();
+            let below: Vec<_> = touches
+                .keys()
+                .filter(|path| path.starts_with(root))
+                .collect();
+            assert_eq!(found, below, "{root}");
+        }
     }
 }

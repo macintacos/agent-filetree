@@ -1,15 +1,20 @@
 //! Reads git status for the tree: each path's status, line counts and the branch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 use crate::tree::{GitStatus, looks_binary, status_rank};
 use crate::worker::Worker;
+
+mod pace;
+
+pub use pace::Attention;
+use pace::Pace;
 
 /// The most untracked files a read counts the lines of; past it none is counted, since part of
 /// a folder's sum would read as the whole.
@@ -62,12 +67,22 @@ pub struct LineCounts {
     pub deleted: u64,
 }
 
-/// `git status --porcelain=v2 -z --branch` output: the branch and each entry, repo-relative.
+/// What `git status` prints, every path repo-relative.
+#[derive(Debug)]
+pub struct Status {
+    pub branch: Branch,
+    pub entries: Vec<(PathBuf, GitStatus)>,
+    /// Where each renamed entry was.
+    pub renamed_from: Vec<PathBuf>,
+}
+
+/// Parses `git status --porcelain=v2 -z --branch` output.
 #[must_use]
-pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
+pub fn parse_status(porcelain: &[u8]) -> Status {
     let (mut oid, mut branch_name) = (String::new(), None);
     let (mut upstream, mut ahead_behind) = (None, None);
     let mut entries = Vec::new();
+    let mut renamed_from = Vec::new();
     let mut dirty = 0;
 
     let mut records = porcelain.split(|&b| b == 0);
@@ -92,7 +107,7 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
             Some(b'1') => xy_and_path(record, 9).map(|(xy, path)| (ordinary_status(xy), path)),
             Some(b'2') => {
                 // A rename's original path follows as its own field.
-                records.next();
+                renamed_from.extend(records.next().map(path_from));
                 xy_and_path(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
             }
             Some(b'u') => xy_and_path(record, 11).map(|(_, path)| (GitStatus::Conflicted, path)),
@@ -114,15 +129,16 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
         _ => Head::Detached(oid),
     };
 
-    (
-        Branch {
+    Status {
+        branch: Branch {
             head,
             upstream,
             ahead_behind,
             dirty,
         },
         entries,
-    )
+        renamed_from,
+    }
 }
 
 /// `git diff --numstat -z` output, repo-relative; a rename keys by its new path, and
@@ -194,11 +210,18 @@ pub fn root_statuses(
     statuses
 }
 
+/// Every read's first arguments. A rewritten index reaches the watcher as a git change and asks
+/// for another read. The threads git looks at the index with take twice the CPU time of doing
+/// without, to save tens of milliseconds nobody waits for.
+const QUIETLY: [&str; 3] = ["--no-optional-locks", "-c", "core.preloadIndex=false"];
+
+/// The most paths a command is asked about by name. git compares each with every file it knows,
+/// so past it asking about everything costs less.
+const MAX_NAMED: usize = 100;
+
 /// `dir`'s path from its work tree's root; `None` when `dir` is in no work tree.
 pub(crate) fn show_prefix(dir: &Path, git: GitRunner) -> Option<PathBuf> {
-    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
-    // another read.
-    let prefix = git(dir, &["--no-optional-locks", "rev-parse", "--show-prefix"]).ok()?;
+    let prefix = git(dir, &["rev-parse", "--show-prefix"]).ok()?;
     Some(path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix)))
 }
 
@@ -215,73 +238,110 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
     let porcelain = git(
         root,
         &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--branch",
-            // Explicit, to override the user's status.* config.
-            "--untracked-files=normal",
-            "--ignored=matching",
-            "--renames",
-        ],
+            &QUIETLY[..],
+            &[
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                // Explicit, to override the user's status.* config.
+                "--untracked-files=normal",
+                "--ignored=matching",
+                "--renames",
+            ],
+        ]
+        .concat(),
     )?;
-    let (branch, entries) = parse_status(&porcelain);
+    let Status {
+        branch,
+        entries,
+        renamed_from,
+    } = parse_status(&porcelain);
 
     let unborn = porcelain
         .split(|&b| b == 0)
         .any(|record| record == b"# branch.oid (initial)");
-    let numstat = if unborn {
+    let (untracked, tracked): (Vec<_>, Vec<_>) = entries
+        .iter()
+        .filter(|(_, status)| *status != GitStatus::Ignored)
+        .partition(|(_, status)| *status == GitStatus::Untracked);
+    let tracked: Vec<&Path> = tracked
+        .into_iter()
+        .map(|(path, _)| path)
+        .chain(&renamed_from)
+        .map(PathBuf::as_path)
+        .collect();
+    let numstat = if unborn || tracked.is_empty() {
         Vec::new()
     } else {
         // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
-        git(
-            root,
-            &[
-                "--no-optional-locks",
-                "diff-index",
-                "--numstat",
-                "-z",
-                "-M",
-                "HEAD",
-                "--",
-            ],
-        )?
+        let command = ["diff-index", "--numstat", "-z", "-M", "HEAD", "--"];
+        ask_about(root, &command, &tracked, git)?
     };
     let mut line_counts: HashMap<PathBuf, LineCounts> = parse_numstat(&numstat)
         .into_iter()
         .filter_map(|(path, counts)| Some((path.strip_prefix(&prefix).ok()?.to_path_buf(), counts)))
         .collect();
 
-    let statuses = root_statuses(&prefix, entries);
-    if statuses.values().any(|&s| s == GitStatus::Untracked) {
-        line_counts.extend(untracked_counts(root, git)?);
-    }
+    let untracked: Vec<&Path> = untracked
+        .into_iter()
+        .filter_map(|(path, _)| path.strip_prefix(&prefix).ok())
+        .collect();
+    line_counts.extend(untracked_counts(root, &prefix, &untracked, git)?);
 
     Ok(Some(Repo {
         branch,
-        statuses,
+        statuses: root_statuses(&prefix, entries),
         line_counts: with_folder_sums(&line_counts),
     }))
 }
 
-/// Each untracked file under `root`, root-relative, with every line of it added.
-fn untracked_counts(root: &Path, git: GitRunner) -> anyhow::Result<Vec<(PathBuf, LineCounts)>> {
+/// Runs `command`, which ends in `--`, on `paths`, repo-relative; on everything when they are too
+/// many to name, or one is not UTF-8.
+fn ask_about(
+    root: &Path,
+    command: &[&str],
+    paths: &[impl AsRef<Path>],
+    git: GitRunner,
+) -> anyhow::Result<Vec<u8>> {
+    let named: Option<Vec<String>> = paths
+        .iter()
+        .map(|path| Some(format!(":(top,literal){}", path.as_ref().to_str()?)))
+        .collect();
+    let named = named
+        .filter(|named| named.len() <= MAX_NAMED)
+        .unwrap_or_default();
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+
+    git(root, &[&QUIETLY[..], command, &named].concat())
+}
+
+/// Each file at or below `untracked`, the paths `git status` names, with every line of it added; all
+/// are relative to `root`, which is at `prefix` in its repo.
+fn untracked_counts(
+    root: &Path,
+    prefix: &Path,
+    untracked: &[&Path],
+    git: GitRunner,
+) -> anyhow::Result<Vec<(PathBuf, LineCounts)>> {
     // `git status` names a wholly untracked folder, not the files in it.
-    let listing = git(
-        root,
-        &[
-            "--no-optional-locks",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
-    let files: Vec<PathBuf> = listing
+    let (folders, files): (Vec<&Path>, Vec<&Path>) = untracked.iter().partition(|path| {
+        fs::symlink_metadata(root.join(path)).is_ok_and(|metadata| metadata.is_dir())
+    });
+    let listing = if folders.is_empty() {
+        Vec::new()
+    } else {
+        let command = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+        let folders: Vec<PathBuf> = folders.iter().map(|path| prefix.join(path)).collect();
+        ask_about(root, &command, &folders, git)?
+    };
+
+    // A set, because a listing of everything names the single files again.
+    let files: HashSet<PathBuf> = listing
         .split(|&b| b == 0)
         .filter(|path| !path.is_empty())
         .map(path_from)
+        .chain(files.into_iter().map(Path::to_path_buf))
         .collect();
     if files.len() > MAX_COUNTED_FILES {
         return Ok(Vec::new());
@@ -335,64 +395,136 @@ pub struct GitRead {
     pub repo: Option<Repo>,
 }
 
-/// One background thread that reads the newest submitted root, and again every `poll`.
-/// Dropping it joins the thread.
+/// What the reader is told.
+#[derive(Debug)]
+enum Told {
+    /// Read this root.
+    Read(PathBuf),
+    /// Something may have changed that no event told of.
+    ExpectChange,
+    Attend(Attention),
+}
+
+/// One background thread that reads the newest submitted root, as soon as [`Pace`] allows, and
+/// polls it. Dropping it joins the thread.
 #[derive(Debug)]
 pub struct GitReader {
-    worker: Worker<PathBuf>,
+    worker: Worker<Told>,
+    attention: Attention,
 }
 
 impl GitReader {
-    /// Starts the thread; each read it sends arrives on the returned receiver.
+    /// Starts the thread, which polls every `poll` until it hears that it may poll less; each read
+    /// it sends arrives on the returned receiver.
     #[must_use]
-    pub fn spawn(poll: Duration, git: GitRunner) -> (GitReader, Receiver<GitRead>) {
+    pub fn spawn(
+        poll: Duration,
+        git: GitRunner,
+        clock: impl Fn() -> Instant + Send + 'static,
+    ) -> (GitReader, Receiver<GitRead>) {
         let (results, reads) = mpsc::channel();
+        let attention = Attention {
+            is_focused: true,
+            is_watched: false,
+        };
+        let pace = Pace::new(poll, attention, clock());
 
-        // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
-        // untracked cache, so read ignored entries less often if a large repo lags.
-        let worker = Worker::spawn(move |queue: Receiver<PathBuf>, _shutdown| {
-            // Ignores the token: a root still queued on drop is read.
-            let mut current_root: Option<PathBuf> = None;
-            let mut last_sent: Option<Option<Repo>> = None;
-            loop {
-                let requested = match queue.recv_timeout(poll) {
-                    Ok(root) => {
-                        current_root = Some(queue.try_iter().last().unwrap_or(root));
-                        true
-                    }
-                    Err(RecvTimeoutError::Timeout) => false,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                };
-                let Some(root) = &current_root else {
-                    continue;
-                };
-                let repo = match read(root, git) {
-                    Ok(repo) => repo,
-                    Err(error) => {
-                        tracing::warn!(%error, root = %root.display(), "reading git status");
-                        continue;
-                    }
-                };
-                if !requested && last_sent.as_ref() == Some(&repo) {
-                    continue;
-                }
-                last_sent = Some(repo.clone());
-                let read = GitRead {
-                    root: root.clone(),
-                    repo,
-                };
-                if results.send(read).is_err() {
-                    return;
-                }
-            }
+        // The token is ignored: the queue closes right after it is cancelled.
+        let worker = Worker::spawn(move |queue, _shutdown| {
+            read_when_due(&queue, &results, git, pace, clock);
         });
 
-        (GitReader { worker }, reads)
+        (GitReader { worker, attention }, reads)
     }
 
     /// Asks for a read of `root`; a burst of requests coalesces into one read.
     pub fn submit(&self, root: PathBuf) {
-        self.worker.submit(root);
+        self.worker.submit(Told::Read(root));
+    }
+
+    /// Polls soon, because something may have changed without an event.
+    pub fn expect_change(&self) {
+        self.worker.submit(Told::ExpectChange);
+    }
+
+    /// Paces the reads for `attention`; cheap to call when it is unchanged.
+    pub fn attend(&mut self, attention: Attention) {
+        if self.attention != attention {
+            self.attention = attention;
+            self.worker.submit(Told::Attend(attention));
+        }
+    }
+}
+
+/// Reads the newest root in `queue` each time `pace` says so and sends what it finds, a poll's only
+/// when it changed, until `queue` closes.
+// ponytail: `--ignored` bypasses git's untracked cache, so read ignored entries less often if a
+// large repo lags.
+fn read_when_due(
+    queue: &Receiver<Told>,
+    results: &Sender<GitRead>,
+    git: GitRunner,
+    mut pace: Pace,
+    clock: impl Fn() -> Instant,
+) {
+    let mut root: Option<PathBuf> = None;
+    let mut is_asked = false;
+    let mut last_sent: Option<Option<Repo>> = None;
+    loop {
+        let told = if root.is_some() {
+            let due = pace.next_read(is_asked);
+            queue.recv_timeout(due.saturating_duration_since(clock()))
+        } else {
+            queue.recv().map_err(RecvTimeoutError::from)
+        };
+        match told {
+            Ok(Told::Read(asked)) => {
+                if root.as_ref() != Some(&asked) {
+                    pace.start_over();
+                    root = Some(asked);
+                }
+                is_asked = true;
+                continue;
+            }
+            Ok(Told::ExpectChange) => {
+                pace.expect_change(clock());
+                continue;
+            }
+            Ok(Told::Attend(attention)) => {
+                pace.attend(attention);
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let Some(root) = &root else {
+            continue;
+        };
+
+        let started = clock();
+        let found = read(root, git);
+        let is_news = is_asked || found.as_ref().ok() != last_sent.as_ref();
+        pace.note_read(started, clock(), is_news);
+        is_asked = false;
+
+        let repo = match found {
+            Ok(repo) => repo,
+            Err(error) => {
+                tracing::warn!(%error, root = %root.display(), "reading git status");
+                continue;
+            }
+        };
+        if !is_news {
+            continue;
+        }
+        last_sent = Some(repo.clone());
+        let read = GitRead {
+            root: root.clone(),
+            repo,
+        };
+        if results.send(read).is_err() {
+            return;
+        }
     }
 }
 
@@ -446,7 +578,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
 0\t2\t\0old name.txt\0new name.txt\0";
 
     fn entries(porcelain: &[u8]) -> HashMap<PathBuf, GitStatus> {
-        parse_status(porcelain).1.into_iter().collect()
+        parse_status(porcelain).entries.into_iter().collect()
     }
 
     fn replace(haystack: &[u8], from: &str, to: &str) -> Vec<u8> {
@@ -490,7 +622,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
     #[test]
     fn parses_the_branch_headers() {
         assert_eq!(
-            parse_status(SAMPLE).0,
+            parse_status(SAMPLE).branch,
             Branch {
                 head: Head::Branch("main".into()),
                 upstream: Some("origin/main".into()),
@@ -501,17 +633,17 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
 
         let detached = replace(SAMPLE, "# branch.head main", "# branch.head (detached)");
         assert_eq!(
-            parse_status(&detached).0.head,
+            parse_status(&detached).branch.head,
             Head::Detached("1234567".into())
         );
 
         let upstream_gone = replace(SAMPLE, "# branch.ab +2 -1\0", "");
-        let branch = parse_status(&upstream_gone).0;
+        let branch = parse_status(&upstream_gone).branch;
         assert_eq!(branch.upstream.as_deref(), Some("origin/main"));
         assert_eq!(branch.ahead_behind, None);
 
         let no_upstream = replace(&upstream_gone, "# branch.upstream origin/main\0", "");
-        let branch = parse_status(&no_upstream).0;
+        let branch = parse_status(&no_upstream).branch;
         assert_eq!(branch.upstream, None);
         assert_eq!(branch.ahead_behind, None);
     }
@@ -555,7 +687,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
         #[test]
         fn any_path_survives_an_ordinary_record(path in path_bytes()) {
             let record = [b"1 .M N... 100644 100644 100644 aaaa aaaa ".as_slice(), &path].concat();
-            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Modified)]);
+            prop_assert_eq!(parse_status(&record).entries, vec![(path_from(&path), GitStatus::Modified)]);
         }
 
         #[test]
@@ -566,7 +698,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
                 b"\0old",
             ]
             .concat();
-            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Renamed)]);
+            prop_assert_eq!(parse_status(&record).entries, vec![(path_from(&path), GitStatus::Renamed)]);
         }
 
         #[test]

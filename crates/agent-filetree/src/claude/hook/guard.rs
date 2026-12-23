@@ -31,10 +31,13 @@ fn pre_tool_use(payload: &Payload, env: &Env, at: u64) -> Option<Verdict> {
     };
 
     let state_home = env.state_home?;
-    let root = paths::worktree_root(env.project_dir.unwrap_or(&payload.cwd), env.git, |path| {
-        fs::canonicalize(path)
-    })
-    .ok()?;
+    let project_dir = env.project_dir.unwrap_or(&payload.cwd);
+    // Every call waits for git here, and without a guard file no decision depends on its answer.
+    let root = if guards::has_files(state_home) {
+        paths::worktree_root(project_dir, env.git, |path| fs::canonicalize(path)).ok()?
+    } else {
+        project_dir.to_path_buf()
+    };
     let guard_list = guards::list(&guards::guard_file(state_home, root.to_str()?));
     let scope = Scope {
         directory: payload.cwd.clone(),

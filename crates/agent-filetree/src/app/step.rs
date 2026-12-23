@@ -34,40 +34,40 @@ pub(super) fn step<'a>(
 
 impl App {
     /// Puts the cursor on the path `count` steps from it among `paths`, opening the folders above
-    /// it, and drops from `paths` each one the tree cannot show.
+    /// it, and returns those it passed over because the tree cannot show them.
     pub(super) fn step_through(
         &mut self,
-        paths: &mut Vec<PathBuf>,
+        mut paths: Vec<PathBuf>,
         direction: Direction,
         count: usize,
         fs: &impl Fs,
-    ) -> Flow {
+    ) -> (Flow, Vec<PathBuf>) {
         let from = self
             .cursor_node()
             .map_or_else(|| self.tree.root().to_path_buf(), |id| self.tree.path(id));
 
-        let mut has_dropped = false;
-        while let Some(target) = self.nth_from(paths, &from, direction, count)
+        let mut dropped = Vec::new();
+        while let Some(target) = self.nth_from(&paths, &from, direction, count)
             && target != from
         {
             match self.tree.load_ancestors(&target, fs) {
                 // A newly listed folder can change which path is `count` steps away.
                 Ok(true) => continue,
-                Ok(false) if self.go_to_path(&target, fs) => return Flow::Redraw,
+                Ok(false) if self.go_to_path(&target, fs) => return (Flow::Redraw, dropped),
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(path = %target.display(), %error, "listing a folder failed");
                 }
             }
             paths.retain(|path| path != &target);
-            has_dropped = true;
+            dropped.push(target);
         }
 
-        if has_dropped {
-            self.refresh_rows(self.cursor_node());
-            Flow::Redraw
+        if dropped.is_empty() {
+            (Flow::Continue, dropped)
         } else {
-            Flow::Continue
+            self.refresh_rows(self.cursor_node());
+            (Flow::Redraw, dropped)
         }
     }
 

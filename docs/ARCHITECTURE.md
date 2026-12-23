@@ -396,23 +396,24 @@ queue. Dropping one cancels its token, closes the queue and joins the thread: th
 three stop their running job, and the others ignore the token and finish what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
-reporter's socket, reconnecting every 300 ms, and between connections falls back to the
-state file while its `pid` runs, or once it records an ended session. It logs and drops a
-Focus that breaks the contract or names another pane, accepts either agent's Focus, and
-sends each new one to `opencode::follow_session` (`src/opencode/follower.rs`), which turns
-it into a `follow::Target`, with no session once the Focus has ended. Without `--pane`, a
-manual run, `follow_session` follows the most recently active root session whose directory
-is under `--root`, and switches when another such root acts. On each switch it sends the
-new `follow::Target`; when the followed root changes it loads the family's Backfill
-through the gate, re-targeting on the Backfill's root when a manual run first saw a
-subagent, and then forwards the family's live Activity. It reports everything as
-`AppEvent::Followed`: `app/follow.rs` shows the root's family, re-rooting the tree on the
-target's directory when the family is new, or when the directory is and the tree follows
-the agent (the home screen keeps the tree), folds Activity into the store and relists the
-folders it rescans, and on a Gap ends lost calls and rescans. The connection state reaches
-the screen through the footer's corner, below. When a Focus's process ends, both followers
-send `Followed::Exited` after the ended Focus's target, and the next shown session clears
-it.
+reporter's socket, and between connections falls back to the state file while its `pid`
+runs, or once it records an ended session. A `FileWatch` (`src/file_watch.rs`) says when
+to look again: at once when either file is written, and otherwise after a wait that
+doubles from 300 ms to 7.5 s, in case an event was lost. It logs and drops a Focus that
+breaks the contract or names another pane, accepts either agent's Focus, and sends each
+new one to `opencode::follow_session` (`src/opencode/follower.rs`), which turns it into a
+`follow::Target`, with no session once the Focus has ended. Without `--pane`, a manual
+run, `follow_session` follows the most recently active root session whose directory is
+under `--root`, and switches when another such root acts. On each switch it sends the new
+`follow::Target`; when the followed root changes it loads the family's Backfill through
+the gate, re-targeting on the Backfill's root when a manual run first saw a subagent, and
+then forwards the family's live Activity. It reports everything as `AppEvent::Followed`:
+`app/follow.rs` shows the root's family, re-rooting the tree on the target's directory
+when the family is new, or when the directory is and the tree follows the agent (the home
+screen keeps the tree), folds Activity into the store and relists the folders it rescans,
+and on a Gap ends lost calls and rescans. The connection state reaches the screen through
+the footer's corner, below. When a Focus's process ends, both followers send
+`Followed::Exited` after the ended Focus's target, and the next shown session clears it.
 
 `app/agent_directory.rs` follows the agent's directory from the `location` of the root
 session's own Activity, never a subagent's, by one rule for both agents. The first record
@@ -452,7 +453,8 @@ folder at a time on the caller's thread, so `reveal` can return a row; recursive
 on the two scan threads.
 
 The scans cover visible files as well as folders, so a file's row shows its own bytes and
-lines. No scan is queued when `[tree] columns` lists neither `size` nor `lines`.
+lines. `App::take_scan_requests` queues none until `I` shows a column they fill, because a
+scan reads every file below its folder.
 
 `tree::NameFilter` (`src/tree/filter.rs`) says which names the tree hides: dotfiles, and
 the exact names in `[tree] ignore`. `Tree` holds it and applies it where it flattens the
@@ -869,52 +871,66 @@ lines allow. Opening a hit calls `App::open_at`, which reveals its file and open
 at the line, and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
-listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
-once, recursively; on inotify and polling it watches each folder on its own and releases
-it when the folder collapses. On inotify `Watcher::rewatch`, which `event_loop::run` calls
-before applying a batch, watches a folder again when the batch names its parent, because a
-folder deleted and made again at the same path is a new inode. A `Watcher` polls instead
-when the native backend cannot start or inotify runs out of watches. One thread batches
-events for 200 ms from the first and sends `Changes`, naming the folder of each changed
-path, back through `event_loop::forward` as `AppEvent::Changed`. `App::apply_changes`
-lists each named folder again with `Tree::relist`, which skips a folder whose listing
-doesn't show and keeps the nodes of entries still there; after lost events it lists every
-shown folder. Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`,
-and expanding a collapsed folder lists it again. On a git change, any changed folder or a
-rescan that changes a listing, `App::apply_changes` asks `GitReader` for a fresh read.
-FSEvents can lose an event without saying so, so on FSEvents the batching thread also asks
-for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the batch it is sending. That
-rescan leaves `Changes::git` unset, so one that finds nothing new neither redraws nor
-reads git.
+listings show, plus the git files a read of git depends on, which `GitDirs::is_read`
+names: the work tree's `HEAD`, its log and its `index`, and the remotes' branches, which
+the worktrees of a repo share. Each new root brings its own git dirs. On FSEvents it
+watches the root once, recursively; on inotify and polling it watches each folder on its
+own and releases it when the folder collapses. On inotify `Watcher::rewatch`, which
+`event_loop::run` calls before applying a batch, watches a folder again when the batch
+names its parent, because a folder deleted and made again at the same path is a new inode.
+A `Watcher` polls instead when the native backend cannot start or inotify runs out of
+watches. One thread batches events for 200 ms from the first and sends `Changes`, naming
+each changed path, back through `event_loop::forward` as `AppEvent::Changed`.
+`App::apply_changes` lists the folder of each path again with `Tree::relist`, which skips
+a folder whose listing doesn't show and keeps the nodes of entries still there; after lost
+events it lists every shown folder. Before each draw `Workers::submit` hands the watcher
+`Tree::shown_folders`, and expanding a collapsed folder lists it again. On a git change, a
+changed path or a rescan that changes a listing, `App::apply_changes` asks `GitReader` for
+a fresh read, unless `Tree::is_ignored` says that git ignores everything that changed, as
+during a build or an install. FSEvents can lose an event without saying so, so on FSEvents
+the batching thread also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the
+batch it is sending. That rescan leaves `Changes::git` unset, so one that finds nothing
+new neither redraws nor reads git.
 
 Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
 calls through `commits::run_git`, which strips inherited `GIT_*` variables.
 `rev-parse --show-prefix` finds the root's place in the repo, and failing means no work
 tree. `status --porcelain=v2 -z --branch`, with flags that override the user's `status.*`
 config, gives each entry and the branch. Plumbing `diff-index --numstat -z -M HEAD` gives
-line counts, skipped on an unborn branch. When an entry is untracked,
-`ls-files --others --exclude-standard -z` names each untracked file, and the thread counts
-its lines as added: up to `MAX_COUNTED_FILES`, 1,000, files of 1 MiB each, and past that
-many it counts none. `with_folder_sums` then gives each folder the sum of the files below
-it, so a row looks its counts up by path, closed folder or file. Every call passes
-`--no-optional-locks`, and line counts use plumbing because porcelain `diff` rewrites the
-index anyway: a rewritten index would reach the watcher as a git change and ask for
-another read, a loop. Paths are parsed as bytes. `root_statuses` keeps the entries under
-the root and gives each folder its strongest entry's status by `status_rank`; ignored
-entries don't roll up, and nothing is pushed down into a wholly untracked folder. A folder
-whose contents are all ignored, but which no pattern names, isn't marked as a whole; each
-file in it is. `GitReader` is one thread: it coalesces a burst of requests into one read
-of the newest root, and polls every 5 s (`GIT_POLL` in `main.rs`), sending a polled read
-only when it changed. Results come back as `AppEvent::GitRead` tagged with the root they
-read, and `app/git.rs` drops one for another root and ignores one that matches what is
-already shown. Reads are asked for at startup, on a re-root, on outside changes, a `Gap`
-or a git rescan, and when a write, shell or git Activity ends; the event loop submits a
-raised request at the top of each turn. In a repo, the header shows the branch or detached
-short commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the shown family's
-newest git or gh call, such as `committed 16m ago`, and, when `[tree] columns` lists
-`git`, the tree view ends a changed file's row, and a closed folder's, with its line
-counts. Outside a repo all of these hide. `App::main_checkout` names the project by its
-main checkout's folder when the root is in a linked worktree.
+line counts, skipped on an unborn branch or when no tracked file changed. When a whole
+folder is untracked, `ls-files --others --exclude-standard -z` names the files in it. Both
+name the paths `status` listed, up to `MAX_NAMED`, 100, because without them git looks at
+every file in the repo again. The thread counts each untracked file's lines as added: up
+to `MAX_COUNTED_FILES`, 1,000, files of 1 MiB each, and past that many it counts none.
+`with_folder_sums` then gives each folder the sum of the files below it, so a row looks
+its counts up by path, closed folder or file. Every call passes `--no-optional-locks`,
+which also keeps the agent's own git commands from meeting our lock, and turns off git's
+index threads, which double the CPU time of a read. Line counts use plumbing because
+porcelain `diff` rewrites the index anyway: a rewritten index would reach the watcher as a
+git change and ask for another read, a loop. Paths are parsed as bytes. `root_statuses`
+keeps the entries under the root and gives each folder its strongest entry's status by
+`status_rank`; ignored entries don't roll up, and nothing is pushed down into a wholly
+untracked folder. A folder whose contents are all ignored, but which no pattern names,
+isn't marked as a whole; each file in it is. `GitReader` is one thread: it coalesces a
+burst of requests into one read of the newest root, and sends a polled read only when it
+changed. `src/git_status/pace.rs` says when it reads. A change after a quiet time is read
+at once. In a burst, reading rests until it has taken no more than a fifth of the time, or
+a twentieth while the pane is out of focus. The poll is for changes no event tells of. It
+starts at 5 s (`GIT_POLL` in `main.rs`) and doubles each time it finds nothing, up to 30 s
+with the focus and 5 minutes without, and getting the focus catches up at once. While the
+focused pane's root is a folder inside its work tree, or the watcher is not FSEvents, the
+poll stays at 5 s, because `Watcher::sees_work_tree` says that a change can go unseen.
+Results come back as `AppEvent::GitRead` tagged with the root they read, and `app/git.rs`
+drops one for another root and ignores one that matches what is already shown. Reads are
+asked for at startup, on a re-root, on outside changes, a `Gap` or a git rescan; the event
+loop submits a raised request at the top of each turn. When a write, shell or git Activity
+ends, it brings the next poll forward to 5 s, in case an event was lost, or reads at once
+when the watcher does not see the whole work tree. In a repo, the header shows the branch
+or detached short commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the
+shown family's newest git or gh call, such as `committed 16m ago`, and, when
+`[tree] columns` lists `git`, the tree view ends a changed file's row, and a closed
+folder's, with its line counts. Outside a repo all of these hide. `App::main_checkout`
+names the project by its main checkout's folder when the root is in a linked worktree.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the
@@ -1095,6 +1111,24 @@ deletes the plugin's options, so it reads them from `settings.json` first, passe
 back to the install, and checks afterwards that Claude Code stored them. Before it moves a
 plugin that has saved options or is disabled, it prints the `claude plugin` commands that
 finish the move by hand, because an interrupted run would otherwise lose the options.
+
+## What the companion may cost
+
+The companion stays open beside an agent all day, so a change to it keeps to these limits.
+The tests count what is done instead of timing it, so a busy machine doesn't fail them.
+
+| While | The companion may | Tests |
+| --- | --- | --- |
+| it starts | list the folders it shows and read `git` once, and read no file for its size or lines until `I` shows them | `scans_are_queued_only_while_a_column_they_fill_shows`, `a_read_asks_git_for_the_lines_of_the_changed_files_alone` |
+| nothing happens | wake about 4 times a second, half of that inside `notify`, draw nothing, and run `git` every 30 s with the focus and every 5 minutes without | `a_quiet_hour_polls_less_and_less`, `a_quiet_hour_wakes_the_pane_a_few_times_a_minute` |
+| other programs change files | spend a fifth of the time in `git`, or a twentieth without the focus | `a_long_burst_leaves_reading_its_share_of_the_time` |
+| a row glows | draw 30 frames a second that look only at the rows on screen, and none while the row is off screen | `a_frame_over_20000_rows_looks_only_at_the_rows_it_shows`, `a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view` |
+| the user types a search | look at no row for a letter, and compare a batch of matches with one other | `a_letter_typed_over_20000_rows_looks_at_none_of_them`, `a_batch_is_compared_with_the_match_shown_and_the_last_with_every_one` |
+| a session grows | keep 500 feed lines and one entry for each file touched, and read the session file 1 MiB at a time | `a_read_holds_the_lock_for_one_piece_of_a_long_file` |
+| Claude Code calls a tool | run `git` in the hook only once a guard file exists | `an_edit_asks_git_nothing_until_a_guard_file_exists` |
+
+It never takes the lock on git's index, which `reading_leaves_the_index_untouched` and the
+two like it in `tests/it/git_diff.rs` hold.
 
 ## Internal CLI: `crates/xtask`
 
@@ -1292,8 +1326,9 @@ holding anything but ASCII letters, digits, `-` and `_` fails the payload parse 
 nothing. The hook that creates a session file deletes the session files beside it
 untouched for seven days. Mapping before writing keeps file contents and command output
 off disk. Recording runs no `git`; only the guard gate runs
-`git rev-parse --show-toplevel`, to find the worktree root. The Claude Code follower,
-`claude::follower`, reads these files and resolves commits, as the OpenCode adapter does.
+`git rev-parse --show-toplevel`, to find the worktree root, and only once a guard file
+exists. The Claude Code follower, `claude::follower`, reads these files and resolves
+commits, as the OpenCode adapter does.
 
 Before recording, `claude::hook::handle` asks the event's gates for a decision. Gates
 register as handlers do: an event module exports a `GATES` slice. A gate may read the file
@@ -1338,13 +1373,16 @@ message that is not a string reads as none, and the turn end is still recorded.
 
 `claude::follower::follow_session` follows one Claude Code session by tailing its session
 file, and sends the same `follow::Followed` messages as the OpenCode adapter. Claude Code
-has no event stream, so the follower polls the file every `POLL`, 200 ms, in one
-`spawn_blocking` task that reads only what the file gained, parses it, caps it and sorts
-it, so nothing is parsed on the UI loop. When the file shrinks it reads from the start
-again, as a fresh attach. It holds `File::lock_shared` only around the read, in
-`read_from`. The hook writes each line under an exclusive `flock`, so the shared lock
-never sees half a line. Releasing it after the read keeps the hooks, which block the
-agent's tool calls, from waiting on the companion.
+has no event stream, so the follower reads the file when a `FileWatch` hears of a write,
+or after a wait that doubles from `POLL`, 200 ms, to 5 s, in one `spawn_blocking` task
+that reads only what the file gained, parses it, caps it and sorts it, so nothing is
+parsed on the UI loop. Until the folder exists it polls every `POLL`. When the file
+shrinks it reads from the start again, as a fresh attach. It reads at most 1 MiB at a time
+(`PIECE`) and drops the older calls after each piece, so a long session never sits in
+memory whole. It holds `File::lock_shared` only around each read, in `read_from`. The hook
+writes each line under an exclusive `flock`, so the shared lock never sees half a line.
+Releasing it after the read keeps the hooks, which block the agent's tool calls, from
+waiting on the companion.
 
 Attaching to a session mid-way folds the newest `follow::BACKFILL_CAP`, 2,000, calls in
 the file, chosen by the `at` of each call's first line, and sends

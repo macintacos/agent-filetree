@@ -1,7 +1,8 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::commits::run_git;
 use agent_filetree::git_status::{
@@ -109,6 +110,111 @@ fn a_folder_counts_the_lines_of_every_file_below_it() {
         ("", None),
     ] {
         assert_eq!(counts_of(&repo, folder), counts, "{folder:?}");
+    }
+}
+
+thread_local! {
+    static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs git, noting each command and the paths it is asked about, or `everything`.
+fn noting_git(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    let command = ["rev-parse", "status", "diff-index", "ls-files"]
+        .into_iter()
+        .find(|command| args.contains(command))
+        .expect("a read runs only these");
+    let paths: Vec<&str> = args
+        .iter()
+        .skip_while(|&&arg| arg != "--")
+        .skip(1)
+        .copied()
+        .collect();
+    let about = if paths.is_empty() {
+        "everything".to_owned()
+    } else {
+        paths.join(" ").replace(":(top,literal)", "")
+    };
+    CALLS.with_borrow_mut(|calls| calls.push(format!("{command} {about}")));
+
+    run_git(dir, args)
+}
+
+/// A repo with one commit, which holds `files`, each with its content.
+fn committed(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["init", "-q", "-b", "main"]);
+    fs::create_dir(dir.path().join("src")).unwrap();
+    for (name, content) in files {
+        fs::write(dir.path().join(name), content).unwrap();
+    }
+    ok(dir.path(), &["add", "."]);
+    ok(dir.path(), &["commit", "-q", "-m", "first"]);
+
+    dir
+}
+
+/// What reading `root` asks of git once it has found the repo and its status.
+fn asked_after_status(root: &Path) -> Vec<String> {
+    CALLS.take();
+    read(root, noting_git).unwrap();
+
+    let calls = CALLS.take();
+    assert_eq!(calls[..2], ["rev-parse everything", "status everything"]);
+    calls[2..].to_vec()
+}
+
+#[test]
+fn a_read_asks_git_for_the_lines_of_the_changed_files_alone() {
+    let dir = committed(&[("src/a.rs", "a\n"), ("moved.rs", "b\n"), ("same.rs", "c\n")]);
+    let root = dir.path();
+    assert_eq!(asked_after_status(root), [""; 0]);
+
+    fs::write(root.join("new.txt"), "a\n").unwrap();
+    assert_eq!(asked_after_status(root), [""; 0]);
+
+    fs::write(root.join("src/a.rs"), "changed\n").unwrap();
+    assert_eq!(asked_after_status(root), ["diff-index src/a.rs"]);
+
+    ok(root, &["mv", "moved.rs", "src/moved.rs"]);
+    fs::create_dir_all(root.join("src/new/deep")).unwrap();
+    fs::write(root.join("src/new/deep/c.rs"), "a\n").unwrap();
+    for root in [root, &root.join("src")] {
+        assert_eq!(
+            asked_after_status(root),
+            [
+                "diff-index src/a.rs src/moved.rs moved.rs",
+                "ls-files src/new"
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_file_moved_into_the_root_counts_only_the_lines_that_changed() {
+    let dir = committed(&[("long.txt", &"line\n".repeat(40))]);
+    let root = dir.path();
+    ok(root, &["mv", "long.txt", "src/long.txt"]);
+    fs::write(root.join("src/long.txt"), "line\n".repeat(41)).unwrap();
+
+    let repo = read_repo(&root.join("src"));
+
+    assert_eq!(counts_of(&repo, "long.txt"), Some((1, 0)));
+}
+
+#[test]
+fn many_changed_files_are_each_counted() {
+    let names: Vec<String> = (0..300).map(|i| format!("{i}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), "a\n")).collect();
+    let dir = committed(&files);
+    let root = dir.path();
+    for name in &names {
+        fs::write(root.join(name), "a\nb\n").unwrap();
+    }
+
+    let repo = read_repo(root);
+
+    for name in &names {
+        assert_eq!(counts_of(&repo, name), Some((1, 0)), "{name}");
     }
 }
 
@@ -250,7 +356,7 @@ fn a_write_and_a_commit_show_within_a_second() {
     let repo = fixture_repo();
     let dir = repo.path();
     let second = Duration::from_secs(1);
-    let (reader, reads) = GitReader::spawn(Duration::from_secs(60), run_git);
+    let (reader, reads) = GitReader::spawn(Duration::from_secs(60), run_git, Instant::now);
     reader.submit(dir.to_path_buf());
     reads.recv_timeout(second).unwrap();
 
@@ -273,7 +379,7 @@ fn a_write_and_a_commit_show_within_a_second() {
 fn the_poll_reads_again_without_a_request() {
     let repo = fixture_repo();
     let dir = repo.path();
-    let (reader, reads) = GitReader::spawn(Duration::from_millis(100), run_git);
+    let (reader, reads) = GitReader::spawn(Duration::from_millis(100), run_git, Instant::now);
     reader.submit(dir.to_path_buf());
     reads.recv_timeout(Duration::from_secs(1)).unwrap();
 
@@ -286,7 +392,7 @@ fn the_poll_reads_again_without_a_request() {
 #[test]
 fn an_unchanged_poll_sends_nothing() {
     let repo = fixture_repo();
-    let (reader, reads) = GitReader::spawn(Duration::from_millis(100), run_git);
+    let (reader, reads) = GitReader::spawn(Duration::from_millis(100), run_git, Instant::now);
     reader.submit(repo.path().to_path_buf());
     reads.recv_timeout(Duration::from_secs(1)).unwrap();
 
