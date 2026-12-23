@@ -121,6 +121,7 @@ pub struct App {
     time_zone: TimeZone,
     /// `None` until the terminal reports its colours.
     cursor_band: Option<CursorBand>,
+    colour_reread: ColourReread,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
@@ -146,6 +147,17 @@ pub struct App {
     shimmer: shimmer::ShimmerState,
     details_shown: bool,
     quit_by_user: bool,
+}
+
+/// Whether gaining focus asks the terminal for its colours again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ColourReread {
+    #[default]
+    Never,
+    /// The next focus gain asks.
+    OnFocus,
+    /// The pane gained focus, and the loop has yet to ask.
+    Requested,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -180,6 +192,7 @@ impl App {
             glyphs,
             time_zone: TimeZone::UTC,
             cursor_band: None,
+            colour_reread: ColourReread::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
@@ -264,6 +277,21 @@ impl App {
 
     pub fn set_cursor_band(&mut self, cursor_band: Option<CursorBand>) {
         self.cursor_band = cursor_band;
+    }
+
+    /// Asks for the terminal's colours again each time the pane gains focus.
+    pub fn reread_colours_on_focus(&mut self) {
+        self.colour_reread = ColourReread::OnFocus;
+    }
+
+    /// Whether to ask the terminal for its colours now, once per request.
+    pub fn take_colour_request(&mut self) -> bool {
+        let requested = self.colour_reread == ColourReread::Requested;
+        if requested {
+            self.colour_reread = ColourReread::OnFocus;
+        }
+
+        requested
     }
 
     /// Whether the tree offers its Modified, Lines and Size columns.
@@ -505,9 +533,10 @@ pub enum Flow {
 }
 
 /// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
-/// focus clears the tip alone; a resize redraws, asking again for a shown diff its pager drew to
-/// the old width; anything else, mouse events included (the loop sends those to
-/// `flow_for_mouse`), is ignored.
+/// focus clears the tip alone; gaining it requests the terminal's colours, once
+/// `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
+/// its pager drew to the old width; anything else, mouse events included (the loop sends those
+/// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -518,6 +547,12 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             }
         }
         Event::FocusLost => app.move_pointer(None),
+        Event::FocusGained => {
+            if app.colour_reread == ColourReread::OnFocus {
+                app.colour_reread = ColourReread::Requested;
+            }
+            Flow::Continue
+        }
         Event::Resize(..) => {
             app.refresh_diff();
             Flow::Redraw
@@ -1764,6 +1799,26 @@ mod tests {
         assert!(rows.contains(&Path::new(ROOT).join("new-root.txt")));
         assert!(rows.contains(&Path::new(&crates).join("new-crate.txt")));
         assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+    }
+
+    #[test]
+    fn gaining_focus_asks_for_the_colours_once() {
+        let fs = MemFs::default();
+        let mut app = app();
+
+        let unasked = flow_for_input(&mut app, &Event::FocusGained, &fs);
+        assert_eq!(unasked, Flow::Continue);
+        assert!(!app.take_colour_request());
+
+        app.reread_colours_on_focus();
+        assert!(!app.take_colour_request());
+
+        for _ in 0..2 {
+            let asked = flow_for_input(&mut app, &Event::FocusGained, &fs);
+            assert_eq!(asked, Flow::Continue);
+            assert!(app.take_colour_request());
+            assert!(!app.take_colour_request());
+        }
     }
 
     #[test]

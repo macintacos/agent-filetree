@@ -17,7 +17,7 @@ use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
-use agent_filetree::terminal_colours::ReplyFilter;
+use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
@@ -118,8 +118,8 @@ impl Workers {
 /// fails, or the terminal hangs up mid-draw. Before each draw, `App::advance` brings reveal,
 /// follow and auto-collapse up to the frame's time, then the app's new requests, a reveal's
 /// included, are queued on `workers`; a git read request goes out, and guards are opened
-/// and toggled, at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
-/// the input that made it.
+/// and toggled, at the top of every turn. A yank goes to the terminal as OSC 52, and a
+/// request for its colours as queries, as soon as the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -218,6 +218,9 @@ pub async fn run(
         };
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);
+        }
+        if app.take_colour_request() {
+            terminal_colours::ask_again(terminal.backend_mut());
         }
         match flow {
             Flow::Quit => return Ok(()),

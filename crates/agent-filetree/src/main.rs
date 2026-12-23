@@ -366,7 +366,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     logging::log_panics();
     // Before the image query, whose own late DA1 reply would end this read early, and which
     // drops the colour replies that come just after this read stops.
-    app.set_cursor_band(query_terminal_colours().as_ref().map(CursorBand::new));
+    start_reading_colours(app);
     // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
@@ -455,18 +455,24 @@ fn diff_config(git_pager: Option<String>) -> DiffConfig {
     }
 }
 
-/// Asks the terminal for its colours. `None` when it doesn't give them all in time. It isn't
-/// asked when stdin or stdout isn't a terminal, or under `NO_COLOR`, when crossterm writes no
-/// colours.
-fn query_terminal_colours() -> Option<TerminalColours> {
-    let mut stdout = io::stdout();
+/// Sets the cursor band from the terminal's colours, and has `app` ask for them again on each
+/// focus gain, answered now or not. The terminal is never asked when stdin or stdout isn't one,
+/// or under `NO_COLOR`, when crossterm writes no colours.
+fn start_reading_colours(app: &mut App) {
     if !io::stdin().is_terminal()
-        || !stdout.is_terminal()
+        || !io::stdout().is_terminal()
         || Colored::ansi_color_disabled_memoized()
     {
-        return None;
+        return;
     }
 
+    app.set_cursor_band(query_terminal_colours().as_ref().map(CursorBand::new));
+    app.reread_colours_on_focus();
+}
+
+/// Asks the terminal for its colours. `None` when it doesn't give them all in time.
+fn query_terminal_colours() -> Option<TerminalColours> {
+    let mut stdout = io::stdout();
     let request = terminal_colours::request();
     if let Err(error) = stdout
         .write_all(request.as_bytes())

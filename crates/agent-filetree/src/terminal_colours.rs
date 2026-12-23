@@ -1,6 +1,7 @@
-//! The terminal's own colours, asked for at start-up, and a filter that reads the replies
-//! crossterm turns into keys.
+//! The terminal's own colours, asked for at start-up and again on focus, and a filter that
+//! reads the replies crossterm turns into keys.
 
+use std::io::Write;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 use std::{io, mem};
@@ -30,11 +31,28 @@ const REPLY_WAIT: Duration = Duration::from_secs(1);
 /// answers.
 #[must_use]
 pub fn request() -> String {
+    colour_queries() + "\x1b[c"
+}
+
+/// Asks for the colours again while crossterm reads the input, logging a write error; a
+/// [`ReplyFilter`] reads the answer.
+pub fn ask_again(out: &mut impl Write) {
+    // Without DA1: crossterm never hands its reply over, and keeps every one it reads in its
+    // queue, so one more would pile up on each focus.
+    if let Err(error) = out
+        .write_all(colour_queries().as_bytes())
+        .and_then(|()| out.flush())
+    {
+        tracing::warn!(%error, "terminal colours not asked for again");
+    }
+}
+
+fn colour_queries() -> String {
     // One request per slot: a single one for all 16 has more parameters than some terminals'
     // parsers keep.
     let slots: [String; 16] = std::array::from_fn(|slot| format!("\x1b]4;{slot};?\x1b\\"));
 
-    format!("\x1b]10;?\x1b\\\x1b]11;?\x1b\\{}\x1b[c", slots.concat())
+    format!("\x1b]10;?\x1b\\\x1b]11;?\x1b\\{}", slots.concat())
 }
 
 /// Reads the terminal's answer from `input` until its DA1 reply, for `timeout` at most. `None`
@@ -404,7 +422,6 @@ impl Stage {
 mod tests {
     use std::assert_matches;
     use std::cell::Cell;
-    use std::io::Write;
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use proptest::prelude::*;
@@ -465,6 +482,16 @@ mod tests {
             request.ends_with("\x1b]4;14;?\x1b\\\x1b]4;15;?\x1b\\\x1b[c"),
             "{request:?}"
         );
+    }
+
+    #[test]
+    fn asking_again_leaves_out_da1() {
+        let mut out = Vec::new();
+
+        ask_again(&mut out);
+
+        let asked = String::from_utf8(out).unwrap();
+        assert_eq!(format!("{asked}\x1b[c"), request());
     }
 
     #[test]

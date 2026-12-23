@@ -294,25 +294,46 @@ fn falls_back_to_halfblocks_when_the_terminal_does_not_answer() {
     });
 }
 
-/// Van Helsing's foreground, background and slots 0–15, as a terminal reports them.
-fn van_helsing_replies() -> String {
-    let slots = [
-        "22/21/2c", "ff/95/80", "8a/ff/80", "ff/ff/80", "95/80/ff", "ff/80/bf", "80/ff/ea",
-        "f8/f8/f2", "70/8c/a9", "ff/aa/99", "a2/ff/99", "ff/ff/99", "aa/99/ff", "ff/99/cc",
-        "99/ff/ee", "ff/ff/ff",
-    ];
+/// The foreground, the background and slots 0–15, as a terminal reports them.
+fn colour_replies(foreground: &str, background: &str, slots: [&str; 16]) -> String {
     let slots = slots
         .iter()
         .enumerate()
         .map(|(slot, colour)| format!("\x1b]4;{slot};rgb:{colour}\x07"));
 
-    let mut replies = "\x1b]10;rgb:f8/f8/f2\x07\x1b]11;rgb:0b/0d/0f\x07".to_owned();
+    let mut replies = format!("\x1b]10;rgb:{foreground}\x07\x1b]11;rgb:{background}\x07");
     replies.extend(slots);
     replies
 }
 
-#[test]
-fn draws_the_cursor_band_from_the_terminals_colours() {
+/// The replies of a terminal in Van Helsing, a dark theme.
+fn van_helsing_replies() -> String {
+    colour_replies(
+        "f8/f8/f2",
+        "0b/0d/0f",
+        [
+            "22/21/2c", "ff/95/80", "8a/ff/80", "ff/ff/80", "95/80/ff", "ff/80/bf", "80/ff/ea",
+            "f8/f8/f2", "70/8c/a9", "ff/aa/99", "a2/ff/99", "ff/ff/99", "aa/99/ff", "ff/99/cc",
+            "99/ff/ee", "ff/ff/ff",
+        ],
+    )
+}
+
+/// The replies of a terminal in Alucard, a light theme.
+fn alucard_replies() -> String {
+    colour_replies(
+        "1f/1f/1f",
+        "f7/f5/f2",
+        [
+            "f7/f5/f2", "de/12/1d", "14/71/0a", "c0/25/ba", "77/4c/fb", "c7/0f/6f", "0c/77/a7",
+            "1f/1f/1f", "63/5d/97", "f8/16/22", "19/8d/0c", "db/44/d3", "86/6e/fc", "e4/13/80",
+            "11/8d/c5", "2c/2b/31",
+        ],
+    )
+}
+
+/// Starts in a terminal that answers in Van Helsing's colours, and waits for their band.
+fn start_in_van_helsing() -> Companion {
     let mut companion = Companion::start(&[], &[]);
 
     // Sent before the companion asks: a busy machine could miss its 200 ms limit otherwise.
@@ -322,6 +343,57 @@ fn draws_the_cursor_band_from_the_terminals_colours() {
     companion.press(b"\x1b[0n");
 
     companion.wait_for("48;2;35;36;38");
+    companion
+}
+
+/// Reports a focus gain, and waits for the last colour query it brings. `output` then holds
+/// only what came after the report.
+fn gain_focus(companion: &mut Companion) {
+    companion.output.clear();
+    companion.press(b"\x1b[I");
+    companion.wait_for("\x1b]4;15;?");
+}
+
+#[test]
+fn draws_the_cursor_band_from_the_terminals_colours() {
+    start_in_van_helsing();
+}
+
+#[test]
+fn the_cursor_band_follows_a_theme_switch_on_focus() {
+    let mut companion = start_in_van_helsing();
+
+    gain_focus(&mut companion);
+    companion.press(alucard_replies().as_bytes());
+    companion.wait_for("48;2;225;224;221");
+
+    companion.press(b"q");
+    let status = companion.wait_for_exit(LIMIT);
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn a_silent_start_gets_its_band_on_focus() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for("\x1b[7m");
+
+    gain_focus(&mut companion);
+    companion.press(van_helsing_replies().as_bytes());
+
+    companion.wait_for("48;2;35;36;38");
+}
+
+#[test]
+fn an_unanswered_re_read_keeps_the_band_and_the_next_key() {
+    let mut companion = start_in_van_helsing();
+
+    gain_focus(&mut companion);
+    companion.press(b"q");
+
+    let status = companion.wait_for_exit(LIMIT);
+    assert!(status.success(), "{status:?}");
+    let text = companion.text();
+    assert!(!text.contains("\x1b[7m"), "{text:?}");
 }
 
 #[test]
@@ -381,6 +453,9 @@ fn no_color_leaves_the_terminal_unasked() {
     let mut companion = Companion::start(&[], &[("NO_COLOR", "1")]);
 
     companion.wait_for_first_frame();
+    companion.press(b"\x1b[I");
+    companion.press(b"q");
+    companion.wait_for_exit(LIMIT);
 
     let text = companion.text();
     assert!(!text.contains("\x1b]11;?"), "{text:?}");
