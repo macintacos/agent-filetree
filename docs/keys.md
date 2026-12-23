@@ -411,8 +411,8 @@ is in, which loses its start when the pane is narrow. Three keys open it:
   [Lines named in replies](#lines-named-in-replies) says which ones it leaves out.
 
 A key with nothing to list opens no picker, and the footer says `no recent folders`,
-`no edits outside` or `no lines mentioned yet`. While `zi` ranks the folders, only its
-filter line shows, over the tree.
+`no edits outside` or `no lines mentioned yet`. `zi` first ranks the folders, and what you
+type meanwhile goes into the filter line.
 
 The filter line always has the keys:
 

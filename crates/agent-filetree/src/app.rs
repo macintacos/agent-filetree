@@ -399,7 +399,7 @@ impl App {
     /// What the tree cursor's row lies on: the fainter ground while the feed, the preview, a palette
     /// or the row's menu has the keys, unless a press is on it.
     pub fn tree_cursor_ground(&self) -> Ground {
-        let has_keys = !self.is_palette_open()
+        let has_keys = !self.is_palette_shown()
             && !self.is_feed_active()
             && self.active_region() == Region::Tree;
         if has_keys || self.is_row_pressed() {

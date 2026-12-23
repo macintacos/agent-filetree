@@ -880,14 +880,15 @@ goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share
 `app/follow.rs` calls on a session switch, and `app/agent_directory.rs` calls on a move to
 the agent's directory.
 
-The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi`, then
-`RecentFolders`. With nothing to list the picker closes, or never opens under `go` and
-`gr`, and the footer shows a `Notice`. Under `go` it is `OutsideFiles`: the picker opens
-already filled from `app/outside.rs`'s record, with no job for the worker. The list is a
-copy, so a write that lands while the picker is open doesn't move its rows. A pick
-re-roots at the file's folder, because the tree can't reveal a path outside its root, with
-the cursor on the file, or on the first row when the tree hides it. The root history
-doesn't record the pick.
+The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi`, while
+the picker takes the keys but isn't drawn (`App::is_palette_shown`), then `RecentFolders`.
+With nothing to list the picker closes, or never opens under `go` and `gr`, and the footer
+shows a `Notice`. Under `go` it is `OutsideFiles`: the picker opens already filled from
+`app/outside.rs`'s record, with no job for the worker. The list is a copy, so a write that
+lands while the picker is open doesn't move its rows. A pick re-roots at the file's
+folder, because the tree can't reveal a path outside its root, with the cursor on the
+file, or on the first row when the tree hides it. The root history doesn't record the
+pick.
 
 Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes through
 `App::open_at`, which content search's hits share: it reveals the file and shows it in the

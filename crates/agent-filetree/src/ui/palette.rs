@@ -135,14 +135,12 @@ mod tests {
 
     #[test]
     fn the_wheel_scrolls_the_tree_that_shows_under_a_filter_line() {
-        for keys in ["g/", "zi"] {
-            let mut app = typed(keys);
-            render_sized(&mut app, 34, 12);
+        let mut app = typed("g/");
+        render_sized(&mut app, 34, 12);
 
-            wheel_at(&mut app, (5, 6), MouseEventKind::ScrollDown);
+        wheel_at(&mut app, (5, 6), MouseEventKind::ScrollDown);
 
-            assert_eq!(app.offset(), 3, "{keys}");
-        }
+        assert_eq!(app.offset(), 3);
     }
 
     #[test]

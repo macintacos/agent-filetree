@@ -59,7 +59,7 @@ pub(super) fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
 /// The keys to show, last first, each with what it does. None while the keys go to another part
 /// of the pane, which gives them another meaning.
 fn hints(app: &App, shades: &Shades) -> Vec<(&'static Action, Line<'static>)> {
-    if app.is_feed_active() || app.is_palette_open() || app.search().prompt().is_open() {
+    if app.is_feed_active() || app.is_palette_shown() || app.search().prompt().is_open() {
         return Vec::new();
     }
     let waits = app.agent_status().is_some_and(|status| waits(status.state));

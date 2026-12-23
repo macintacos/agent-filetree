@@ -154,11 +154,15 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
     }
 }
 
-/// Draws the open palette over `area`, `?`, else `g/`, else the jump picker, or only its filter
+/// Draws the palette to show over `area`, `?`, else `g/`, else the jump picker, or only its filter
 /// line while it has nothing to list, with the terminal cursor in the focused filter line. Records
 /// how many results each shows with `App::set_help_viewport`, `App::set_grep_viewport` and
 /// `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
+    if !app.is_palette_shown() {
+        return;
+    }
+
     let areas = palette::areas(area, app.palette_gap());
     let list_rows = usize::from(areas.list.height);
     app.set_help_viewport(list_rows);
@@ -312,7 +316,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
     // swallow it, so the picture waits until no overlay is open. The header's hint covers only the
     // frame's top border.
-    if !app.is_palette_open()
+    if !app.is_palette_shown()
         && let Some(image) = app.preview_image()
     {
         // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
@@ -763,6 +767,16 @@ pub(crate) mod tests {
         picker.set_protocol_type(ProtocolType::Kitty);
         app.set_image_picker(picker);
         land_two_tone_picture(&mut app, open);
+        // Fills the picker `zi` opens; any other overlay drops it.
+        let ranking = Ranking {
+            root: app.root().to_path_buf(),
+            folders: vec![Place {
+                path: "/tmp".into(),
+                kind: PlaceKind::Folder,
+                label: "/tmp".to_owned(),
+            }],
+        };
+        flow_for_event(&mut app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
         render_at(&mut app, 120);
 
         press(&mut app, close);

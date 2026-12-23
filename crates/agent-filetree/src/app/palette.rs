@@ -34,16 +34,23 @@ impl App {
 }
 
 impl App {
-    /// Whether a palette's list covers the tree. Until there is something to list, `g/` and `zi`
-    /// draw only their filter line, over the tree.
-    pub fn is_list_shown(&self) -> bool {
-        let has_hits = self.grep.list().is_some_and(|list| !list.hits().is_empty());
-        let has_places = self
+    /// Whether a palette or the menu is on screen. The picker that `zi` opens has the keys at once
+    /// but shows only when its folders are ranked, so with none to list nothing flashes by.
+    pub fn is_palette_shown(&self) -> bool {
+        let is_ranking = self
             .jump
             .as_ref()
-            .is_some_and(|jump| jump.offer() != &Offer::Ranking);
+            .is_some_and(|jump| jump.offer() == &Offer::Ranking);
 
-        self.help.is_some() || has_hits || has_places
+        self.is_palette_open() && !is_ranking
+    }
+
+    /// Whether a palette's list covers the tree. Until its first hits, `g/` draws only its query
+    /// line, over the tree.
+    pub fn is_list_shown(&self) -> bool {
+        let has_hits = self.grep.list().is_some_and(|list| !list.hits().is_empty());
+
+        self.is_palette_shown() && (self.help.is_some() || self.jump.is_some() || has_hits)
     }
 
     /// For each of the open list's lines from the first one shown, its index when a click runs it.

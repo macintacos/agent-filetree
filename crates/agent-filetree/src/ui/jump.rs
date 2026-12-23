@@ -13,7 +13,7 @@ use crate::app::{App, Jump, Offer, Query};
 use crate::ui::excerpt::Excerpt;
 use crate::ui::palette::Palette;
 use crate::ui::printable;
-use crate::ui::search::{Part, PromptLine};
+use crate::ui::search::PromptLine;
 
 /// The jump picker: the filter, then as many matching places from `jump`'s offset on as
 /// `list_area` fits.
@@ -49,17 +49,14 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
         })
         .collect();
 
-    let is_ranking = jump.offer() == &Offer::Ranking;
-    let ranking = is_ranking.then(|| Span::styled(format!("ranking{}", glyphs.ellipsis), quiet));
-
     Palette {
         filter: PromptLine {
             sigil,
             hint: Span::styled(title, quiet),
             prompt: jump.filter(),
-            status: ranking.map(Part::from).into_iter().collect(),
+            status: Vec::new(),
         },
-        notice: (lines.is_empty() && !is_ranking).then(|| Line::styled("no matches", quiet)),
+        notice: lines.is_empty().then(|| Line::styled("no matches", quiet)),
         cursor: jump.cursor().checked_sub(jump.offset()),
         lit: app.lit_item(jump.offset()),
         lines,
@@ -185,10 +182,14 @@ mod tests {
     }
 
     #[test]
-    fn says_it_is_ranking() {
-        let terminal = render_sized(&mut typed("zi"), 60, 12);
+    fn the_screen_stays_as_it_is_until_the_folders_are_ranked() {
+        let screen = |keys: &str| {
+            let mut app = typed(keys);
+            app.set_shades(van_helsing_shades());
+            render_sized(&mut app, 34, 24).backend().buffer().clone()
+        };
 
-        insta::assert_snapshot!("ranking", terminal.backend());
+        assert_eq!(screen("3jzi"), screen("3j"));
     }
 
     /// The app after `keys`, following a session whose agent wrote `paths` in order.
@@ -380,7 +381,9 @@ mod tests {
 
     #[test]
     fn the_terminal_cursor_sits_in_the_filter() {
-        let mut terminal = render_sized(&mut typed("ziab"), 60, 12);
+        let mut app = ranked(&LABELS);
+        press(&mut app, "ab");
+        let mut terminal = render_sized(&mut app, 60, 12);
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
