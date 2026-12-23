@@ -813,7 +813,7 @@ mod tests {
     fn draws_the_activity_under_a_page_and_the_band_where_the_keys_are() {
         let mut app = on_readme(edited());
         render_sized(&mut app, 34, 30);
-        press(&mut app, "2jA<C-w>j");
+        press(&mut app, "jA<C-w>j");
         insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
 
         app.set_shades(&van_helsing_shades());
