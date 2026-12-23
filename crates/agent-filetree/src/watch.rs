@@ -14,6 +14,11 @@ use notify::{EventKind, RecursiveMode, Watcher as _};
 pub const WINDOW: Duration = Duration::from_millis(200);
 /// How often the polling fallback looks.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// How often a watcher on `FSEvents` asks for a rescan, because `FSEvents` can lose an event
+/// on a busy Mac without saying so.
+// ponytail: each rescan lists every shown folder on the UI loop; list them on a worker thread
+// if many open folders or a slow disk ever stall it.
+pub const RESCAN_INTERVAL: Duration = Duration::from_secs(10);
 
 type RawEvent = notify::Result<notify::Event>;
 
@@ -22,9 +27,10 @@ type RawEvent = notify::Result<notify::Event>;
 pub struct Changes {
     /// The folder holding each changed path outside the git dir.
     pub folders: BTreeSet<PathBuf>,
-    /// The git dir's `HEAD` or `index` changed, or events were lost.
+    /// The git dir's `HEAD` or `index` changed, or events are known to be lost. A periodic
+    /// rescan alone leaves it unset.
     pub git: bool,
-    /// Events were lost, so any watched folder may have changed.
+    /// Any watched folder may have changed: events were lost, or a periodic rescan came due.
     pub rescan: bool,
 }
 
@@ -119,9 +125,15 @@ impl Watcher {
     ) -> (Watcher, Receiver<Changes>) {
         let (raw, raw_events) = mpsc::channel::<RawEvent>();
         let (changes_tx, changes) = mpsc::channel();
-        let batch_git_dir = git_dir.clone();
+        let source = Source::start(backend, raw.clone());
+        let mut batcher = Batcher {
+            raw: raw_events,
+            git_dir: git_dir.clone(),
+            rescan_at: source.recursive().then(|| clock() + RESCAN_INTERVAL),
+            clock,
+        };
         let batcher = std::thread::spawn(move || {
-            while let Some(batch) = next_changes(&raw_events, batch_git_dir.as_deref(), &clock) {
+            while let Some(batch) = batcher.next_changes() {
                 if changes_tx.send(batch).is_err() {
                     break;
                 }
@@ -129,10 +141,7 @@ impl Watcher {
         });
 
         let mut watcher = Watcher {
-            running: Some(Running {
-                source: Source::start(backend, raw.clone()),
-                raw,
-            }),
+            running: Some(Running { source, raw }),
             batcher: Some(batcher),
             git_dir,
             root: None,
@@ -319,27 +328,58 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
     }
 }
 
-/// The changes from the first event that changes anything until `WINDOW` has passed by
-/// `clock`, or until `raw` closes; `None` once `raw` closes with nothing pending.
-fn next_changes(
-    raw: &Receiver<RawEvent>,
-    git_dir: Option<&Path>,
-    clock: &dyn Fn() -> Instant,
-) -> Option<Changes> {
-    let mut changes = Changes::default();
-    while changes.is_empty() {
-        note(&mut changes, raw.recv().ok()?, git_dir);
+/// Batches a source's raw events into [`Changes`].
+struct Batcher<C> {
+    raw: Receiver<RawEvent>,
+    git_dir: Option<PathBuf>,
+    clock: C,
+    /// When the next periodic rescan is due; `None` for a source that needs none.
+    rescan_at: Option<Instant>,
+}
+
+impl<C: Fn() -> Instant> Batcher<C> {
+    /// The changes from the first event that changes anything, or from a periodic rescan coming
+    /// due, until `WINDOW` has passed by `clock`, or until `raw` closes; `None` once `raw`
+    /// closes with nothing pending. A rescan due by the end of the window joins the batch.
+    fn next_changes(&mut self) -> Option<Changes> {
+        let mut changes = Changes::default();
+        while changes.is_empty() && !self.rescan_due() {
+            match self.next_event() {
+                Ok(event) => note(&mut changes, event, self.git_dir.as_deref()),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+
+        let deadline = (self.clock)() + WINDOW;
+        while let Some(left) = deadline.checked_duration_since((self.clock)()) {
+            match self.raw.recv_timeout(left) {
+                Ok(event) => note(&mut changes, event, self.git_dir.as_deref()),
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+            }
+        }
+
+        if self.rescan_due() {
+            changes.rescan = true;
+            self.rescan_at = Some((self.clock)() + RESCAN_INTERVAL);
+        }
+
+        Some(changes)
     }
 
-    let deadline = clock() + WINDOW;
-    while let Some(left) = deadline.checked_duration_since(clock()) {
-        match raw.recv_timeout(left) {
-            Ok(event) => note(&mut changes, event, git_dir),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+    /// The next raw event, waiting no longer than until the next periodic rescan.
+    fn next_event(&self) -> Result<RawEvent, RecvTimeoutError> {
+        match self.rescan_at {
+            Some(at) => self
+                .raw
+                .recv_timeout(at.saturating_duration_since((self.clock)())),
+            None => Ok(self.raw.recv()?),
         }
     }
 
-    Some(changes)
+    fn rescan_due(&self) -> bool {
+        self.rescan_at.is_some_and(|at| (self.clock)() >= at)
+    }
 }
 
 /// The git dir of the repo holding `root`: the nearest `.git` folder at or above it, or the
@@ -395,35 +435,131 @@ mod tests {
         changes
     }
 
+    fn batcher<C: Fn() -> Instant>(
+        raw: Receiver<RawEvent>,
+        clock: C,
+        rescan_at: Option<Instant>,
+    ) -> Batcher<C> {
+        Batcher {
+            raw,
+            git_dir: Some("/r/.git".into()),
+            clock,
+            rescan_at,
+        }
+    }
+
+    /// A clock that moves `now` on by `step` each time it is read.
+    fn ticking(now: &Cell<Instant>, step: Duration) -> impl Fn() -> Instant {
+        move || {
+            now.set(now.get() + step);
+            now.get()
+        }
+    }
+
+    fn periodic_rescan() -> Changes {
+        Changes {
+            rescan: true,
+            ..Changes::default()
+        }
+    }
+
     #[test]
     fn a_burst_in_one_folder_is_one_batch() {
-        let events = queued(1_000);
         let now = Instant::now();
+        let mut batcher = batcher(queued(1_000), || now, None);
 
-        let batch = next_changes(&events, None, &|| now).unwrap();
+        let batch = batcher.next_changes().unwrap();
 
         assert_eq!(batch.folders, folders(&["/r/src"]));
-        assert_eq!(next_changes(&events, None, &|| now), None);
+        assert_eq!(batcher.next_changes(), None);
+    }
+
+    #[test]
+    fn a_rescan_comes_due_while_no_event_arrives() {
+        let (raw, events) = mpsc::channel();
+        let now = Cell::new(Instant::now());
+        // Due just after the clock's second reading, so the batcher waits 1 ms for it.
+        let due = now.get() + WINDOW * 2 + Duration::from_millis(1);
+        // Closes the channel in the end, so a batcher that never rescans fails rather than hangs.
+        // Never joined, so a pass does not wait for it.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(30));
+            drop(raw);
+        });
+
+        let batch = batcher(events, ticking(&now, WINDOW), Some(due)).next_changes();
+
+        assert_eq!(batch, Some(periodic_rescan()));
+    }
+
+    #[test]
+    fn a_rescan_comes_due_every_interval_under_a_steady_stream() {
+        let start = Instant::now();
+        let now = Cell::new(start);
+        let mut batcher = batcher(
+            queued(2_000),
+            ticking(&now, Duration::from_millis(20)),
+            Some(start + RESCAN_INTERVAL),
+        );
+
+        let mut last = start;
+        let mut rescans = 0;
+        while let Some(batch) = batcher.next_changes() {
+            assert_eq!(batch.folders, folders(&["/r/src"]));
+            assert!(!batch.git);
+            if batch.rescan {
+                let since = now.get() - last;
+                assert!(since >= RESCAN_INTERVAL, "{since:?}");
+                assert!(since < RESCAN_INTERVAL + WINDOW * 3, "{since:?}");
+                last = now.get();
+                rescans += 1;
+            }
+        }
+
+        assert!(rescans >= 3, "{rescans}");
+    }
+
+    #[test]
+    fn a_rescan_comes_due_while_only_ignored_events_arrive() {
+        let (raw, events) = mpsc::channel();
+        for _ in 0..1_000 {
+            raw.send(Ok(created("/r/.git/objects/ab/cd"))).unwrap();
+        }
+        drop(raw);
+        let start = Instant::now();
+        let now = Cell::new(start);
+        let clock = ticking(&now, Duration::from_millis(100));
+
+        let batch = batcher(events, clock, Some(start + RESCAN_INTERVAL)).next_changes();
+
+        assert_eq!(batch, Some(periodic_rescan()));
+    }
+
+    #[test]
+    fn a_source_that_loses_nothing_gets_no_periodic_rescan() {
+        let now = Cell::new(Instant::now());
+        let mut batcher = batcher(queued(10), ticking(&now, RESCAN_INTERVAL), None);
+
+        while let Some(batch) = batcher.next_changes() {
+            assert!(!batch.rescan);
+        }
     }
 
     #[test]
     fn a_steady_stream_is_cut_every_window() {
-        let events = queued(1_000);
         let now = Cell::new(Instant::now());
-        let clock = || {
-            now.set(now.get() + Duration::from_millis(1));
-            now.get()
-        };
+        let clock = ticking(&now, Duration::from_millis(1));
+        let mut batcher = batcher(queued(1_000), clock, None);
 
-        let mut batches = 0;
-        while let Some(batch) = next_changes(&events, None, &clock) {
+        let mut count = 0;
+        while let Some(batch) = batcher.next_changes() {
             assert_eq!(batch.folders, folders(&["/r/src"]));
-            batches += 1;
+            count += 1;
         }
 
         // The clock ticks once per event, so each full batch holds its first event and the 200
         // of its window: 1,000 events make four full batches and a part.
-        assert_eq!(batches, 5);
+        assert_eq!(count, 5);
     }
 
     #[test]
@@ -468,6 +604,10 @@ mod tests {
     fn the_batcher_ends_when_its_events_close() {
         let now = Instant::now();
 
-        assert_eq!(next_changes(&queued(0), None, &|| now), None);
+        for rescan_at in [None, Some(now + RESCAN_INTERVAL)] {
+            let mut batcher = batcher(queued(0), || now, rescan_at);
+
+            assert_eq!(batcher.next_changes(), None);
+        }
     }
 }

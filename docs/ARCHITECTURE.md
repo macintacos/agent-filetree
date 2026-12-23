@@ -534,8 +534,12 @@ path, back through `event_loop::forward` as `AppEvent::Changed`. `App::apply_cha
 lists each named folder again with `Tree::relist`, which skips a folder whose listing
 doesn't show and keeps the nodes of entries still there; after lost events it lists every
 shown folder. Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`,
-and expanding a collapsed folder lists it again. On a git change, a rescan or any changed
-folder, `App::apply_changes` asks `GitReader` for a fresh read.
+and expanding a collapsed folder lists it again. On a git change, any changed folder or a
+rescan that changes a listing, `App::apply_changes` asks `GitReader` for a fresh read.
+FSEvents can lose an event without saying so, so on FSEvents the batching thread also asks
+for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the batch it is sending. That
+rescan leaves `Changes::git` unset, so one that finds nothing new neither redraws nor
+reads git.
 
 Git status: the library's `git_status` module (`src/git_status.rs`) runs three git calls
 through `commits::run_git`, which strips inherited `GIT_*` variables.
@@ -620,13 +624,13 @@ shows lines. When that call's own line is hidden, the cursor goes to the nearest
 line before it; when there is none, or the call's line dropped, to the oldest line shown.
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
-outside the family's project, as the call spelled it, and the realpath of each file an
+outside the family's project, as its feed line holds it, and the realpath of each file an
 edit wrote there, with when one last did. The project is the git worktree holding the
 session's directory, or that directory outside git, fixed when the companion first follows
 the family. A path's `..`s are folded, then its symlinks resolved, before it is compared
 with the project. `App::fold_activity` fills the record from every batch. The footer's
 count and `go`'s list read the realpaths, so a file spelled two ways counts once, and the
-feed's lines are matched by the spelled paths. The record is apart from the feed because
+feed's lines are matched by the paths they hold. The record is apart from the feed because
 the feed drops its oldest lines, and apart from the core's `Store` because the core
 doesn't know a session's project. `OutsideFilter`, in the same file, decides which feed
 lines get the outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and

@@ -267,6 +267,19 @@ fn staging_a_file_asks_for_git() {
     ));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_native_watcher_asks_for_a_rescan_with_no_file_changed() {
+    let (_dir, root) = canonical_tempdir();
+    let (mut watcher, changes) = Watcher::spawn(Backend::Native, None, Instant::now);
+    watcher.set_folders(&root, BTreeSet::new());
+
+    // A rescan notice from `FSEvents` itself sets `git` too.
+    assert!(batch_where(&changes, ARRIVAL, |batch| {
+        batch.rescan && !batch.git
+    }));
+}
+
 #[test]
 fn git_dir_finds_dot_git_above_the_root() {
     let repo = fixture_repo();

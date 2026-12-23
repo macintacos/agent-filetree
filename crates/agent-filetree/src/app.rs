@@ -402,8 +402,10 @@ impl App {
 
     /// Lists again each changed folder whose listing shows — every shown folder after a rescan —
     /// and redraws when a listing changed, keeping the cursor on its node or, if that went, its
-    /// nearest visible ancestor; any change, a rescan or a git signal asks for a git read.
+    /// nearest visible ancestor. A git signal, a named folder or a changed listing asks for a git
+    /// read.
     fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
+        let names_folder = !changes.folders.is_empty();
         let folders = if changes.rescan {
             self.tree.shown_folders()
         } else {
@@ -424,7 +426,7 @@ impl App {
             }
         }
 
-        if changes.git || changes.rescan || !folders.is_empty() {
+        if changes.git || names_folder || relisted {
             self.request_git();
         }
         if !relisted {
@@ -1638,11 +1640,33 @@ mod tests {
             ..Changes::default()
         });
 
-        for event in [git, changed(&[ROOT])] {
+        let rescan_and_folder = AppEvent::Changed(Changes {
+            folders: [PathBuf::from(ROOT)].into(),
+            rescan: true,
+            ..Changes::default()
+        });
+
+        for event in [git, changed(&[ROOT]), rescan_and_folder] {
             flow_for_event(&mut app, event, &fs);
 
             assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
         }
+    }
+
+    #[test]
+    fn a_periodic_rescan_that_finds_nothing_neither_redraws_nor_asks_for_git() {
+        let fs = test_fs::fixture_fs();
+        let (mut app, _) = crates_app(&fs);
+        app.take_git_request();
+        let rescan = AppEvent::Changed(Changes {
+            rescan: true,
+            ..Changes::default()
+        });
+
+        let flow = flow_for_event(&mut app, rescan, &fs);
+
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(app.take_git_request(), None);
     }
 
     #[test]
@@ -1716,6 +1740,7 @@ mod tests {
         let (mut app, crates) = crates_app(&fs);
         add(&mut fs, ROOT, test_fs::file("new-root.txt", 1, 1));
         add(&mut fs, &crates, test_fs::file("new-crate.txt", 1, 1));
+        app.take_git_request();
 
         let rescan = AppEvent::Changed(Changes {
             rescan: true,
@@ -1726,6 +1751,7 @@ mod tests {
         let rows = shown(&app);
         assert!(rows.contains(&Path::new(ROOT).join("new-root.txt")));
         assert!(rows.contains(&Path::new(&crates).join("new-crate.txt")));
+        assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
     }
 
     #[test]
