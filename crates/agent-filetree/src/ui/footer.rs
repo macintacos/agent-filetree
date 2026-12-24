@@ -257,6 +257,9 @@ fn say(notice: Notice) -> Said {
         Notice::NoRecentFolders => news("no recent folders"),
         Notice::NoOutsideEdits => news("no edits outside"),
         Notice::NoNamedLines => news("no lines mentioned yet"),
+        Notice::Rebuilding => news("building agent-filetree"),
+        Notice::RebuildFailed => trouble("build failed, see log"),
+        Notice::NotOwnCheckout => trouble("not in agent-filetree"),
     }
 }
 
@@ -532,6 +535,9 @@ mod tests {
             (Notice::NoRecentFolders, news("no recent folders")),
             (Notice::NoOutsideEdits, news("no edits outside")),
             (Notice::NoNamedLines, news("no lines mentioned yet")),
+            (Notice::Rebuilding, news("building agent-filetree")),
+            (Notice::RebuildFailed, trouble("build failed, see log")),
+            (Notice::NotOwnCheckout, trouble("not in agent-filetree")),
         ] {
             let said = say(notice);
 

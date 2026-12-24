@@ -1762,6 +1762,59 @@ fn follows_a_claude_code_panes_session_file() {
     companion.wait_for("05:30:00");
 }
 
+/// A companion that shows a Claude Code session in a folder of a stand-in checkout of
+/// agent-filetree, whose build task is the shell script `build`; returned with the checkout.
+fn start_in_own_checkout(build: &str) -> (Companion, PathBuf) {
+    let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
+    let sandbox = companion.sandbox.path().canonicalize().unwrap();
+    let checkout = sandbox.join("checkout");
+    let package = checkout.join("crates/agent-filetree");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("Cargo.toml"), "").unwrap();
+    let tasks = checkout.join(".mise/tasks");
+    fs::create_dir_all(&tasks).unwrap();
+    path_with_fake(&tasks, "build", build);
+    focus_claude_pane(
+        &sandbox.join("state/agent-filetree"),
+        "0123abcd-5678-4ef0-9abc-def012345678",
+        &package,
+    );
+    companion.wait_for("Cargo.toml");
+
+    (companion, checkout)
+}
+
+#[test]
+fn a_rebuild_starts_the_companion_again_on_the_same_session() {
+    let (mut companion, checkout) = start_in_own_checkout("pwd > built-in");
+
+    companion.press(b"R");
+    companion.wait_for(LEAVE_ALTERNATE_SCREEN);
+    let text = companion.text();
+    let (_, restarted) = text.split_once(LEAVE_ALTERNATE_SCREEN).unwrap();
+    companion.output = restarted.as_bytes().to_vec();
+
+    // A file of the session's folder, not of `--root`.
+    companion.wait_for("Cargo.toml");
+    let built_in = fs::read_to_string(checkout.join("built-in")).unwrap();
+    assert_eq!(Path::new(built_in.trim()), checkout);
+    let starts = companion.log().matches("starting").count();
+    assert_eq!(starts, 2, "{}", companion.log());
+    assert_quits_and_restores(companion, |companion| companion.press(b"q"));
+}
+
+#[test]
+fn a_failed_rebuild_leaves_the_companion_running_and_logs_why() {
+    let (mut companion, _) = start_in_own_checkout("echo 'error[E0308]: mismatched' >&2; exit 101");
+
+    companion.press(b"R");
+
+    companion.wait_for("failed,");
+    companion.wait_for_log("error[E0308]: mismatched", LIMIT);
+    assert!(!companion.text().contains(LEAVE_ALTERNATE_SCREEN));
+    assert_quits_and_restores(companion, |companion| companion.press(b"q"));
+}
+
 #[test]
 fn reveals_the_file_a_claude_code_prompt_names() {
     let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);

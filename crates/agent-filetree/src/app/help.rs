@@ -250,10 +250,13 @@ const SHEET: &[Group] = &[
     },
     Group {
         name: "",
-        rows: &[Many(
-            "these keys, quit",
-            &[("help", "these keys"), ("quit", "quit")],
-        )],
+        rows: &[
+            One("rebuild", "rebuild this app"),
+            Many(
+                "these keys, quit",
+                &[("help", "these keys"), ("quit", "quit")],
+            ),
+        ],
     },
 ];
 

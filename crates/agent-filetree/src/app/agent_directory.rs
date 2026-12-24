@@ -125,6 +125,13 @@ impl AgentDirectory {
 }
 
 impl App {
+    /// Where the shown session's agent works; `None` while no session shows.
+    pub(super) fn agent_directory(&self) -> Option<&Path> {
+        self.agent_directory
+            .as_ref()
+            .map(|agent| agent.current.as_path())
+    }
+
     /// Records that the family of `root`, whose session runs in `directory`, shows since `at`, in
     /// epoch milliseconds. Returns whether the tree goes there: the family is new, or its
     /// directory is and the tree follows.

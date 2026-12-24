@@ -81,6 +81,7 @@ send_context = ["a"]
 clear_context = ["gc"]
 insert_path = ["@"]
 toggle_guard = ["x"]
+rebuild = ["R"]
 help = ["?"]
 quit = ["q", "<C-c>", "<C-x>d"]
 

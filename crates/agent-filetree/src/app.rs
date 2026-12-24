@@ -34,6 +34,7 @@ mod peek;
 mod preview;
 mod prompt;
 mod prompted;
+mod rebuild;
 mod references;
 mod row_lines;
 mod search;
@@ -216,6 +217,7 @@ pub struct App {
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     quit_by_user: bool,
+    rebuild: rebuild::Rebuild,
 }
 
 /// Whether gaining focus asks the terminal for its colours again.
@@ -374,6 +376,7 @@ impl App {
             flash: Vec::new(),
             details_shown: false,
             quit_by_user: false,
+            rebuild: rebuild::Rebuild::default(),
         }
     }
 
@@ -726,6 +729,7 @@ impl App {
             .or_else(|| context::perform(self, action))
             .or_else(|| insert_path::perform(self, action))
             .or_else(|| guard::perform(self, action))
+            .or_else(|| rebuild::perform(self, action, fs))
             .unwrap_or(Flow::Continue)
     }
 
@@ -917,6 +921,12 @@ pub enum Notice {
     NoOutsideEdits,
     /// `gr` has no line to offer.
     NoNamedLines,
+    /// A build of the companion runs, which restarts it.
+    Rebuilding,
+    /// The companion could not be built and installed.
+    RebuildFailed,
+    /// The agent does not work in a checkout of agent-filetree.
+    NotOwnCheckout,
 }
 
 /// What the loop hears besides terminal input.
@@ -1104,6 +1114,7 @@ pub fn actions() -> Vec<&'static Action> {
         context::ACTIONS,
         insert_path::ACTIONS,
         guard::ACTIONS,
+        rebuild::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -1948,6 +1959,12 @@ mod tests {
             "",
             "x",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=GuardFailed(Unavailable)",
+        ),
+        (
+            "rebuild",
+            "",
+            "R",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NotOwnCheckout",
         ),
     ];
 

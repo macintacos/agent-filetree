@@ -165,8 +165,10 @@ More: [The feed](behaviour.md#the-feed).
 | --- | --- | --- |
 | `?` | show the keys | `help` |
 | `q`, `<C-c>`, `<C-x>d` | quit | `quit` |
+| `R` | in agent-filetree's own repo: rebuild and restart | `rebuild` |
 
-More: [The keys sheet](behaviour.md#the-keys-sheet).
+More: [The keys sheet](behaviour.md#the-keys-sheet) and
+[Rebuilding the companion](behaviour.md#rebuilding-the-companion).
 
 ### Counts
 

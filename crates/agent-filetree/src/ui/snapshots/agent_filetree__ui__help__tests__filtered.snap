@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/age                      3 more v"
+"/age                      4 more v"
 "l       open, peek, page          "
 "f       follow the agent          "
 "w       next changed file         "

@@ -54,6 +54,9 @@ and draws each frame.
 - **Naming the main checkout may run on the loop.** `main_checkout` in `app/git.rs` reads
   the root's `.git` file and a `commondir` file when the first read of git after a re-root
   arrives. Both are small.
+- **Finding the companion's own checkout may run on the loop.** `checkout_of` in
+  `app/rebuild.rs` tries to read one small manifest in each folder above the agent's
+  directory, once per press of `R`.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.

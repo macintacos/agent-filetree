@@ -957,6 +957,12 @@ returns to the pane the companion opened from once the layout is back. `stop_wor
 waits up to `rex::CALL_LIMIT` in all for the queued calls, pastes included, and leaves
 behind one still running.
 
+Rebuilding: `app/rebuild.rs` binds `R` and finds the checkout of agent-filetree that holds
+the agent's directory. `event_loop::run` runs that checkout's `.mise/tasks/build` as a
+task beside the loop. Once it succeeds the loop ends as a quit does, and `main` replaces
+the process with the program it was started as, so the pid, the pane and the arguments
+stay and the new build follows the same session. A failure goes to the log and the footer.
+
 Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the text
 `pane_paste::paste_text` builds, one paste per path, because OpenCode collapses a long
 paste into a chip, and each bracketed, so no character in a path acts as a key press.
