@@ -2,6 +2,12 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
+## Unreleased
+
+### Fixed
+
+- The Claude Code plugin's hooks now run the program its `command` option names, as `/filetree` does. Set the option to the binary's absolute path if the `agent-filetree` on your `PATH` can't run, such as a mise shim that fails, which blocks every tool call.
+
 ## 0.0.1
 
 agent-filetree 0.0.1 adds a live file tree that sits beside OpenCode or Claude Code, in a split of the [Rex](https://www.superlogical.com/rex/docs) terminal multiplexer, and follows what the agent reads, edits and runs. It is the first release.

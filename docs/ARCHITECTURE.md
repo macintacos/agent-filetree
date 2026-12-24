@@ -309,12 +309,17 @@ tag, so it never installs a plugin newer than the binary (§ Companion, Setup). 
 `hooks/hooks.json` holds both halves: five command hooks that run `agent-filetree hook` (§
 Claude Code hook), and the `register.ts` mod module.
 
+Each command hook runs `"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}" hook`, so the
+`command` option names the hooks' program as it does the mod's. Claude Code exports the
+option to hooks under that name, and refuses a shell-form hook that holds
+`${user_config.*}`. `hooks.test.ts` runs each hook's command through `sh`.
+
 `PreToolUse` runs `agent-filetree hook` synchronously, with `onFailure: "block"` and a
 5-second `timeout`, so its `started` line is on disk before the tool runs and before the
 Post hooks append theirs, and a hook that is missing, crashes, times out or is too old to
 know `hook` blocks the call and shows its error. `PostToolUse`, `PostToolUseFailure`,
-`Stop` and `UserPromptSubmit` run `agent-filetree hook || exit 1` with `async`, so they
-never hold up a turn and any failure is a non-blocking hook error.
+`Stop` and `UserPromptSubmit` add `|| exit 1` and run with `async`, so they never hold up
+a turn and any failure is a non-blocking hook error.
 
 The mod writes the pane's Focus to the pane's state file, the same file the reporter
 writes, so the companion knows which session the pane shows. Without `REX_BLOCK` it writes
@@ -1296,8 +1301,8 @@ companion with `src/harness.rs`'s `build_companion`, the build `test claude` run
 replaces itself with `claude --plugin-dir plugins/claude <args>` in the caller's
 directory, with the build's directory first on `PATH` through `path_with_companion`, which
 `test claude`'s turns share. The mod resolves `agent-filetree` on that `PATH` before it
-opens the companion, so the hooks, the mod and `/filetree` with the plugin's default
-`command` all run the build. It sets nothing else, so Claude Code reads the caller's
+opens the companion, so with the plugin's default `command` the hooks, the mod and
+`/filetree` all run the build. It sets nothing else, so Claude Code reads the caller's
 config, or the `CLAUDE_CONFIG_DIR` the caller set, and the plugin loads for that session
 only.
 
