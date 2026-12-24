@@ -62,12 +62,11 @@ fn sheet_line(app: &App, line: &SheetLine) -> Line<'static> {
     }
 }
 
-/// `keys    text`, all of it quiet when the keys can't run here.
+/// `keys    text`, all of it dim when the keys can't run here.
 fn row_line(app: &App, row: &SheetRow) -> Line<'static> {
-    let quiet = app.shades().ink(Ink::Quiet);
     let labels: Vec<&str> = row.keys.iter().map(|key| key.label.as_str()).collect();
     let (keys, style) = if labels.is_empty() {
-        (UNBOUND.to_owned(), quiet.into())
+        (UNBOUND.to_owned(), app.shades().ink(Ink::Quiet).into())
     } else {
         (labels.join(" "), theme::HELP_KEY)
     };
@@ -79,7 +78,7 @@ fn row_line(app: &App, row: &SheetRow) -> Line<'static> {
     if app.can_run(row.action) {
         line
     } else {
-        Line::styled(line.to_string(), quiet)
+        Line::styled(line.to_string(), app.shades().ink(Ink::Dim))
     }
 }
 
@@ -204,19 +203,19 @@ mod tests {
     }
 
     #[test]
-    fn keys_that_cannot_run_here_are_quiet() {
+    fn keys_that_cannot_run_here_are_dim() {
         let mut app = typed("?");
         app.set_shades(&van_helsing_shades());
-        let quiet = app.shades().ink(Ink::Quiet);
+        let dim = app.shades().ink(Ink::Dim);
 
         let terminal = render_sized(&mut app, 34, TALL);
 
         let buffer = terminal.backend().buffer();
-        for (text, is_quiet) in [("regex, one folder", true), ("between matches", false)] {
+        for (text, is_dim) in [("regex, one folder", true), ("between matches", false)] {
             let (y, line) = line_with(&terminal, text);
             let text_x = u16::try_from(line.find(text).unwrap()).unwrap();
             for x in [0, text_x] {
-                assert_eq!(buffer[(x, y)].fg == quiet, is_quiet, "{text} at {x}");
+                assert_eq!(buffer[(x, y)].fg == dim, is_dim, "{text} at {x}");
             }
         }
     }

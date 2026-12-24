@@ -11,7 +11,7 @@ use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use agent_filetree_core::{Badge, Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
@@ -160,7 +160,7 @@ impl FeedView<'_> {
         let edge = glyphs.border.horizontal_top;
         let quiet = self.context.ink(Ink::Quiet);
         let style = if self.is_rule_lit {
-            Style::new()
+            Style::new().fg(Color::Reset)
         } else if self.is_active {
             theme::ACTIVE_BORDER
         } else {

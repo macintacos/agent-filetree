@@ -243,7 +243,18 @@ impl Subject<'_> {
         self.is_folder() && !self.node.is_expanded()
     }
 
-    /// Whether a name that recedes comes forward to the terminal's text colour.
+    /// Whether git ignores it. A ghost shows as deleted instead.
+    fn is_ignored(&self) -> bool {
+        self.row.dimmed && !self.row.ghost
+    }
+
+    /// Whether its name and facts are dim, unless a change of this turn colours the name.
+    fn recedes(&self) -> bool {
+        (self.is_ignored() || self.row.ghost) && !self.stands_out()
+    }
+
+    /// Whether a row that recedes comes forward: its name to the terminal's text colour, its facts
+    /// to the grey of any other row's.
     fn stands_out(&self) -> bool {
         self.pointed == Pointed::Hover || self.has_keys()
     }
@@ -355,7 +366,7 @@ impl<'a> TreeView<'a> {
         }
 
         let name_end = name_x.saturating_add(shown.width());
-        if let Some((link, style)) = self.link(subject.node) {
+        if let Some((link, style)) = self.link(subject) {
             let link_x = name_end.saturating_add(1);
             let link_room = columns.facts_end.saturating_sub(link_x + end.width);
             if link_room >= LINK_MIN {
@@ -372,7 +383,8 @@ impl<'a> TreeView<'a> {
         let button = row_end(area, MENU_BUTTON);
         if subject.menu_button.is_some() {
             let text = format!(" {}", self.glyphs.menu);
-            put(button.x - area.x, &text, self.quiet_style());
+            let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+            put(button.x - area.x, &text, quiet);
         }
 
         let matches: Vec<Rect> = self
@@ -482,9 +494,7 @@ impl<'a> TreeView<'a> {
 
     /// The name in `hue`, else in the terminal's text colour, or dim where it recedes.
     fn name_style(&self, subject: &Subject<'_>, hue: Option<Color>) -> Style {
-        let is_ignored = subject.row.dimmed && !subject.row.ghost;
-        let recedes = (is_ignored || subject.row.ghost) && !subject.stands_out();
-        let resting = if recedes {
+        let resting = if subject.recedes() {
             self.shades.ink(Ink::Dim)
         } else {
             Color::Reset
@@ -493,7 +503,7 @@ impl<'a> TreeView<'a> {
         let style = Style::new().fg(hue.unwrap_or(resting));
         if subject.row.ghost {
             style.add_modifier(Modifier::CROSSED_OUT)
-        } else if is_ignored && hue.is_none() {
+        } else if subject.is_ignored() && hue.is_none() {
             style.add_modifier(Modifier::ITALIC)
         } else {
             style
@@ -533,7 +543,7 @@ impl<'a> TreeView<'a> {
             Kind::File => self.glyphs.file_icon(&printable(subject.node.name())),
         };
 
-        if subject.row.dimmed {
+        if subject.is_ignored() {
             (icon, self.shades.ink(Ink::Dim))
         } else {
             (icon, colour)
@@ -561,17 +571,24 @@ impl<'a> TreeView<'a> {
             facts.extend(self.quiet_fact(subject));
         }
         if facts.is_empty() && self.is_ignored(subject) && !self.glyphs.ignored.is_empty() {
-            facts.push(self.quiet(self.glyphs.ignored).into());
+            facts.push(self.quiet(subject, self.glyphs.ignored).into());
         }
         facts
     }
 
-    fn quiet(&self, text: impl Into<Cow<'static, str>>) -> Span<'static> {
-        Span::styled(text, self.quiet_style())
+    fn quiet(&self, subject: &Subject<'_>, text: impl Into<Cow<'static, str>>) -> Span<'static> {
+        Span::styled(text, self.quiet_style(subject))
     }
 
-    fn quiet_style(&self) -> Style {
-        Style::new().fg(self.shades.ink(Ink::Quiet))
+    /// How the row's facts draw: quiet, or dim beside a dim name.
+    fn quiet_style(&self, subject: &Subject<'_>) -> Style {
+        let ink = if subject.recedes() && self.hue(subject).is_none() {
+            Ink::Dim
+        } else {
+            Ink::Quiet
+        };
+
+        Style::new().fg(self.shades.ink(ink))
     }
 
     /// The lock of a row that carries a guard, of one a folder's guard covers while it is
@@ -628,16 +645,18 @@ impl<'a> TreeView<'a> {
             .filter(|&status| status != GitStatus::Ignored && !subject.is_folder())
             .map(|status| theme::git_status_glyph(status).0.to_owned());
 
-        counts.or(letter).map(|text| self.quiet(text).into())
+        counts
+            .or(letter)
+            .map(|text| self.quiet(subject, text).into())
     }
 
     /// Why git leaves the row out, else how old it is.
     fn quiet_fact(&self, subject: &Subject<'_>) -> Option<Fact> {
         if self.is_ignored(subject) {
-            return Some(self.quiet("ignored").into());
+            return Some(self.quiet(subject, "ignored").into());
         }
         if self.shows_git() && self.is_untracked(subject) {
-            return Some(self.quiet("untracked").into());
+            return Some(self.quiet(subject, "untracked").into());
         }
 
         let has_ages = self.columns.contains(&ColumnChoice::Modified);
@@ -652,7 +671,7 @@ impl<'a> TreeView<'a> {
     }
 
     fn is_ignored(&self, subject: &Subject<'_>) -> bool {
-        self.shows_git() && subject.row.dimmed && !subject.row.ghost
+        self.shows_git() && subject.is_ignored()
     }
 
     /// Whether git tracks nothing in it. The status a folder rolls up from a file inside does
@@ -691,21 +710,21 @@ impl<'a> TreeView<'a> {
 
         touched
             .or(subject.node.modified())
-            .map(|at| (format_age(at, self.now), self.quiet_style()))
+            .map(|at| (format_age(at, self.now), self.quiet_style(subject)))
     }
 
     /// A symlink's arrow and the target it names.
-    fn link(&self, node: &Node) -> Option<(String, Style)> {
-        let Kind::Symlink { link, target } = node.kind() else {
+    fn link(&self, subject: &Subject<'_>) -> Option<(String, Style)> {
+        let Kind::Symlink { link, target } = subject.node.kind() else {
             return None;
         };
-        let colour = match target {
-            SymlinkTarget::InRoot | SymlinkTarget::OutOfRoot => self.shades.ink(Ink::Quiet),
-            SymlinkTarget::Broken => Color::Red,
+        let style = match target {
+            SymlinkTarget::InRoot | SymlinkTarget::OutOfRoot => self.quiet_style(subject),
+            SymlinkTarget::Broken => Style::new().fg(Color::Red),
         };
         let text = format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str()));
 
-        Some((text, Style::new().fg(colour)))
+        Some((text, style))
     }
 
     fn detail(&self, detail: ColumnChoice, subject: &Subject<'_>) -> (String, Style) {
@@ -730,9 +749,9 @@ impl<'a> TreeView<'a> {
         };
 
         let style = if detail == ColumnChoice::Lines && self.is_long_file(node) {
-            self.quiet_style().add_modifier(Modifier::BOLD)
+            self.quiet_style(subject).add_modifier(Modifier::BOLD)
         } else {
-            self.quiet_style()
+            self.quiet_style(subject)
         };
         (text, style)
     }
@@ -1882,6 +1901,77 @@ mod tests {
     }
 
     #[test]
+    fn a_receding_name_comes_forward_under_the_cursor_while_it_has_the_keys() {
+        let scene = Scene::new();
+        let shades = van_helsing_shades();
+        let text = Color::Rgb(0xf8, 0xf8, 0xf2);
+        let dim = shades.on(Ground::Hover, shades.ink(Ink::Dim)).unwrap();
+        let bold = Modifier::BOLD | Modifier::ITALIC;
+
+        for (cursor_state, look) in [
+            (CursorState::Keys, (text, bold)),
+            (CursorState::MenuOpen, (text, bold)),
+            (CursorState::Away, (dim.fg.unwrap(), Modifier::ITALIC)),
+        ] {
+            let drawn = scene.draw(34, |view| TreeView {
+                cursor: scene.index(".env"),
+                cursor_state,
+                shades,
+                ..view
+            });
+
+            assert_eq!(drawn.look(".env", ".env"), look, "{cursor_state:?}");
+        }
+    }
+
+    #[test]
+    fn the_facts_of_a_row_recede_with_its_name() {
+        let shades = van_helsing_shades();
+        let on = |ground, ink| shades.on(ground, shades.ink(ink)).unwrap().fg.unwrap();
+        let mut scene = Scene::new()
+            .changed("src/gone.rs", Badge::Deleted, EARLIER)
+            .counted("src/gone.rs", counts(0, 96))
+            .changed("src/fresh.rs", Badge::Deleted, THIS_TURN)
+            .counted("src/fresh.rs", counts(0, 7));
+        scene.set_git(&[
+            (".env", GitStatus::Ignored),
+            ("link", GitStatus::Ignored),
+            ("target", GitStatus::Ignored),
+        ]);
+
+        let resting = scene.draw(44, |view| TreeView {
+            columns: vec![ColumnChoice::Git, ColumnChoice::Modified],
+            shades,
+            ..view
+        });
+        for (path, fact, ink) in [
+            ("target", "6d", Ink::Dim),
+            (".env", "!", Ink::Dim),
+            ("link", "docs/guide.md", Ink::Dim),
+            ("src/gone.rs", "-96", Ink::Dim),
+            ("src/gone.rs", "30m", Ink::Dim),
+            ("src/fresh.rs", "-7", Ink::Quiet),
+            ("LICENSE", "6d", Ink::Quiet),
+        ] {
+            let colour = resting.colour(path, fact);
+            assert_eq!(colour, on(Ground::Plain, ink), "{fact} of {path}");
+        }
+
+        for (cursor_state, colour) in [
+            (CursorState::Keys, on(Ground::Band, Ink::Quiet)),
+            (CursorState::Away, on(Ground::Hover, Ink::Dim)),
+        ] {
+            let pointed = scene.draw(34, |view| TreeView {
+                cursor: scene.index(".env"),
+                cursor_state,
+                shades,
+                ..view
+            });
+            assert_eq!(pointed.colour(".env", "ignored"), colour);
+        }
+    }
+
+    #[test]
     fn the_cursor_out_of_focus_is_not_bold() {
         let scene = Scene::new();
         let text = Color::Rgb(0xf8, 0xf8, 0xf2);
@@ -2018,6 +2108,22 @@ mod tests {
             assert!(!cell.modifier.contains(Modifier::UNDERLINED));
             assert_eq!(cell.bg, Color::Rgb(0x23, 0x24, 0x26));
         }
+    }
+
+    #[test]
+    fn a_match_in_a_receding_name_comes_forward() {
+        let matcher = literal("nv");
+        let shades = van_helsing_shades();
+
+        let drawn = Scene::new().draw(34, |view| TreeView {
+            matcher: Some(&matcher),
+            shades,
+            ..view
+        });
+
+        let text = Color::Rgb(0xf8, 0xf8, 0xf2);
+        assert_eq!(drawn.colour(".env", "nv"), text);
+        assert_eq!(drawn.colour(".env", ".e"), shades.ink(Ink::Dim));
     }
 
     #[test]

@@ -260,7 +260,7 @@ pub struct Glyphs {
     badges: Badges,
     kinds: Kinds,
     /// File name or extension, then its icon and the colour that icon rests in. Never red, which
-    /// says trouble.
+    /// says trouble. `docs/config.md` lists the types each slot colours; keep the two in step.
     file_types: &'static [(&'static str, &'static str, Color)],
 }
 
@@ -770,9 +770,10 @@ impl Ground {
 /// A grey between the terminal's background and its text colour, named for what draws in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ink {
-    /// Counts, ages and other facts beside a name.
+    /// Facts, labels and notices, such as a count, an age or a branch.
     Quiet,
-    /// The names that recede: those git ignores, and a file deleted in an earlier turn.
+    /// What recedes: the row of what git ignores, the name and facts of a file deleted in an earlier
+    /// turn, a key that can't run and an option that is off.
     Dim,
     /// Shapes that carry no text, such as a page's frame or a toggle that is off.
     Faint,

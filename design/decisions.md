@@ -285,6 +285,9 @@ Add new entries at the top, dated.
   Files that light up in step look like a selection. With the activity closed, a test that
   failed while the agent went on left no trace. With a page open, neither did a denied
   edit.
+- **Settled since:** "A brighter tree, with coloured icons and no lines", above, made
+  names rest in the text colour, so only a dimmed name in the tree still brightens under
+  the pointer.
 
 ## 2026-12-23: The keys that moved
 

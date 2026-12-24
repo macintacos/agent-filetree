@@ -37,8 +37,8 @@ must also hold from 28 to 48 columns and at 16 rows.
   `crates/agent-filetree/src/theme.rs`.
 - **Keep text bright.** Names take the terminal's own text colour, and the facts beside
   them a grey at 8:1. Among the greys for text, only `Dim` goes down to 4.5:1: for what
-  git ignores, and for a file deleted in an earlier turn. Shapes keep 3:1. Each holds on
-  whatever ground it lies.
+  git ignores, a file deleted in an earlier turn, a key that can't run and a search option
+  that is off. Shapes keep 3:1. Each holds on whatever ground it lies.
 - **Move only to show state, or where a menu came from.** While a call runs, a soft light
   crosses the touched row's icon and name again and again. It takes the colour of the
   badge the call leaves, or cyan, the working colour, for a call that leaves none. No bar

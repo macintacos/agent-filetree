@@ -468,42 +468,42 @@ search again. When a key asks for a hidden path, its `App::note_hidden` makes th
 say that the path's name is hidden.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
-glyph per activity kind, the badge glyphs and a colour per badge. Every view draws its
-colours and glyphs from them. The same file's `[theme]` config section picks the glyph set
-with `glyphs`, and `GlyphSet::detect` runs only for `auto`. The section's
-`[theme.palette]` table becomes `SlotOverrides`, a colour per overridden ANSI slot, which
-applies in two steps that share the slot as their key: `App::shades_for` builds the shades
-with the overridden slots replaced, and `ui::draw` ends by redrawing every cell drawn in
-an overridden slot. `Shades`, also there, works out from the terminal's own colours each
-`Ground` a row can lie on and each `Ink`, a grey between background and text, on every
-ground. `Ground::Added` and `Ground::Removed` tint what a diff's line lies on, each until
-it stands off that by the same contrast, and `Shades::over` gives a tint together with the
-hover or the band. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every
-view's cursor row and hover with it, over any tint already there; `ground::tint` does the
-same for a tree row and leaves its weight alone. When the terminal doesn't report its
-colours, the cursor row is reverse video and a hovered row is underlined from its icon on.
-`ui::draw` keeps a margin of one cell, `MARGIN`, at each side of the pane and of a framed
-page's inside, and every view draws in what is left. Once a region has drawn its rows,
-`ground::draw_ends` ends each row's ground in the margins, with a half block, or a whole
-cell in a glyph set that has none. `Mouse::text_cell` gives a pointer in a margin the cell
-of text beside it. `draw_ends` also gives `App` each run of lit rows as a `Rounded`, and
-`ground::round_card` makes one of a row and what opened from it. After each frame,
-`event_loop::draw` asks `Corners::show`, in `src/corners.rs`, for the Kitty graphics
-commands that round them, and writes those in the frame's own synchronized update, so
-neither shows without the other. Each picture fills one cell and is clear except outside
-the corner. Its size is given in cells, because Rex tells the companion the cell size of
-one screen only, and another may show the same pane with cells of another size. `main.rs`
-leaves the corners square where the terminal takes no Kitty pictures, in tmux, and in a
-glyph set without half blocks. `Ground::Band` means the cursor or a press and
-`Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
-`ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
-pane is out of focus, and in the tree while another region or a palette has the keys
-(`App::tree_cursor_state`, whose `CursorState::ground` gives the ground). A row with its
-menu open lies on `Ground::Open`, the menu on `Ground::Menu` and the item under its cursor
-on `Ground::Picked`, each a step above the last. Their steps are smaller on a light
-background. The picked item is a `Rounded` too, inside the menu's. The tree view,
-`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
-cost as a small one.
+glyph per activity kind, the badge glyphs, a colour per badge, and an icon and colour per
+file type. Every view draws its colours and glyphs from them. The same file's `[theme]`
+config section picks the glyph set with `glyphs`, and `GlyphSet::detect` runs only for
+`auto`. The section's `[theme.palette]` table becomes `SlotOverrides`, a colour per
+overridden ANSI slot, which applies in two steps that share the slot as their key:
+`App::shades_for` builds the shades with the overridden slots replaced, and `ui::draw`
+ends by redrawing every cell drawn in an overridden slot. `Shades`, also there, works out
+from the terminal's own colours each `Ground` a row can lie on and each `Ink`, a grey
+between background and text, on every ground. `Ground::Added` and `Ground::Removed` tint
+what a diff's line lies on, each until it stands off that by the same contrast, and
+`Shades::over` gives a tint together with the hover or the band. `App` holds it, and
+`ground::lay` in `src/ui/ground.rs` draws every view's cursor row and hover with it, over
+any tint already there; `ground::tint` does the same for a tree row and leaves its weight
+alone. When the terminal doesn't report its colours, the cursor row is reverse video and a
+hovered row is underlined from its icon on. `ui::draw` keeps a margin of one cell,
+`MARGIN`, at each side of the pane and of a framed page's inside, and every view draws in
+what is left. Once a region has drawn its rows, `ground::draw_ends` ends each row's ground
+in the margins, with a half block, or a whole cell in a glyph set that has none.
+`Mouse::text_cell` gives a pointer in a margin the cell of text beside it. `draw_ends`
+also gives `App` each run of lit rows as a `Rounded`, and `ground::round_card` makes one
+of a row and what opened from it. After each frame, `event_loop::draw` asks
+`Corners::show`, in `src/corners.rs`, for the Kitty graphics commands that round them, and
+writes those in the frame's own synchronized update, so neither shows without the other.
+Each picture fills one cell and is clear except outside the corner. Its size is given in
+cells, because Rex tells the companion the cell size of one screen only, and another may
+show the same pane with cells of another size. `main.rs` leaves the corners square where
+the terminal takes no Kitty pictures, in tmux, and in a glyph set without half blocks.
+`Ground::Band` means the cursor or a press and `Ground::Hover` the pointer:
+`App::control_ground` picks one for a control, which `ground::lay_control` also makes
+bold. The cursor's ground is the fainter one while the pane is out of focus, and in the
+tree while another region or a palette has the keys (`App::tree_cursor_state`, whose
+`CursorState::ground` gives the ground). A row with its menu open lies on `Ground::Open`,
+the menu on `Ground::Menu` and the item under its cursor on `Ground::Picked`, each a step
+above the last. Their steps are smaller on a light background. The picked item is a
+`Rounded` too, inside the menu's. The tree view, `src/ui/tree_view.rs`, draws only the
+rows on screen, so a large tree scrolls at the same cost as a small one.
 
 The tree view gives a name or a badge a hue only for what the agent did, and an icon the
 colour of what the row is. For each row on screen it gathers a `Subject`, the row with its

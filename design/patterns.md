@@ -32,7 +32,8 @@ is two narrower, because the pane's first and last column hold no text.
 4. **Right end.** Each row fills its own, with no columns. In order: the line counts
    (`+4 −9`), or a word in their place, such as `conflict`, `denied` or the letter of
    git's status, then on a closed folder the badge of what changed inside, then the lock
-   of a guard, then a mark's check.
+   of a guard, then a mark's check. Beside a name in `Ink::Dim` the counts, the age and
+   the quiet words are `Ink::Dim` too, and they come forward to `Ink::Quiet` with it.
 
 `TreeView::facts` ranks what the right end says, and `ui/tree_view/right_end.rs` fits it:
 a fact shows only while the name still fits beside it. The counts or the word give way
@@ -340,8 +341,9 @@ key goes.
 `ui/help.rs` draws the sheet `?` opens, from the `SHEET` table in `app/help.rs`. Its rows
 are grouped under bold headings, and each pairs related keys, such as `j k  down, up`.
 Keep a row's text within 18 cells, so that nothing is cut at 28 columns. A test fails when
-an action has no row. Keys are in the accent, and a key that can't act now is quiet.
-Pressing a key on the sheet runs it. `/` filters the sheet to one action a row.
+an action has no row. Keys are in the accent, and the row of one that can't act now is
+`Ink::Dim`. Pressing a key on the sheet runs it. `/` filters the sheet to one action a
+row.
 
 ## Lists
 

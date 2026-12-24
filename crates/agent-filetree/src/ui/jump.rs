@@ -229,16 +229,26 @@ mod tests {
     }
 
     #[test]
-    fn an_outside_file_takes_its_own_types_icon() {
+    fn an_outside_file_takes_its_own_types_icon_and_the_name_none_of_its_colour() {
         let app = wrote_outside(&["/tmp/main.rs"], GlyphSet::Nerd, "go");
 
         let palette = palette(&app, app.jump().unwrap(), Rect::new(0, 0, 60, 10));
 
-        let (icon, _) = app.glyphs().file_icon("main.rs");
-        assert_eq!(
-            palette.lines[0].to_string(),
-            format!("{icon} main.rs  /tmp")
-        );
+        let (icon, colour) = app.glyphs().file_icon("main.rs");
+        let line = &palette.lines[0];
+        assert_eq!(line.to_string(), format!("{icon} main.rs  /tmp"));
+        assert_eq!(line.spans[0].style.fg, Some(colour));
+        let name = line.spans.iter().find(|span| span.content == "main.rs");
+        assert_eq!(name.unwrap().style.fg, None);
+    }
+
+    #[test]
+    fn a_ranked_folders_icon_is_coloured_as_in_the_tree() {
+        let app = ranked(&LABELS);
+
+        let palette = palette(&app, app.jump().unwrap(), Rect::new(0, 0, 60, 10));
+
+        assert_eq!(palette.lines[0].spans[0].style.fg, Some(theme::FOLDER));
     }
 
     /// The app after `gr`, following a session whose agent named `lines` of files under the root,

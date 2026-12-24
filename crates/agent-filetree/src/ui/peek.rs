@@ -1,4 +1,4 @@
-//! A file's peek: a block under its row, over the guides, on the pointer's ground.
+//! A file's peek: a block under its row, on the pointer's ground.
 
 use std::time::SystemTime;
 

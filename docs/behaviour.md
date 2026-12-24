@@ -155,7 +155,8 @@ merge conflict and a broken link.
   icon.
 - **The right end** shows the first of these that applies: `denied`, the lines added and
   deleted, `conflict`, or git's letter. A guard's lock, a mark's check and a closed
-  folder's badge show beside it.
+  folder's badge show beside it. Beside a dimmed name, the line counts, the age and git's
+  letter are as dim as the name, until you point at the row.
 - **The row you point at**, with the cursor or the mouse, says one more thing when its
   right end is empty: `ignored`, `untracked` or an age.
 
@@ -873,8 +874,8 @@ does.
 - What you press stays lit until you let go.
 
 What the pointer rests on has a faint background, and on the cursor's brighter band while
-you press it. The name on a row or a feed line brightens, and a control is bold. It stays
-lit until the pointer moves, you press a key or the pane loses the focus.
+you press it. A dimmed name, such as an ignored file's, brightens, and a control is bold.
+It stays lit until the pointer moves, you press a key or the pane loses the focus.
 
 The first and the last column of the pane stay free of text. A row's background runs half
 a column into each, so it never ends right at a letter, and all the way in with
