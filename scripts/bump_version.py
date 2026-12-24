@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["cyclopts==5.9.0", "semver==3.2.2"]
@@ -16,33 +16,20 @@ from semver import Version
 
 Level = Literal["patch", "minor", "major"]
 
-ROOT: Final = Path(__file__).resolve().parent.parent
-
-# Each file's version line, up to the version itself.
-VERSION_LINES: Final = {
-    "Cargo.toml": r'^version\s*=\s*"',
-    "plugins/claude/.claude-plugin/plugin.json": r'^\s*"version":\s*"',
+# Keep in step with xtask release-notes, which checks they agree.
+_VERSION_LINES: Final = {
+    "Cargo.toml": re.compile(r'^(version\s*=\s*")[^"]*', re.MULTILINE),
+    "plugins/claude/.claude-plugin/plugin.json": re.compile(
+        r'^(\s*"version":\s*")[^"]*', re.MULTILINE
+    ),
 }
 
-# No --version: it would print the script's own.
-app = App(help_format="markdown", version_flags=[])
+# No --version: it would print 0.0.0, which reads like a release.
+app = App(version_flags=[])
 
 
-def latest_release(refs: str) -> Version:
-    """The highest version tagged in `git ls-remote`'s output, or 0.0.0 with none."""
-    tags = re.findall(r"refs/tags/v(\S+)$", refs, re.MULTILINE)
-    return max(
-        (Version.parse(tag) for tag in tags if Version.is_valid(tag)),
-        default=Version(0),
-    )
-
-
-def with_version(text: str, version_line: str, version: Version) -> str | None:
-    """Puts `version` on the one line `version_line` matches; None unless one does."""
-    replaced, count = re.subn(
-        rf'({version_line})[^"]*', rf"\g<1>{version}", text, flags=re.MULTILINE
-    )
-    return replaced if count == 1 else None
+class VersionLineError(Exception):
+    """A file doesn't have exactly one version line."""
 
 
 @app.default
@@ -57,40 +44,60 @@ def bump(level: Level, *, dry_run: bool = False) -> None:
         level: The part of the version to raise.
         dry_run: Print the version, and change no file.
     """
-    refs = subprocess.run(
-        ["git", "ls-remote", "--tags", "--refs", "origin", "v*"],
-        cwd=ROOT,
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    ).stdout
-    version = latest_release(refs).next_version(level)
+    refs = _git("ls-remote", "--tags", "--refs", "origin", "v*")
+    version = _latest_release(refs).next_version(level)
 
     if not dry_run:
-        write_version(version)
+        root = Path(_git("rev-parse", "--show-toplevel").removesuffix("\n"))
+        _write_version(root, version)
 
     print(version)
 
 
-def write_version(version: Version) -> None:
-    """Writes `version` to every file that holds one, or to none if one has no place."""
+def _git(*args: str) -> str:
+    """Runs git in the current directory and returns its stdout."""
+    return subprocess.run(
+        ["git", *args], check=True, stdout=subprocess.PIPE, text=True
+    ).stdout
+
+
+def _latest_release(refs: str) -> Version:
+    """The highest version tagged in `git ls-remote`'s output, or 0.0.0 with none."""
+    tags = re.findall(r"refs/tags/v(\S+)$", refs, re.MULTILINE)
+    return max(
+        (Version.parse(tag) for tag in tags if Version.is_valid(tag)),
+        default=Version(0),
+    )
+
+
+def _write_version(root: Path, version: Version) -> None:
+    """Writes the version to every file that holds one.
+
+    Raises:
+        VersionLineError: A file doesn't have exactly one version line; no file is
+            changed.
+    """
     texts: dict[Path, str] = {}
-    for name, version_line in VERSION_LINES.items():
-        path = ROOT / name
-        text = with_version(path.read_text(), version_line, version)
-        if text is None:
-            sys.exit(f"bump_version: {name} should have exactly one version line")
-        texts[path] = text
+    for name, version_line in _VERSION_LINES.items():
+        path = root / name
+        texts[path], count = version_line.subn(rf"\g<1>{version}", path.read_text())
+        if count != 1:
+            raise VersionLineError(f"{name} should have exactly one version line")
 
     for path, text in texts.items():
         path.write_text(text)
 
     # Rewrites only the workspace's own crates in Cargo.lock.
-    subprocess.run(["cargo", "update", "--quiet", "--workspace"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "update", "--quiet", "--workspace"], cwd=root, check=True)
+
+
+def main() -> None:
+    """Runs the command, printing a failure as one line."""
+    try:
+        app()
+    except (subprocess.CalledProcessError, OSError, VersionLineError) as error:
+        sys.exit(f"bump_version: {error}")
 
 
 if __name__ == "__main__":
-    try:
-        app()
-    except subprocess.CalledProcessError as error:
-        sys.exit(f"bump_version: {error}")
+    main()

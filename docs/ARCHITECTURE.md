@@ -1312,6 +1312,12 @@ reaches the sandbox's `Curl` and `Password` crate-internally and names the guard
 `agent_filetree_core::repo_key`, which makes `crates/core` `xtask`'s one workspace
 dependency.
 
+`scripts/` holds standalone uv scripts that a person or an agent runs by hand. Each
+declares its own dependencies, and the `.lock` file beside it pins them. Logic behind a
+mise task, a hook or a workflow goes in `xtask` instead. `bump_version.py` sets the next
+release's version, and `release-notes` checks it. A script's tests are a module named
+after it under `crates/xtask/tests/it/`, so `mise run test` runs them.
+
 ## Claude Code hook
 
 `agent-filetree hook` is how Claude Code reports tool calls, turn ends, and the files

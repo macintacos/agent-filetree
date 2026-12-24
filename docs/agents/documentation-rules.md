@@ -118,8 +118,10 @@ change with it. Its pointer file says when and how to edit it.
   quotes changes it. See [install](references/install.md).
 - **`CHANGELOG.md`**: what each release does, read by people installing or upgrading. It
   holds one section per version, which the release workflow publishes as that version's
-  GitHub release notes. A new version in `Cargo.toml` changes it, alongside `version` in
-  `plugins/claude/.claude-plugin/plugin.json`. See [changelog](references/changelog.md).
+  GitHub release notes, and the first section can be `## Unreleased` instead. A change a
+  user would notice adds an entry. A new version in `Cargo.toml` changes it too, alongside
+  `version` in `plugins/claude/.claude-plugin/plugin.json`. See
+  [changelog](references/changelog.md).
 - **`CONTRIBUTING.md`**: the contributor front door, for anyone about to change the repo.
   It holds the setup commands, the everyday tasks and links into `docs/`. A changed setup
   command or everyday task changes it alongside `docs/DEVELOPMENT.md`, and so does moving

@@ -96,10 +96,12 @@ local linters = new Mapping<String, Step> {
   ["Python(Lint)      [[builtins.ruff]]"] = Builtins.ruff
 
   // `uv check` runs ty with the dependencies the script declares. It takes one script a
-  // call, is a preview command, and runs the newest ty unless told which.
+  // call, is a preview command, and runs the newest ty unless told which. mise.lock
+  // doesn't hold ty's version, so raise it here by hand.
   ["Python(Type)      [[builtins.ty]]"] = (Builtins.ty) {
     glob = "scripts/*.py"
-    check = "printf '%s\\n' {{ files }} | xargs -n 1 uv check --quiet --ty-version 1.5.0 --script"
+    check =
+      #"printf '%s\n' {{ files }} | xargs -n 1 uv check --quiet --locked --ty-version 1.5.0 --script"#
     env { ["UV_PREVIEW"] = "1" }
   }
 
@@ -151,6 +153,8 @@ hooks {
             "**/*.ts",
             "**/package.json",
             "**/bun.lock",
+            "scripts/*.py",
+            "scripts/*.lock",
           )
         check = #"out=$(mise run -q test 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }"#
       }
