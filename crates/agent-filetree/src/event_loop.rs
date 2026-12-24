@@ -3,6 +3,7 @@
 use std::io;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::{self, context::ContextFile};
@@ -169,7 +170,8 @@ impl Workers {
 /// toggled. A yank goes to the terminal as OSC 52, and a request for its colours as queries, as
 /// soon as the input that made it; the colours are also asked for every `COLOUR_POLL` while the
 /// pane is out of focus. The pane's title is the root's name, set after the frame that first shows
-/// it. `corners` is `None` where the terminal can't round them.
+/// it. A build of the companion a key asked for runs beside the loop, which its success ends.
+/// `corners` is `None` where the terminal can't round them.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -186,6 +188,7 @@ pub async fn run(
     // Kept between resizes, because asking for it opens the terminal's device.
     let mut window = window_size().ok();
     let mut title = String::new();
+    let mut builds = JoinSet::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
     // flash or a lit row always gets one more tick to clear it.
@@ -241,6 +244,9 @@ pub async fn run(
             Some(Err(failed)) = producers.join_next() => {
                 return Err(failed).context("an event producer failed");
             }
+            Some(built) = builds.join_next() => {
+                app.rebuilt(built.context("waiting for the build").flatten())
+            }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
@@ -256,12 +262,34 @@ pub async fn run(
         if app.take_colour_request() {
             terminal_colours::ask_again(terminal.backend_mut());
         }
+        if let Some(checkout) = app.take_rebuild() {
+            builds.spawn(install(checkout));
+        }
         match flow {
             Flow::Quit => return Ok(()),
             Flow::Redraw => needs_redraw = true,
             Flow::Continue => {}
         }
     }
+}
+
+/// Installs the companion from `checkout` with its own build task, run by path because mise refuses
+/// the config of a checkout nobody has trusted yet. Fails with what the build wrote to stderr.
+async fn install(checkout: PathBuf) -> anyhow::Result<()> {
+    let output = tokio::process::Command::new(checkout.join(".mise/tasks/build"))
+        .current_dir(&checkout)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .with_context(|| format!("starting the build in {}", checkout.display()))?;
+
+    anyhow::ensure!(
+        output.status.success(),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
 }
 
 /// Draws a frame that the terminal shows only once it is whole, because a new size wipes the screen

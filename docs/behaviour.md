@@ -950,6 +950,23 @@ that decides which show.
 - Once you open the feed, the corner stops showing that denial or failure, even after you
   close the feed.
 
+## Rebuilding the companion
+
+`R` is for developing agent-filetree itself. While the agent works in a checkout of
+agent-filetree, a worktree included, `R` builds the companion from that checkout, installs
+it with cargo and starts it again in the same pane, following the same session. The footer
+says `building agent-filetree`, and the tree works as usual until the build is done.
+Pressing `R` again meanwhile starts no second build.
+
+- If the build fails, the companion keeps running. The footer says
+  `build failed, see log`, and [the log](reference.md#files) holds what cargo printed.
+- Anywhere else, `R` only says `not in agent-filetree`.
+- The new companion starts afresh: open folders, marks and the feed go back to how a
+  companion opens.
+- It starts from the same path as the old one, so it is the new build only if cargo
+  installed the old one too. A companion installed another way, such as a released copy,
+  comes back unchanged, with the new build in cargo's bin directory.
+
 ## The count in OpenCode's sidebar
 
 The reporter adds a line such as `3 files touched` to OpenCode's own sidebar, inside or

@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/ find a key             19 more v"
+"/ find a key             20 more v"
 "@       name in the prompt        "
 "x       guard from edits          "
 "gc      take context back         "

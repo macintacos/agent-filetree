@@ -12,6 +12,7 @@ mod ui;
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::mpsc::RecvTimeoutError;
@@ -85,7 +86,13 @@ fn main() -> ExitCode {
     let (name, result) = match cli.command {
         Some(Command::Hook) => return hook(),
         Some(Command::Setup) => ("agent-filetree setup", setup()),
-        None => ("agent-filetree", run(&cli)),
+        None => (
+            "agent-filetree",
+            run(&cli).and_then(|end| match end {
+                End::Quit => Ok(()),
+                End::Rebuilt => Err(start_again()),
+            }),
+        ),
     };
 
     match result {
@@ -96,6 +103,23 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Why the companion's run ended.
+enum End {
+    Quit,
+    /// A rebuild installed a new build, to start in this one's place.
+    Rebuilt,
+}
+
+/// Runs the program at the path this process was started from in its place, with the same
+/// arguments, pid and pane, so it follows the same session. Returns only why it could not.
+fn start_again() -> anyhow::Error {
+    let mut args = env::args_os();
+    let program = args.next().unwrap_or_else(|| "agent-filetree".into());
+    let error = std::process::Command::new(&program).args(args).exec();
+
+    anyhow::Error::new(error).context(format!("starting {} again", program.display()))
 }
 
 /// Runs `agent-filetree setup` on the user's terminal and environment.
@@ -166,7 +190,7 @@ fn hook() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run(cli: &Cli) -> anyhow::Result<()> {
+fn run(cli: &Cli) -> anyhow::Result<End> {
     let root = resolve_root(&cli.root)?;
 
     let sections = load_config_file(
@@ -222,9 +246,10 @@ fn run(cli: &Cli) -> anyhow::Result<()> {
         })
         .transpose()?;
 
+    let mut app = App::new(tree, glyphs, sections);
     let result = run_tui(
         cli,
-        &mut App::new(tree, glyphs, sections),
+        &mut app,
         Session {
             service_file,
             sessions_dir: claude::sessions_dir(&state_home),
@@ -239,7 +264,14 @@ fn run(cli: &Cli) -> anyhow::Result<()> {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
     }
-    result
+
+    result.map(|()| {
+        if app.is_rebuilt() {
+            End::Rebuilt
+        } else {
+            End::Quit
+        }
+    })
 }
 
 /// Where the companion learns which session to follow.

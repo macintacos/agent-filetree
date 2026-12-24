@@ -108,6 +108,11 @@ otherwise. Put that directory on your `PATH` ahead of any released copy.
 [install.md § From a clone](install.md#from-a-clone) says how to register the checkout's
 plugins.
 
+Once that companion runs beside an agent working in a checkout or worktree of this repo,
+press `R` in it to run the same build there and restart it on the same session.
+[behaviour.md § Rebuilding the companion](behaviour.md#rebuilding-the-companion) says what
+it keeps.
+
 ## Tasks
 
 | Task | What it runs |

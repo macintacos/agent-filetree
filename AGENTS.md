@@ -96,7 +96,8 @@ also takes `claude`:
 companion, then opens an OpenCode TUI on the user's shared service with the reporter
 loaded and the build first on its `PATH`. Both are for the user. Never run `build` without
 `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it replaces the user's installed
-companion. Never run the OpenCode `try tui` except against the sandbox, from
+companion. `R` in a companion runs `build` too, so press it only in one started with that
+set. Never run the OpenCode `try tui` except against the sandbox, from
 `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
 `mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
 Run `try tui -t claude` only in a scratch Rex block, on a throwaway `CLAUDE_CONFIG_DIR`
