@@ -2,11 +2,15 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
-## Unreleased
+## 0.0.2
+
+agent-filetree 0.0.2 fixes the Claude Code plugin's hooks, so you can keep them working when the `agent-filetree` on your `PATH` can't run.
 
 ### Fixed
 
 - The Claude Code plugin's hooks now run the program its `command` option names, as `/filetree` does. Set the option to the binary's absolute path if the `agent-filetree` on your `PATH` can't run, such as a mise shim that fails, which blocks every tool call.
+
+**Full Changelog**: https://github.com/macintacos/agent-filetree/compare/v0.0.1...v0.0.2
 
 ## 0.0.1
 
