@@ -2,7 +2,7 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
-## 0.1.0
+## 0.0.1
 
 The first release: a live file tree that sits in a Rex split beside OpenCode or Claude Code and follows what the agent reads, edits and runs.
 
@@ -30,4 +30,4 @@ agent-filetree setup
 
 The binaries run on macOS and Linux, on arm64 and x86_64.
 
-Start with the [user guide](https://github.com/macintacos/agent-filetree/blob/v0.1.0/docs/guide.md): it has a recommended setup and a walkthrough of each common task. The [install page](https://github.com/macintacos/agent-filetree/blob/v0.1.0/docs/install.md) covers installing without mise, upgrading and troubleshooting, and the [reference](https://github.com/macintacos/agent-filetree/blob/v0.1.0/docs/reference.md) lists every key.
+Start with the [user guide](https://github.com/macintacos/agent-filetree/blob/v0.0.1/docs/guide.md): it has a recommended setup and a walkthrough of each common task. The [install page](https://github.com/macintacos/agent-filetree/blob/v0.0.1/docs/install.md) covers installing without mise, upgrading and troubleshooting, and the [reference](https://github.com/macintacos/agent-filetree/blob/v0.0.1/docs/reference.md) lists every key.

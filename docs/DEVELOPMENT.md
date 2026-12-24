@@ -354,35 +354,48 @@ variables a git hook sets, and uses a neutral identity. It needs `git` 2.28 or l
 ## Cutting a release
 
 Pushing a `v<version>` tag publishes a release. Every release needs a new version, because
-Claude Code keeps its cached copy of the plugin while the version stays the same. If
-`main` already carries a version that has no tag, start at step 3, the changelog.
+Claude Code keeps its cached copy of the plugin while the version stays the same. You
+choose whether the release is a `patch`, `minor` or `major` one, and
+`scripts/bump_version.py` works out the version. It raises that part of the highest
+`v<version>` tag on GitHub, or of 0.0.0 before the first release. From 0.1.2, a `patch`
+gives 0.1.3, a `minor` 0.2.0 and a `major` 1.0.0.
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml`, then update `Cargo.lock` to
-   match:
+If the last release run failed and its tag is still there, follow § When the release run
+fails first, because the script would skip that version.
+
+1. On a branch from the latest `main`, set the version. The script needs uv, which
+   `mise run setup` installs:
 
    ```bash
-   cargo update --workspace
+   scripts/bump_version.py <patch|minor|major>
    ```
 
-2. Set the same `version` in `plugins/claude/.claude-plugin/plugin.json`.
+   The script prints the version, which is `<version>` in the steps below, and writes it
+   to `Cargo.toml`, `Cargo.lock` and `plugins/claude/.claude-plugin/plugin.json`. If
+   `main` already carries that version, it changes nothing. Until the version's tag is
+   pushed, the same choice gives the same version, so you can run it again. With
+   `--dry-run`, it only prints the version.
 
-3. Give `CHANGELOG.md` a `## <version>` section, which becomes the release notes. If it is
-   already there, check that it covers what a user would notice in the commits since the
-   last release, or in the whole history for the first one.
+2. Give `CHANGELOG.md` a `## <version>` section, which becomes the release notes. If its
+   first section is `## Unreleased`, or a version that `git ls-remote --tags origin`
+   doesn't list, rename that section and put the new version in its links. If the new
+   version already has a section, move the unreleased entries into it instead. Check that
+   it covers what a user would notice in the commits since the last release, or in the
+   whole history for the first one.
 
-4. Check that the versions agree and the changelog has the section, and read the notes it
+3. Check that the versions agree and the changelog has the section, and read the notes it
    prints:
 
    ```bash
    cargo run -q --locked -p xtask -- release-notes v<version>
    ```
 
-5. Open a PR, unless the steps above changed nothing. Its `Release` workflow builds and
+4. Open a PR, unless the steps above changed nothing. Its `Release` workflow builds and
    packs all four targets, macOS and Linux on arm64 and x86_64, and publishes nothing.
    When the PR changes only versions and the changelog, add the `docs-not-needed` label,
    because the docs gate counts `plugin.json` as user-visible.
 
-6. Once `main` has the changes, check out its latest commit, which is the one to release.
+5. Once `main` has the changes, check out its latest commit, which is the one to release.
    The last command prints its full sha:
 
    ```bash
@@ -391,7 +404,7 @@ Claude Code keeps its cached copy of the plugin while the version stays the same
    git rev-parse HEAD
    ```
 
-   Repeat step 3, the changelog, and step 4, the version check, on this commit, because
+   Repeat step 2, the changelog, and step 3, the version check, on this commit, because
    the tag publishes this commit's changelog. Then check that its `CI` run succeeded,
    because the `Release` workflow runs no tests:
 
@@ -402,7 +415,7 @@ Claude Code keeps its cached copy of the plugin while the version stays the same
    If the changelog needs a change or the `CI` run failed, go back to your branch with
    `git switch -`, merge a PR with the fix, then start this step again.
 
-7. Tag that commit, push the tag, and go back to the branch you were on:
+6. Tag that commit, push the tag, and go back to the branch you were on:
 
    ```bash
    git tag -a v<version> -m v<version> <full commit sha>
@@ -472,7 +485,8 @@ version.
 
 A failed run publishes nothing, but its tag stays. Until you fix that,
 `agent-filetree setup` can install the plugins for a version that isn't out, because it
-checks only that the tag exists. Do one of these soon:
+checks only that the tag exists. `scripts/bump_version.py` counts that version as released
+too, so the next release would skip it. Do one of these soon:
 
 - If the failure was temporary, such as a download that timed out, rerun it with
   `gh run rerun <run id> --failed`, then start again at § Check the release.
@@ -485,7 +499,7 @@ checks only that the tag exists. Do one of these soon:
 
   It should print `release not found`, or show a draft, which was never published. If it
   shows a published release, keep the tag and release a new version, as § Check the
-  release says. Otherwise delete the tag, merge the fix, then start again at step 6,
+  release says. Otherwise delete the tag, merge the fix, then start again at step 5,
   checking out the commit:
 
   ```bash

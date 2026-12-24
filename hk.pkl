@@ -54,6 +54,8 @@ local formatters = new Mapping<String, Step> {
     check = "biome format --no-errors-on-unmatched {{ files }}"
     fix = "biome format --write --no-errors-on-unmatched {{ files }}"
   }
+
+  ["Python(Format)    [[builtins.ruff_format]]"] = Builtins.ruff_format
 }
 
 // Linters — check rules without rewriting.
@@ -89,6 +91,18 @@ local linters = new Mapping<String, Step> {
   ["TS(Type)          [[builtins.tsc]]"] = (Builtins.tsc) {
     check =
       #""$(dirname {{workspace_indicator}})/node_modules/.bin/tsc" --noEmit -p {{workspace_indicator}}"#
+  }
+
+  ["Python(Lint)      [[builtins.ruff]]"] = Builtins.ruff
+
+  // `uv check` runs ty with the dependencies the script declares. It takes one script a
+  // call, is a preview command, and runs the newest ty unless told which. mise.lock
+  // doesn't hold ty's version, so raise it here by hand.
+  ["Python(Type)      [[builtins.ty]]"] = (Builtins.ty) {
+    glob = "scripts/*.py"
+    check =
+      #"printf '%s\n' {{ files }} | xargs -n 1 uv check --quiet --locked --ty-version 1.5.0 --script"#
+    env { ["UV_PREVIEW"] = "1" }
   }
 
   // GitHub Actions workflows. zizmor logs to stderr, which hk shows even on a
@@ -139,6 +153,8 @@ hooks {
             "**/*.ts",
             "**/package.json",
             "**/bun.lock",
+            "scripts/*.py",
+            "scripts/*.lock",
           )
         check = #"out=$(mise run -q test 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }"#
       }

@@ -32,5 +32,9 @@ bun   = "latest"
 node  = "latest"
 biome = "latest"
 
+# Python, for scripts/. uv runs each script with the dependencies it declares.
+uv   = "latest"
+ruff = "latest"
+
 [hooks]
 postinstall = "hk install --mise"

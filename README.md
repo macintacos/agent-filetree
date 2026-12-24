@@ -57,7 +57,7 @@ Then:
    agent-filetree setup
    ```
 
-3. Check the install. This prints a version, such as `agent-filetree 0.1.0`:
+3. Check the install. This prints a version, such as `agent-filetree 0.0.1`:
 
    ```bash
    agent-filetree --version
