@@ -1,6 +1,7 @@
 //! The companion's async loop and the producers that feed it events.
 
 use std::io;
+use std::iter;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,7 +19,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
-use agent_filetree::rex::{Link, News};
+use agent_filetree::rex::{HostMouse, Link, News};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::theme::Ground;
@@ -222,15 +223,21 @@ pub async fn run(
                         window = window_size().ok();
                     }
                     let now = SystemTime::now();
-                    let noted = app.note_input(&input, now);
-                    let flow = match input {
-                        Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
-                        input => flow_for_input(app, &input, &RealFs),
-                    };
-                    match flow {
-                        Flow::Continue => noted,
-                        flow => flow,
+                    if matches!(input, Event::Mouse(_) | Event::FocusGained) {
+                        app.set_host_mouse(HostMouse::read());
                     }
+                    let click = (input == Event::FocusGained)
+                        .then(|| app.focusing_click(now))
+                        .flatten();
+
+                    iter::once(input)
+                        .chain(click.into_iter().flatten().map(Event::Mouse))
+                        .fold(Flow::Continue, |flow, input| {
+                            match flow_for_terminal(app, input, now) {
+                                Flow::Continue => flow,
+                                flow => flow,
+                            }
+                        })
                 }
                 None => Flow::Quit,
             },
@@ -270,6 +277,20 @@ pub async fn run(
             Flow::Redraw => needs_redraw = true,
             Flow::Continue => {}
         }
+    }
+}
+
+/// Notes `input`, then does what it asks.
+fn flow_for_terminal(app: &mut App, input: Event, now: SystemTime) -> Flow {
+    let noted = app.note_input(&input, now);
+    let flow = match input {
+        Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
+        input => flow_for_input(app, &input, &RealFs),
+    };
+
+    match flow {
+        Flow::Continue => noted,
+        flow => flow,
     }
 }
 

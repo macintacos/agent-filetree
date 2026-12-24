@@ -990,7 +990,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
         }
         Event::FocusLost => {
             app.focus_source = FocusSource::Terminal;
-            app.move_pointer(None);
+            app.lose_pointer();
             app.hand_back();
             app.set_pane_focus(PaneFocus::Unfocused)
         }

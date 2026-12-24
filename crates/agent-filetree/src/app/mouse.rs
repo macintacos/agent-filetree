@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::keymap::{Action, Fired};
+use agent_filetree::rex::HostMouse;
 use agent_filetree::theme::Ground;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -95,6 +96,10 @@ pub(super) struct Mouse {
     pointer: Option<Position>,
     /// When the last mouse event came.
     moved_at: Option<SystemTime>,
+    /// The last mouse event, whatever has moved under it since.
+    seen: Option<Seen>,
+    /// This machine's mouse as the input being handled came.
+    host: Option<HostMouse>,
     /// What the row or the feed line the pointer came to rest on shows.
     rested_on: Option<Shown>,
     /// The last time the rows or the lines moved under a resting pointer.
@@ -104,6 +109,17 @@ pub(super) struct Mouse {
     last_click: Option<LastClick>,
     /// The key, item or call's words last clicked, until the pointer moves.
     spent: Option<Spent>,
+}
+
+/// A mouse event the pane was sent.
+#[derive(Debug, Clone, Copy)]
+struct Seen {
+    at: Position,
+    when: SystemTime,
+    /// This machine's mouse then; `None` when another machine's sent the event.
+    host: Option<HostMouse>,
+    /// Whether the pane has lost the focus since.
+    is_before_focus_loss: bool,
 }
 
 /// A left press on a target.
@@ -202,6 +218,14 @@ const WHEEL_ROWS: usize = 3;
 /// How long the header counts as hovered after the last mouse event: its toggles cover the branch,
 /// and a pointer that leaves the pane says nothing.
 const HOVER_FOR: Duration = Duration::from_secs(3);
+/// The longest this machine's mouse takes to reach the pane as input.
+const INPUT_LAG: Duration = Duration::from_millis(250);
+/// How far, in points, this machine's pointer can be from where the pane last heard of it and
+/// still be on that cell, which it reports only on entering.
+const STILL_WITHIN: f64 = 40.0;
+/// How long another machine's pointer can rest on something before it clicks it. Past that, a
+/// focus is taken for a key's: a pointer that leaves the pane says nothing.
+const AIM_FOR: Duration = Duration::from_secs(10);
 
 /// A move, with or without a button held, hovers the target under the pointer; a drag from a tree
 /// row marks the rows it crosses, and one from the feed's rule moves it. A left press lights its
@@ -213,6 +237,12 @@ const HOVER_FOR: Duration = Duration::from_secs(3);
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = app.mouse.text_cell(Position::new(event.column, event.row));
     app.mouse.moved_at = Some(now);
+    app.mouse.seen = Some(Seen {
+        at,
+        when: now,
+        host: app.mouse.host.filter(|host| host.used <= INPUT_LAG),
+        is_before_focus_loss: false,
+    });
 
     match event.kind {
         MouseEventKind::Moved => {
@@ -447,6 +477,49 @@ impl App {
         };
 
         Some((index.checked_sub(offset)?, ground))
+    }
+
+    /// Records what this machine's mouse says as the next input comes.
+    pub fn set_host_mouse(&mut self, host: Option<HostMouse>) {
+        self.mouse.host = host;
+    }
+
+    /// The press and release of the click that gave the pane the focus at `now`, if one did: Rex
+    /// keeps that click, and other terminals send it.
+    pub fn focusing_click(&self, now: SystemTime) -> Option<[MouseEvent; 2]> {
+        let seen = self.mouse.seen.filter(|_| self.is_in_rex())?;
+        let is_click = if let (Some(then), Some(host)) = (seen.host, self.mouse.host) {
+            let moved = (host.at.0 - then.at.0).hypot(host.at.1 - then.at.1);
+            host.pressed <= INPUT_LAG && moved <= STILL_WITHIN
+        } else {
+            // Nothing says whether another machine's button went down.
+            let rested = now.duration_since(seen.when).unwrap_or_default();
+            !seen.is_before_focus_loss && rested <= AIM_FOR
+        };
+        tracing::debug!(?seen, host = ?self.mouse.host, is_click, "gained the focus");
+        if !is_click {
+            return None;
+        }
+
+        let event = |kind| MouseEvent {
+            kind,
+            column: seen.at.x,
+            row: seen.at.y,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        Some([
+            event(MouseEventKind::Down(MouseButton::Left)),
+            event(MouseEventKind::Up(MouseButton::Left)),
+        ])
+    }
+
+    /// Takes the pointer away as the focus leaves: it may leave the pane without a word.
+    pub(super) fn lose_pointer(&mut self) -> Flow {
+        if let Some(seen) = &mut self.mouse.seen {
+            seen.is_before_focus_loss = true;
+        }
+        self.move_pointer(None)
     }
 
     /// What a release where the pointer is would click, at the index its row has now, and the
@@ -1010,7 +1083,7 @@ pub(crate) mod tests {
     use crate::app::preview::tests::{done, launched_edit};
     use crate::app::shimmer::tests::{ended_edit_of, touch};
     use crate::app::tests::{app, app_with_tree, feed, is_open, marked, relative_cursor_path};
-    use crate::app::{AppEvent, Notice, flow_for_event, flow_for_input};
+    use crate::app::{AppEvent, Notice, flow_for_event, flow_for_input, look};
     use crate::test_fs;
 
     const TREE: Rect = Rect::new(0, 1, 40, 5);
@@ -1232,6 +1305,146 @@ pub(crate) mod tests {
 
         click_at(&mut app, (NAME, 2), 600);
         assert_eq!(is_open(&app, "crates"), was_open);
+    }
+
+    /// The row the pointer is on in the tests of a click that focuses the pane.
+    const CRATES: (u16, u16) = (NAME, 2);
+
+    /// This machine's mouse in use, its button last pressed `pressed` milliseconds ago.
+    fn host_mouse(pressed: u64, at: (f64, f64)) -> HostMouse {
+        HostMouse {
+            pressed: Duration::from_millis(pressed),
+            used: Duration::ZERO,
+            at,
+        }
+    }
+
+    /// This machine's mouse, untouched while another machine's is in use.
+    fn idle_host_mouse() -> HostMouse {
+        HostMouse {
+            pressed: Duration::from_mins(10),
+            used: Duration::from_mins(10),
+            at: (0.0, 0.0),
+        }
+    }
+
+    /// An unfocused pane that Rex shows beside the agent's.
+    fn unfocused_app() -> App {
+        let mut app = mouse_app();
+        look::tests::place_beside_the_agent(&mut app);
+        lose_focus(&mut app);
+        app
+    }
+
+    fn lose_focus(app: &mut App) {
+        flow_for_input(app, &Event::FocusLost, &test_fs::fixture_fs());
+    }
+
+    /// Whether the pane, gaining the focus `millis` after the fixture's now while this machine's
+    /// mouse says `host`, clicks the row it last saw the pointer on.
+    fn clicks_on_focus(app: &mut App, host: Option<HostMouse>, millis: u64) -> bool {
+        let was_open = is_open(app, "crates");
+        app.set_host_mouse(host);
+        let click = app.focusing_click(after(millis));
+
+        flow_for_input(app, &Event::FocusGained, &test_fs::fixture_fs());
+        for event in click.into_iter().flatten() {
+            flow_for_mouse(app, event, &test_fs::fixture_fs(), after(millis));
+        }
+
+        is_open(app, "crates") != was_open
+    }
+
+    #[test]
+    fn a_click_that_focuses_the_pane_clicks_the_row_under_the_pointer() {
+        let mut app = unfocused_app();
+        app.set_host_mouse(Some(host_mouse(60_000, (500.0, 300.0))));
+        move_to(&mut app, CRATES);
+        // Rows that slid under the pointer clear the hover, not the place a click lands on.
+        app.mouse.pointer = None;
+
+        assert!(clicks_on_focus(
+            &mut app,
+            Some(host_mouse(20, (504.0, 296.0))),
+            60_000
+        ));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates"));
+    }
+
+    #[test]
+    fn a_click_that_focuses_the_pane_needs_no_move_since_the_focus_left() {
+        let mut app = unfocused_app();
+        app.set_host_mouse(Some(host_mouse(60_000, (500.0, 300.0))));
+        move_to(&mut app, CRATES);
+        lose_focus(&mut app);
+
+        assert!(clicks_on_focus(
+            &mut app,
+            Some(host_mouse(20, (500.0, 300.0))),
+            60_000
+        ));
+    }
+
+    #[test]
+    fn a_key_that_focuses_the_pane_clicks_nothing_under_a_resting_pointer() {
+        let mut app = unfocused_app();
+        app.set_host_mouse(Some(host_mouse(60_000, (500.0, 300.0))));
+        move_to(&mut app, CRATES);
+
+        assert!(!clicks_on_focus(
+            &mut app,
+            Some(host_mouse(60_000, (500.0, 300.0))),
+            100
+        ));
+    }
+
+    #[test]
+    fn a_click_outside_the_pane_that_focuses_it_clicks_nothing_in_it() {
+        let mut app = unfocused_app();
+        app.set_host_mouse(Some(host_mouse(60_000, (500.0, 300.0))));
+        move_to(&mut app, CRATES);
+
+        assert!(!clicks_on_focus(
+            &mut app,
+            Some(host_mouse(20, (100.0, 300.0))),
+            100
+        ));
+    }
+
+    #[test]
+    fn another_machines_pointer_clicks_as_it_focuses_the_pane_it_was_moving_over() {
+        for host in [Some(idle_host_mouse()), None] {
+            let mut app = unfocused_app();
+            app.set_host_mouse(host);
+            move_to(&mut app, CRATES);
+
+            assert!(clicks_on_focus(&mut app, host, 5_000), "{host:?}");
+        }
+    }
+
+    #[test]
+    fn another_machines_pointer_counts_as_gone_after_a_while() {
+        let mut app = unfocused_app();
+        move_to(&mut app, CRATES);
+
+        assert!(!clicks_on_focus(&mut app, Some(idle_host_mouse()), 11_000));
+    }
+
+    #[test]
+    fn another_machines_pointer_counts_as_gone_once_the_focus_leaves() {
+        let mut app = unfocused_app();
+        move_to(&mut app, CRATES);
+        lose_focus(&mut app);
+
+        assert!(!clicks_on_focus(&mut app, Some(idle_host_mouse()), 100));
+    }
+
+    #[test]
+    fn a_terminal_other_than_rex_sends_the_click_that_focuses_the_pane_itself() {
+        let mut app = mouse_app();
+        move_to(&mut app, CRATES);
+
+        assert!(!clicks_on_focus(&mut app, Some(idle_host_mouse()), 100));
     }
 
     #[test]

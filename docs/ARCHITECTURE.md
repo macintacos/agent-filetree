@@ -682,6 +682,16 @@ loop sets to the root's name after the first frame that shows it. The loop route
 `Event::Mouse` to `app::flow_for_mouse` with the time it read and every other input to
 `flow_for_input`.
 
+Rex keeps the click that focuses a pane and sends only the focus gained, as it does when a
+key moves the focus there. It does send an unfocused pane the pointer's moves. So when the
+pane gains the focus, `App::focusing_click` decides whether a click gave it, and the loop
+follows the focus with the press and release it makes up where the pointer last was.
+`rex::HostMouse` (`src/rex/host_mouse.rs`) reads this Mac's mouse with each mouse event
+and each focus gained. A mouse event that came while that mouse was in use is its own, and
+then a click is a press just now with the pointer still in place. Any other came from
+another machine's Rex, whose button nothing reports, and then a click is a focus soon
+after a move.
+
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies
 over an earlier one. `App::set_areas` places the tree's rows and each folder's icon, and

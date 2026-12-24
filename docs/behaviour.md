@@ -866,6 +866,14 @@ does.
 - On a page beside the tree, a click only moves the keys: one on the page gives it them,
   and one on the tree takes them back.
 - A double-click on a folder's name counts as one click.
+- While another pane has the focus, a click in Rex focuses the companion and does what it
+  would do there already, as soon as you press. It counts as a plain click, even with Ctrl
+  or Shift held. Rex tells the companion only that it gained the focus, so the companion
+  works out whether you clicked:
+  - On the Mac it runs on, it asks macOS whether you just pressed the button.
+  - From another machine, it takes a focus within 10 seconds of the pointer moving over
+    the pane for a click, even when a key gave it. A click only focuses the pane once the
+    pointer has rested for longer, or when it hasn't moved since the pane lost the focus.
 - A peek's last row turns bold under the pointer, to say a click opens the page. The line
   above the feed brightens, to say it can be dragged.
 - Over a peek, the wheel scrolls the tree. In the tree the cursor stays on its row, even

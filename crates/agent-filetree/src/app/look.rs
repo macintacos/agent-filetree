@@ -361,6 +361,11 @@ impl App {
         }
     }
 
+    /// Whether Rex has said where the pane sits.
+    pub(super) fn is_in_rex(&self) -> bool {
+        self.look.place.is_some()
+    }
+
     fn toggle_look(&mut self) {
         match self.look.stage {
             Stage::Closed | Stage::Narrowing(_) => self.ask_for_look(Asked::Directly),
@@ -614,7 +619,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::rex::{ReportedState, Window};
     use crossterm::event::Event;
@@ -651,6 +656,11 @@ mod tests {
             is_zoomed: false,
             share: Some(share),
         }
+    }
+
+    /// Has Rex say the pane sits beside the agent's.
+    pub(in crate::app) fn place_beside_the_agent(app: &mut App) {
+        hear(app, News::Place(Some(place(RIGHT))));
     }
 
     fn press(app: &mut App, keys: &str) -> Flow {
