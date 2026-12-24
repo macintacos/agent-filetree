@@ -69,6 +69,13 @@ two-face = { version = "0.5.3", default-features = false, features = [
   "syntect-onig",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "CGEvent",
+  "CGEventSource",
+  "CGEventTypes",
+] }
+
 [dev-dependencies]
 insta = "1.49.0"
 nix = { version = "0.32.0", features = [
