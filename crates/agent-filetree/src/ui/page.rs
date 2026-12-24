@@ -1255,11 +1255,11 @@ mod tests {
         press(&mut app, "A<C-w>j");
         assert!(app.are_keys_on_feed_lines());
         let (terminal, y) = title(&mut app);
-        let corner = row_text(&terminal, y).find("+ README").unwrap();
-        let corner = u16::try_from(corner).unwrap();
+        let corner_x = row_text(&terminal, y).find("+ README").unwrap();
+        let corner_x = u16::try_from(corner_x).unwrap();
         let colour = |x| terminal.backend().buffer()[(x, y)].fg;
-        assert_eq!(colour(corner), app.shades().ink(Ink::Faint));
-        assert_eq!(colour(corner + 2), Color::Reset, "the name");
+        assert_eq!(colour(corner_x), app.shades().ink(Ink::Faint));
+        assert_eq!(colour(corner_x + 2), Color::Reset, "the name");
     }
 
     #[test]

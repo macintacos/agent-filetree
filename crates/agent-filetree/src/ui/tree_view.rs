@@ -571,17 +571,21 @@ impl<'a> TreeView<'a> {
             facts.extend(self.quiet_fact(subject));
         }
         if facts.is_empty() && self.is_ignored(subject) && !self.glyphs.ignored.is_empty() {
-            facts.push(self.quiet(subject, self.glyphs.ignored).into());
+            facts.push(self.fact_span(subject, self.glyphs.ignored).into());
         }
         facts
     }
 
-    fn quiet(&self, subject: &Subject<'_>, text: impl Into<Cow<'static, str>>) -> Span<'static> {
-        Span::styled(text, self.quiet_style(subject))
+    fn fact_span(
+        &self,
+        subject: &Subject<'_>,
+        text: impl Into<Cow<'static, str>>,
+    ) -> Span<'static> {
+        Span::styled(text, self.fact_style(subject))
     }
 
     /// How the row's facts draw: quiet, or dim beside a dim name.
-    fn quiet_style(&self, subject: &Subject<'_>) -> Style {
+    fn fact_style(&self, subject: &Subject<'_>) -> Style {
         let ink = if subject.recedes() && self.hue(subject).is_none() {
             Ink::Dim
         } else {
@@ -647,16 +651,16 @@ impl<'a> TreeView<'a> {
 
         counts
             .or(letter)
-            .map(|text| self.quiet(subject, text).into())
+            .map(|text| self.fact_span(subject, text).into())
     }
 
     /// Why git leaves the row out, else how old it is.
     fn quiet_fact(&self, subject: &Subject<'_>) -> Option<Fact> {
         if self.is_ignored(subject) {
-            return Some(self.quiet(subject, "ignored").into());
+            return Some(self.fact_span(subject, "ignored").into());
         }
         if self.shows_git() && self.is_untracked(subject) {
-            return Some(self.quiet(subject, "untracked").into());
+            return Some(self.fact_span(subject, "untracked").into());
         }
 
         let has_ages = self.columns.contains(&ColumnChoice::Modified);
@@ -710,7 +714,7 @@ impl<'a> TreeView<'a> {
 
         touched
             .or(subject.node.modified())
-            .map(|at| (format_age(at, self.now), self.quiet_style(subject)))
+            .map(|at| (format_age(at, self.now), self.fact_style(subject)))
     }
 
     /// A symlink's arrow and the target it names.
@@ -719,7 +723,7 @@ impl<'a> TreeView<'a> {
             return None;
         };
         let style = match target {
-            SymlinkTarget::InRoot | SymlinkTarget::OutOfRoot => self.quiet_style(subject),
+            SymlinkTarget::InRoot | SymlinkTarget::OutOfRoot => self.fact_style(subject),
             SymlinkTarget::Broken => Style::new().fg(Color::Red),
         };
         let text = format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str()));
@@ -749,9 +753,9 @@ impl<'a> TreeView<'a> {
         };
 
         let style = if detail == ColumnChoice::Lines && self.is_long_file(node) {
-            self.quiet_style(subject).add_modifier(Modifier::BOLD)
+            self.fact_style(subject).add_modifier(Modifier::BOLD)
         } else {
-            self.quiet_style(subject)
+            self.fact_style(subject)
         };
         (text, style)
     }
@@ -1419,7 +1423,7 @@ mod tests {
             [theme::FOLDER, Color::Magenta, Color::Yellow, Color::Cyan]
                 .map(|slot| shades.on(Ground::Plain, slot).unwrap().fg.unwrap());
 
-        for (path, icon, name, modifier) in [
+        for (path, icon_colour, name_colour, modifier) in [
             ("src", blue, text, plain),
             ("Cargo.lock", magenta, text, plain),
             ("LICENSE", yellow, text, plain),
@@ -1429,8 +1433,12 @@ mod tests {
             (".env", dim, dim, Modifier::ITALIC),
         ] {
             let cells = drawn.cells(path);
-            assert_eq!(cells[0].fg, icon, "the icon of {path}");
-            assert_eq!((cells[2].fg, cells[2].modifier), (name, modifier), "{path}");
+            assert_eq!(cells[0].fg, icon_colour, "the icon of {path}");
+            assert_eq!(
+                (cells[2].fg, cells[2].modifier),
+                (name_colour, modifier),
+                "{path}"
+            );
         }
     }
 
@@ -1905,13 +1913,16 @@ mod tests {
         let scene = Scene::new();
         let shades = van_helsing_shades();
         let text = Color::Rgb(0xf8, 0xf8, 0xf2);
-        let dim = shades.on(Ground::Hover, shades.ink(Ink::Dim)).unwrap();
-        let bold = Modifier::BOLD | Modifier::ITALIC;
+        let dim_on_hover = shades.on(Ground::Hover, shades.ink(Ink::Dim)).unwrap();
+        let bold_italic = Modifier::BOLD | Modifier::ITALIC;
 
         for (cursor_state, look) in [
-            (CursorState::Keys, (text, bold)),
-            (CursorState::MenuOpen, (text, bold)),
-            (CursorState::Away, (dim.fg.unwrap(), Modifier::ITALIC)),
+            (CursorState::Keys, (text, bold_italic)),
+            (CursorState::MenuOpen, (text, bold_italic)),
+            (
+                CursorState::Away,
+                (dim_on_hover.fg.unwrap(), Modifier::ITALIC),
+            ),
         ] {
             let drawn = scene.draw(34, |view| TreeView {
                 cursor: scene.index(".env"),
