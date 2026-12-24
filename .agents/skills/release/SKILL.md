@@ -22,6 +22,9 @@ As an agent, also do the following:
   step 1 passes to `scripts/bump_version.py`. If they gave none, ask which one, showing
   the version each gives with `--dry-run`. If they named a version, pass the level that
   gives it, or ask when none does. Never work out or edit the version yourself.
+- **Write the changelog section yourself.** Step 2 is yours to do, not to ask the user
+  for. Read every PR and commit it lists, not only the titles, and rewrite entries that
+  don't fit the format it links to.
 - **Leave every merge to the user.** Where the section says to open a PR or merge a fix,
   open the PR, then wait for the user to merge it.
 - **Ask before you push the tag.** Pushing it publishes the release with no approval step,
