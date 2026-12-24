@@ -376,12 +376,35 @@ fails first, because the script would skip that version.
    pushed, the same choice gives the same version, so you can run it again. With
    `--dry-run`, it only prints the version.
 
-2. Give `CHANGELOG.md` a `## <version>` section, which becomes the release notes. If its
-   first section is `## Unreleased`, or a version that `git ls-remote --tags origin`
-   doesn't list, rename that section and put the new version in its links. If the new
-   version already has a section, move the unreleased entries into it instead. Check that
-   it covers what a user would notice in the commits since the last release, or in the
-   whole history for the first one.
+2. Write the version's `## <version>` section in `CHANGELOG.md`, which becomes the release
+   notes:
+
+   1. If the first section is `## Unreleased`, or a version that
+      `git ls-remote --tags origin` doesn't list, rename it and put the new version in its
+      links. If the new version already has a section, move the unreleased entries into it
+      instead. If there is no section to rename or add to, start one at the top.
+
+   2. List the commits since the last release, where `<last version>` is the highest
+      version `git ls-remote --tags origin` lists:
+
+      ```bash
+      git fetch --tags origin
+      git log --oneline v<last version>..origin/main
+      ```
+
+      The first release has no last version, so list the whole history with
+      `git log --oneline origin/main`.
+
+   3. Read the PR each commit names, because its subject leaves out most of what a user
+      sees. When a commit names no PR, read the commit with `git show <sha>`:
+
+      ```bash
+      gh pr view <number> --json title,body
+      ```
+
+   4. Write the section from what you read and the entries already there, as
+      [`agents/references/changelog.md` § What a release's section holds](agents/references/changelog.md#what-a-releases-section-holds)
+      says.
 
 3. Check that the versions agree and the changelog has the section, and read the notes it
    prints:
