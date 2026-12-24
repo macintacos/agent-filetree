@@ -1,3 +1,4 @@
+mod bump_version;
 mod docs_gate;
 mod docs_map;
 mod preflight;
