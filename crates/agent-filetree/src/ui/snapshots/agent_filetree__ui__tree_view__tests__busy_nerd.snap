@@ -2,14 +2,14 @@
 source: crates/agent-filetree/src/ui/tree_view.rs
 expression: screen(&drawn)
 ---
- docs                       +72 |
- src                             |
-│ auth                           |
-││ mod.rs                conflict|
-││ session.rs               +4 −9|
-││ token.rs                   −96|
-│ main.rs                   +6 −1|
- target                          |
+ docs                       +72 |
+ src                             |
+  auth                           |
+   mod.rs                conflict|
+   session.rs               +4 −9|
+   token.rs                   −96|
+  main.rs                   +6 −1|
+ target                          |
  .env                            |
  AGENTS.md                       |
  Cargo.lock                     |

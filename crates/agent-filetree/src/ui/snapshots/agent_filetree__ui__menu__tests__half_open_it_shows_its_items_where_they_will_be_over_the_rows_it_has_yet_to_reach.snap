@@ -7,7 +7,7 @@ expression: terminal.backend()
 "+ .git                            "
 "- crates                          "
 " - core                           "
-" |* CLAUDE.md                   1w"
+"  * CLAUDE.md                   1w"
 "  open the page            enter  "
 "  edit                         e  "
 "  the whole window         space  "

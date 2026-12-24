@@ -671,7 +671,7 @@ fn config_home(text: &str) -> TempDir {
 }
 
 /// The Nerd Font set's closed folder.
-const NERD_FOLDER: &str = "\u{eab6}";
+const NERD_FOLDER: &str = "\u{f07b}";
 /// The Plain set's closed folder.
 const PLAIN_FOLDER: &str = "\u{25b8}";
 

@@ -119,8 +119,7 @@ impl TreeView<'_> {
             })
     }
 
-    /// Lays `lights` over a drawn row: over its icon and name, a little way past them, and, without
-    /// the ground, over the line of the folder that holds it.
+    /// Lays `lights` over a drawn row: over its icon and name, and a little way past them.
     pub(super) fn draw_lights(
         &self,
         lights: &Lights<'_>,
@@ -137,15 +136,6 @@ impl TreeView<'_> {
             .collect();
         if colours.is_empty() {
             return;
-        }
-
-        if subject.row.depth > 0 && self.has_lines() {
-            let looks = lights.looks(0).into_iter();
-            let looks = looks.map(|(colour, look)| (colour, Lighting { glow: 0.0, ..look }));
-            let x = icon_x - columns.indent;
-            if x < area.right() {
-                lay(&mut buf[(x, area.y)], looks, &colours, lights.mark());
-            }
         }
 
         for cell in 0..lights.width + shimmer::SPILL {

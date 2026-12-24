@@ -70,9 +70,9 @@ fn heading(app: &App, path: &Path, width: usize) -> Line<'static> {
     let path = path.strip_prefix(app.root()).unwrap_or(path);
     let label = printable(path.as_os_str());
     let name = printable(path.file_name().unwrap_or_default());
-    let icon = Span::raw(app.glyphs().file_icon(&name));
+    let (icon, colour) = app.glyphs().file_icon(&name);
 
-    named_line(app, icon, &label, &[], width)
+    named_line(app, Span::styled(icon, colour), &label, &[], width)
 }
 
 /// `<line number>  <text>`, with the parts of the text that the query matches marked.
@@ -162,14 +162,15 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
 
-    use agent_filetree::theme::Shades;
+    use agent_filetree::theme::{GlyphSet, Shades};
     use ratatui::style::Modifier;
 
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{
-        band_rows, click_at, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_glyphs, band_rows, click_at, press, render_sized, row_text, typed,
+        van_helsing_shades,
     };
 
     /// Text that sets the terminal's title when it is not drawn inert.
@@ -350,6 +351,21 @@ mod tests {
             .map(|x| (x, buffer[(x, 3)].fg))
             .collect();
         assert_eq!(marked, [9, 10, 14, 15].map(|x| (x, theme::ACCENT)));
+    }
+
+    #[test]
+    fn a_heading_takes_its_files_icon_in_its_types_colour() {
+        let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Nerd, "");
+        press(&mut app, "g/x<CR>");
+        let found = vec![hit("src/main.rs", 1, "x")];
+        grepped(&mut app, Progress::Done(Ok(hits(found))));
+        draw(&mut app);
+
+        let palette = palette(&app, Rect::new(0, 0, 60, 10));
+
+        let (icon, colour) = app.glyphs().file_icon("main.rs");
+        let drawn = &palette.lines[0].spans[0];
+        assert_eq!((&*drawn.content, drawn.style.fg), (icon, Some(colour)));
     }
 
     #[test]

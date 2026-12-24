@@ -59,10 +59,13 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   when the terminal's colours are unknown. Take the cursor's ground from
   `App::cursor_ground`, which dims it while the pane is out of focus. Call `lay` after the
   row's own styles, because it recolours what is already drawn.
-- **In the tree, a hue means the agent did it.** Draw what git, the disk or the user did
-  in an `Ink`, except a conflict and a broken link, which are red, and give every colour a
-  glyph, a word or a weight that says the same, because `NO_COLOR` takes every colour out
-  of the frame.
+- **In the tree, a coloured name or badge means the agent did it.** Draw what git, the
+  disk or the user did in the text colour or an `Ink`, except a conflict and a broken
+  link, which are red. The one other hue is an icon's, which says what the row is and is
+  never red: `Glyphs::file_icon`, `theme::FOLDER`, `theme::SYMLINK` or
+  `theme::INSTRUCTION`. On a file the agent touched, the badge takes the icon's place. A
+  folder keeps its icon, in the badge's colour. Give every colour a glyph, a word or a
+  weight that says the same, because `NO_COLOR` takes every colour out of the frame.
 - **Take greys from `Shades::ink`, never `DarkGray`.** Each `Ink` keeps its contrast in
   every theme and on every ground, while slot 8 is a violet or a blue in some themes.
 

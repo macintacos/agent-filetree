@@ -4,8 +4,8 @@ expression: terminal.backend()
 ---
 "agent-filetree                          "
 " - core                               2h"
-" |* CLAUDE.md                           "
-" |. lib.rs                              "
+"  * CLAUDE.md                           "
+"  . lib.rs                              "
 " . Cargo.toml                           "
 "+ docs                                  "
 ". a-file-name-longer-~n-thirty-cells.txt"

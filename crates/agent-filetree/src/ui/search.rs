@@ -126,7 +126,7 @@ fn width_apart(parts: &[&Part]) -> usize {
 /// The options of `prompt`: `regex` and `in <folder>/` while they are on. While the prompt is open
 /// an option that is off shows too, and a click turns either on or off.
 pub(super) fn options(app: &App, prompt: &Prompt) -> Vec<Part> {
-    let quiet = app.shades().ink(Ink::Quiet);
+    let dim = app.shades().ink(Ink::Dim);
     let folder = prompt.folder().and_then(Path::file_name);
     let options = [
         (
@@ -148,7 +148,7 @@ pub(super) fn options(app: &App, prompt: &Prompt) -> Vec<Part> {
             let is_offer = on.is_none();
             let text = match on {
                 Some(on) => Span::styled(on, theme::OPTION_ON),
-                None => Span::styled(off.filter(|_| is_open)?, quiet),
+                None => Span::styled(off.filter(|_| is_open)?, dim),
             };
 
             Some(Part {
@@ -216,13 +216,14 @@ impl Widget for PromptLine<'_> {
 #[cfg(test)]
 mod tests {
     use agent_filetree::search::Found;
+    use agent_filetree::theme::Ink;
     use crossterm::event::{Event, KeyCode, KeyEvent};
     use ratatui::backend::Backend;
 
     use super::PromptLine;
     use crate::app::{App, AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs;
-    use crate::ui::tests::{render, render_sized, row_text, typed};
+    use crate::ui::tests::{render, render_sized, row_text, typed, van_helsing_shades};
 
     fn found(app: &mut App, relative: &[&str], done: bool) {
         let job = app.take_search_job().unwrap();
@@ -286,6 +287,22 @@ mod tests {
                 end,
                 "{width}"
             );
+        }
+    }
+
+    #[test]
+    fn an_option_that_is_off_is_dimmer_than_the_match_count() {
+        let mut app = typed("j/co.e");
+        app.set_shades(&van_helsing_shades());
+        found(&mut app, &["crates/core"], true);
+
+        let terminal = render(&mut app);
+
+        let line = row_text(&terminal, 11);
+        for (text, ink) in [(".*", Ink::Dim), ("dir", Ink::Dim), ("1 match", Ink::Quiet)] {
+            let x = u16::try_from(line.find(text).unwrap()).unwrap();
+            let colour = terminal.backend().buffer()[(x, 11)].fg;
+            assert_eq!(colour, app.shades().ink(ink), "{text}");
         }
     }
 

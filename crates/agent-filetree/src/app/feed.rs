@@ -1723,7 +1723,7 @@ pub(super) mod tests {
         let mut app = app_with_open_feed(12);
         let now = test_fs::now();
         let shades = app.shades();
-        let [faint, rest] = [Ink::Faint, Ink::Rest].map(|ink| shades.ink(ink));
+        let faint = shades.ink(Ink::Faint);
         let hover = Color::Rgb(0x1c, 0x1d, 0x1f);
         let rule = |app: &mut App| drawn(app)[(0, RULE)].fg;
         assert_eq!(rule(&mut app), faint);
@@ -1734,12 +1734,12 @@ pub(super) mod tests {
         assert_eq!(grounds, [Color::Reset, hover, Color::Reset]);
 
         mouse(&mut app, MouseEventKind::Moved, RULE, now);
-        assert_eq!(rule(&mut app), rest);
+        assert_eq!(rule(&mut app), Color::Reset);
 
         // Past the lowest the rule goes, so the pointer is no longer on it.
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), RULE, now);
         mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 29, now);
-        assert_eq!(drawn(&mut app)[(0, 28)].fg, rest);
+        assert_eq!(drawn(&mut app)[(0, 28)].fg, Color::Reset);
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 29, now);
         assert_eq!(drawn(&mut app)[(0, 28)].fg, faint);
     }

@@ -6,6 +6,29 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: A brighter tree, with coloured icons and no lines
+
+- **Asked:** after the overhaul, the maintainer found that "the colors look too dim". They
+  asked for colour on the file icons, and for text in "a brighter white", "except for
+  ignored files, which can stay on the dimmer side". They also asked to drop the
+  "descender lines that come down from the chevron", and to "replace the chevron with a
+  folder icon".
+- **Compared:** first solid and outlined folder icons, each in the text colour and in
+  blue. The outline in the text colour was built, and the maintainer turned it down: "I
+  like folder icons that are filled, I don't like the outline". Then filled icons alone,
+  in Van Helsing and Alucard, in four fills: blue, a softer blue, the facts' grey and the
+  text colour.
+- **Won:** filled folders in blue, from a pair of shapes that stay filled when open. Most
+  file types take the colour of a slot, the rest the text colour, and none is red. Names
+  take the terminal's text colour, the facts beside them the 8:1 grey the names had, and
+  ignored names keep 4.5:1.
+- **Why:** blue separates folders from files at a glance and is less bright than the
+  names. In the text colour the filled shapes drew the eye before the agent's work did.
+  Grey ones looked dim again, and the softer blue only looked duller. Blue also means
+  read, and folders once left it for that reason, when their names were blue too. Now only
+  the icon is, and a read file shows an eye, so the shape tells them apart. Red means
+  trouble, so a red file type would look like a failure.
+
 ## 2026-12-23: The narrow-pane overhaul
 
 - **Asked:** a redesign of every surface for the narrow split the companion runs in, with
@@ -100,6 +123,8 @@ Add new entries at the top, dated.
   on a dark ground. Half steps put an edit's yellow beside files nothing was touching, and
   in a folder of five files they lit most of the line. Two cells a level left 120 of this
   repository's names with no room for their counts at 28 columns, against 39.
+- **Settled since:** "A brighter tree, with coloured icons and no lines", above, took out
+  the lines and put folder icons in the place of the chevrons.
 
 ## 2026-12-23: Hue means the agent did it
 
@@ -115,6 +140,9 @@ Add new entries at the top, dated.
   edited file, and 68% of the tree's coloured pixels sat on the agent's rows. In the new
   picture 93% do. This closes the slot collisions the 2026-12-09 "Palette" entry left open
   in the tree.
+- **Settled since:** "A brighter tree, with coloured icons and no lines", above, gave each
+  file type's icon a colour, and names the terminal's text colour. A coloured name still
+  means that the agent did it.
 
 ## 2026-12-23: One right end for each row, and no columns
 
@@ -257,6 +285,9 @@ Add new entries at the top, dated.
   Files that light up in step look like a selection. With the activity closed, a test that
   failed while the agent went on left no trace. With a page open, neither did a denied
   edit.
+- **Settled since:** "A brighter tree, with coloured icons and no lines", above, made
+  names rest in the text colour, so only a dimmed name in the tree still brightens under
+  the pointer.
 
 ## 2026-12-23: The keys that moved
 
@@ -840,7 +871,9 @@ Add new entries at the top, dated.
   tree. Folders, ignored names, the branch and git's letters are grey, commits rest in the
   text colour, and a search match is no longer yellow. Text on the hover ground or the
   band steps to at least 4.5:1. On the terminal's own background a colour still draws as
-  the theme has it, so Alucard's light slots keep the contrast listed here.
+  the theme has it, so Alucard's light slots keep the contrast listed here. "A brighter
+  tree, with coloured icons and no lines" then made folder icons blue again, but not their
+  names.
 
 ## 2026-12-09: Brief
 

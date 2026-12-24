@@ -12,7 +12,7 @@ use agent_filetree::theme::{self, Glyphs, Ground, Ink};
 use agent_filetree_core::{Badge, FeedLine};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
 use ratatui_image::{FilterType, Resize, StatefulImage};
@@ -254,7 +254,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let (border, name) = if app.is_page_open() && !app.are_keys_on_feed_lines() {
         (theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
     } else {
-        (ink(Ink::Faint), ink(Ink::Rest))
+        (ink(Ink::Faint), Style::new().fg(Color::Reset))
     };
 
     // The corners, a blank at each end of the title, and the control after it.
@@ -1231,15 +1231,15 @@ mod tests {
         let mut app = on_readme(edited());
         read_git(&mut app);
         app.set_shades(&van_helsing_shades());
-        let mut title = |width| {
-            let terminal = render_pane(&mut app, width, 20);
+        let title = |app: &mut App| {
+            let terminal = render_pane(app, 110, 20);
             let y = (0..4)
                 .find(|&y| row_text(&terminal, y).ends_with('+'))
                 .unwrap();
             (terminal, y)
         };
 
-        let (terminal, y) = title(110);
+        let (terminal, y) = title(&mut app);
         let row = row_text(&terminal, y);
         let frame = &row[row.find("+ README").unwrap()..];
         assert!(frame.starts_with("+ README.md  +2 -1  1/1 --"), "{frame}");
@@ -1251,6 +1251,15 @@ mod tests {
             let x = u16::try_from(row.find(text).unwrap()).unwrap() + 1;
             assert_eq!(buffer[(x, y)].fg, quiet, "{text}");
         }
+
+        press(&mut app, "A<C-w>j");
+        assert!(app.are_keys_on_feed_lines());
+        let (terminal, y) = title(&mut app);
+        let corner_x = row_text(&terminal, y).find("+ README").unwrap();
+        let corner_x = u16::try_from(corner_x).unwrap();
+        let colour = |x| terminal.backend().buffer()[(x, y)].fg;
+        assert_eq!(colour(corner_x), app.shades().ink(Ink::Faint));
+        assert_eq!(colour(corner_x + 2), Color::Reset, "the name");
     }
 
     #[test]

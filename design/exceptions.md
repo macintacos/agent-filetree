@@ -27,10 +27,6 @@ reviewer read the departure as intended.
   terminal's ANSI slots. `Shades::light` mixes the call's slot into the row's ground as
   far as the text still reads at 4.5:1, then gives back the saturation the mixing took,
   because yellow turned olive without it.
-- **Contrast: the tree's lines stand at 1.8:1.** The default holds a shape that carries
-  meaning to 3:1. A line says what the indent beside it already says, and at 3:1 the lines
-  of four open folders outweigh the names. The line of the cursor's folder keeps 3:1, and
-  so does one lit by a call.
 - **Meta strings: middle dots allowed.** The default refuses `A · B · C` meta strings as
   decorative chrome. The maintainer's own taste allows them, and the header's hint, the
   footer, the corner, a peek's last row and the `started` row of a call's page use them.
@@ -53,15 +49,15 @@ reviewer read the departure as intended.
 - **Greys and grounds: the first colours not taken from an ANSI slot.** The default stays
   within the terminal's ANSI slots. No slot is a shade off the background on Alucard, the
   maintainer's light theme, where slot 0 is the background itself. Its slot 8, the usual
-  grey, is violet, and close to the blue that means read. So the companion works out four
-  greys, `Rest`, `Quiet`, `Faint` and `Line`, and the ground under a hovered row, the
-  cursor and a match, as steps between the background and the text colour the terminal
-  reports. A slot's colour with less than 4.5:1 contrast on its ground steps toward the
-  text colour until it reaches that ratio. The greys and grounds follow the terminal's
-  theme, so they are no palette of agent-filetree's own. On the cursor row a diff pager's
-  background gives way to the band, and its text colours step too. The pager's 256-colour
-  text (indexes 16–255) keeps its colour, because the companion doesn't ask the terminal
-  for those colours, so that text can fall under 4.5:1 on the band.
+  grey, is violet, and close to the blue that means read. So the companion works out three
+  greys, `Quiet`, `Dim` and `Faint`, and the ground under a hovered row, the cursor and a
+  match, as steps between the background and the text colour the terminal reports. A
+  slot's colour with less than 4.5:1 contrast on its ground steps toward the text colour
+  until it reaches that ratio. The greys and grounds follow the terminal's theme, so they
+  are no palette of agent-filetree's own. On the cursor row a diff pager's background
+  gives way to the band, and its text colours step too. The pager's 256-colour text
+  (indexes 16–255) keeps its colour, because the companion doesn't ask the terminal for
+  those colours, so that text can fall under 4.5:1 on the band.
 
 ## Refused
 

@@ -12,16 +12,14 @@ Buffer {
     styles: [
         x: 0, y: 0, fg: Cyan, bg: Reset, underline: Reset, modifier: NONE,
         x: 0, y: 1, fg: Rgb(255, 255, 128), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
-        x: 1, y: 1, fg: Rgb(186, 187, 183), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
-        x: 2, y: 1, fg: Rgb(248, 248, 242), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
-        x: 9, y: 1, fg: Rgb(186, 187, 183), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
-        x: 11, y: 1, fg: Rgb(139, 140, 138), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
-        x: 14, y: 1, fg: Rgb(186, 187, 183), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
-        x: 45, y: 1, fg: Rgb(139, 140, 138), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
+        x: 1, y: 1, fg: Rgb(248, 248, 242), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
+        x: 11, y: 1, fg: Rgb(186, 187, 183), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
+        x: 14, y: 1, fg: Rgb(248, 248, 242), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
+        x: 45, y: 1, fg: Rgb(186, 187, 183), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
         x: 0, y: 2, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
-        x: 1, y: 2, fg: Rgb(167, 168, 165), bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 8, y: 2, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
-        x: 14, y: 2, fg: Rgb(167, 168, 165), bg: Reset, underline: Reset, modifier: NONE,
-        x: 46, y: 2, fg: Rgb(122, 123, 122), bg: Reset, underline: Reset, modifier: NONE,
+        x: 14, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 46, y: 2, fg: Rgb(167, 168, 165), bg: Reset, underline: Reset, modifier: NONE,
     ]
 }

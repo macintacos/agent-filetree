@@ -22,21 +22,18 @@ is two narrower, because the pane's first and last column hold no text.
 `ui/tree_view.rs` builds each row, left to right:
 
 1. **Indent.** One cell a level in a pane under 44 columns, and two from 44.
-2. **Lines.** One runs down from the chevron of every open folder, beside everything in
-   it, in `Ink::Line` (`TreeView::draw_lines`). The line of the cursor's folder is the
-   stronger `Ink::Faint` while the tree has the keys. Beside a row that shimmers, the line
-   of the folder that holds it takes the shimmer's colour, for that one row and only while
-   it shimmers. No other line does, so three calls light three cells. A peek covers the
-   lines. In the `Text` set, or when the terminal reports no colours, only the cursor's
-   folder has one, and it stays grey.
-3. **Icon.** A folder's chevron, or a file's type icon in `Ink::Faint`. A file the agent
-   touched shows its badge there instead, so the badge takes no cells of its own.
-4. **Name**, in `Ink::Rest` unless the agent changed the file this turn. A name git
-   ignores is slanted and `Ink::Quiet`. A deleted file's name is struck through.
-5. **Right end.** Each row fills its own, with no columns. In order: the line counts
+2. **Icon.** A folder's, open or closed, in blue, or a file's type icon in its type's
+   colour (`TreeView::type_icon`). A file the agent touched shows its badge there instead,
+   so the badge takes no cells of its own, and a folder the agent changed takes its
+   badge's colour. The icon of what git ignores is `Ink::Dim`.
+3. **Name**, in the text colour unless the agent changed the file this turn. A name git
+   ignores is slanted and `Ink::Dim`. A deleted file's name is struck through, and
+   `Ink::Dim` once the turn that deleted it is over.
+4. **Right end.** Each row fills its own, with no columns. In order: the line counts
    (`+4 −9`), or a word in their place, such as `conflict`, `denied` or the letter of
    git's status, then on a closed folder the badge of what changed inside, then the lock
-   of a guard, then a mark's check.
+   of a guard, then a mark's check. Beside a name in `Ink::Dim` the counts, the age and
+   the quiet words are `Ink::Dim` too, and they come forward to `Ink::Quiet` with it.
 
 `TreeView::facts` ranks what the right end says, and `ui/tree_view/right_end.rs` fits it:
 a fact shows only while the name still fits beside it. The counts or the word give way
@@ -62,13 +59,13 @@ name alone doesn't say which `mod.rs` it is.
 | --- | --- | --- | --- |
 | a call is running | the badge the call leaves, or the file's own icon | bold, shimmering | none |
 | changed this turn | badge in its colour | the badge's colour | none |
-| read, or changed in an earlier turn | badge in its colour | `Rest` | none |
-| committed or pushed | its glyph in `Rest` | `Rest` | none |
+| read, or changed in an earlier turn | badge in its colour | the text colour, or `Ink::Dim` if deleted | none |
+| committed or pushed | its glyph in the text colour | the text colour | none |
 | a guard denied an edit | lock, red, while it flashes | one red flash, then `denied` at the right until the next turn or an edit that lands | none |
-| cursor, while the tree has the keys | as its state | bold | `Band` |
-| its menu is open | as its state | bold | `Open` |
-| cursor, while a list, the feed or another pane has the keys | as its state | as its state, its folder's line no stronger | `Hover` |
-| under the pointer | as its state | as its state, brighter if grey | `Hover` |
+| cursor, while the tree has the keys | as its state | bold, in the text colour if it recedes | `Band` |
+| its menu is open | as its state | bold, in the text colour if it recedes | `Open` |
+| cursor, while a list, the feed or another pane has the keys | as its state | as its state | `Hover` |
+| under the pointer | as its state | as its state, in the text colour if it recedes | `Hover` |
 | pressed | as its state | as its state | `Band` |
 | marked | as its state | as its state, with a check | `Hover`, and `Band` under the pointer |
 | matches the search | as its state | the matched letters underlined | a lighter patch |
@@ -215,9 +212,9 @@ rule or resizes it with a key.
 ## Peek
 
 `ui/peek.rs` draws a few lines of a file under its row: the change the agent made, or the
-start of a file with none. It has no frame. It lies on `Hover` across the whole width,
-over the lines, so that it reads as part of its row. The file keeps its icon, because a
-chevron means a folder.
+start of a file with none. It has no frame. It lies on `Hover` across the whole width, so
+that it reads as part of its row. The file keeps its icon, because only a folder's icon
+changes when it opens.
 
 The peek folds while its row's menu is open, and while its page is in a frame beside it.
 Going back from a page to a changed file's peek always shows the diff, at the change
@@ -344,8 +341,9 @@ key goes.
 `ui/help.rs` draws the sheet `?` opens, from the `SHEET` table in `app/help.rs`. Its rows
 are grouped under bold headings, and each pairs related keys, such as `j k  down, up`.
 Keep a row's text within 18 cells, so that nothing is cut at 28 columns. A test fails when
-an action has no row. Keys are in the accent, and a key that can't act now is quiet.
-Pressing a key on the sheet runs it. `/` filters the sheet to one action a row.
+an action has no row. Keys are in the accent, and the row of one that can't act now is
+`Ink::Dim`. Pressing a key on the sheet runs it. `/` filters the sheet to one action a
+row.
 
 ## Lists
 
