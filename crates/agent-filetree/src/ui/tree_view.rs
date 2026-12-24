@@ -1,5 +1,5 @@
 //! The file tree: one row per visible node, with its icon, its name, and what there is to say
-//! about it at the right end. In the tree a hue means the agent did it; everything else is grey.
+//! about it at the right end. A name or a badge takes a hue only for what the agent did.
 
 mod light;
 mod name;
@@ -127,7 +127,6 @@ fn row_end(area: Rect, cells: u16) -> Rect {
 impl Widget for TreeView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let columns = Columns::new(area.width, &self.columns);
-        let guide = self.guide(columns.indent);
 
         if self.rows.is_empty()
             && let Some(row_area) = area.rows().next()
@@ -144,9 +143,7 @@ impl Widget for TreeView<'_> {
                 None => break,
             };
             let subject = self.subject(index, &self.rows[index]);
-            let guide = guide.as_ref().filter(|guide| guide.rows.contains(&index));
 
-            self.draw_lines(&subject, guide, &columns, row_area, buf);
             self.draw_row(&subject, &columns, row_area, buf);
         }
     }
@@ -198,13 +195,6 @@ impl Columns {
     }
 }
 
-/// The line down beside the children of the cursor's folder.
-#[derive(Debug)]
-struct Guide {
-    rows: Range<usize>,
-    x: u16,
-}
-
 /// A row and what is known of it, looked up once a frame.
 #[derive(Debug)]
 struct Subject<'a> {
@@ -253,7 +243,7 @@ impl Subject<'_> {
         self.is_folder() && !self.node.is_expanded()
     }
 
-    /// Whether its uncoloured text comes forward to the terminal's text colour.
+    /// Whether a name that recedes comes forward to the terminal's text colour.
     fn stands_out(&self) -> bool {
         self.pointed == Pointed::Hover || self.has_keys()
     }
@@ -289,35 +279,6 @@ impl Subject<'_> {
 }
 
 impl<'a> TreeView<'a> {
-    /// The guide of the cursor's folder: the one it is on when that is open, else the one that
-    /// holds it. `None` at the root, which has no row, and while keys go to another pane.
-    fn guide(&self, indent: u16) -> Option<Guide> {
-        if self.cursor_state == CursorState::Away {
-            return None;
-        }
-        let row = self.rows.get(self.cursor)?;
-        let node = self.tree.node(row.id);
-        let folder = if matches!(node.kind(), Kind::Dir) && node.is_expanded() {
-            self.cursor
-        } else {
-            self.rows[..self.cursor]
-                .iter()
-                .rposition(|above| above.depth < row.depth)?
-        };
-
-        let depth = self.rows[folder].depth;
-        let first = folder + 1;
-        let inside = self.rows[first..]
-            .iter()
-            .take_while(|below| below.depth > depth)
-            .count();
-
-        Some(Guide {
-            rows: first..first + inside,
-            x: indent.saturating_mul(saturate(depth)),
-        })
-    }
-
     fn subject(&self, index: usize, row: &'a Row) -> Subject<'a> {
         let node = self.tree.node(row.id);
         let path = self.tree.path(row.id);
@@ -349,43 +310,12 @@ impl<'a> TreeView<'a> {
         subject
     }
 
-    /// Draws the lines down from the chevrons of the folders a row is in. `guide` is the line of the
-    /// cursor's folder, the only one to show where the rest could not be fainter.
-    fn draw_lines(
-        &self,
-        subject: &Subject<'_>,
-        guide: Option<&Guide>,
-        columns: &Columns,
-        area: Rect,
-        buf: &mut Buffer,
-    ) {
-        for folder in 0..subject.row.depth {
-            let x = columns.indent.saturating_mul(saturate(folder));
-            if x >= columns.facts_end {
-                break;
-            }
-            let (glyph, colour) = if guide.is_some_and(|guide| guide.x == x) {
-                (self.glyphs.guide, self.shades.ink(Ink::Faint))
-            } else if self.has_lines() {
-                (self.glyphs.line, self.shades.ink(Ink::Line))
-            } else {
-                continue;
-            };
-            buf[(area.x + x, area.y)].set_symbol(glyph).set_fg(colour);
-        }
-    }
-
     fn empty_text(&self) -> &'static str {
         if self.tree.is_empty() {
             "empty folder"
         } else {
             "only hidden files"
         }
-    }
-
-    /// Whether every open folder has a line, not only the cursor's.
-    fn has_lines(&self) -> bool {
-        self.knows_colours() && !self.glyphs.line.is_empty()
     }
 
     fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
@@ -477,21 +407,20 @@ impl<'a> TreeView<'a> {
         matches: &[Rect],
         buf: &mut Buffer,
     ) {
-        let greys = [Ink::Rest, Ink::Quiet].map(|ink| self.shades.ink(ink));
+        let dim = self.shades.ink(Ink::Dim);
         let under_matches: Vec<(Position, Color)> = matches
             .iter()
             .flat_map(|cells| cells.positions())
             .map(|position| {
                 let colour = buf[position].fg;
-                let is_grey = greys.contains(&colour);
-                (position, if is_grey { Color::Reset } else { colour })
+                (position, if colour == dim { Color::Reset } else { colour })
             })
             .collect();
 
         if self.knows_colours() {
             ground::tint(buf, area, &self.shades, subject.ground());
         } else {
-            // An underline starts at the icon, so it leaves the guide alone.
+            // An underline starts at the icon, so it leaves the indent alone.
             let ground = subject.unmarked_ground();
             let from = if ground == Ground::Hover { icon_x } else { 0 };
             ground::lay(buf, clamped(area, from..area.width), &self.shades, ground);
@@ -551,18 +480,17 @@ impl<'a> TreeView<'a> {
             .map(theme::badge_color)
     }
 
-    /// The name in `hue`, else grey.
+    /// The name in `hue`, else in the terminal's text colour, or dim where it recedes.
     fn name_style(&self, subject: &Subject<'_>, hue: Option<Color>) -> Style {
         let is_ignored = subject.row.dimmed && !subject.row.ghost;
-        let grey = if subject.stands_out() {
-            Color::Reset
-        } else if is_ignored || subject.row.ghost {
-            self.shades.ink(Ink::Quiet)
+        let recedes = (is_ignored || subject.row.ghost) && !subject.stands_out();
+        let resting = if recedes {
+            self.shades.ink(Ink::Dim)
         } else {
-            self.shades.ink(Ink::Rest)
+            Color::Reset
         };
 
-        let style = Style::new().fg(hue.unwrap_or(grey));
+        let style = Style::new().fg(hue.unwrap_or(resting));
         if subject.row.ghost {
             style.add_modifier(Modifier::CROSSED_OUT)
         } else if is_ignored && hue.is_none() {
@@ -572,47 +500,43 @@ impl<'a> TreeView<'a> {
         }
     }
 
-    /// A folder's chevron; on a file, `lit`, the badge of the call whose light is on it, else its
+    /// A folder's icon; on a file, `lit`, the badge of the call whose light is on it, else its
     /// own, else its type.
     fn icon(&self, subject: &Subject<'_>, lit: Option<Badge>) -> (&'static str, Color) {
         if subject.is_folder() {
-            let chevron = if subject.node.is_expanded() {
-                self.glyphs.chevron_open
-            } else {
-                self.glyphs.chevron_closed
-            };
-            let badge = subject.badge();
-            let colour = badge.map(|badge| self.badge_ink(badge));
-            return (chevron, colour.unwrap_or(self.shades.ink(Ink::Quiet)));
+            let (icon, resting) = self.type_icon(subject);
+            return (icon, subject.badge().map_or(resting, theme::badge_color));
         }
         if matches!(subject.denial, Some(Denial::Flashing(_))) {
-            let glyph = if subject.coverage == Coverage::Unguarded {
+            return if subject.coverage == Coverage::Unguarded {
                 self.type_icon(subject)
             } else {
-                self.glyphs.lock
+                (self.glyphs.lock, self.shades.ink(Ink::Faint))
             };
-            return (glyph, self.shades.ink(Ink::Faint));
         }
 
-        match lit.or(subject.badge()) {
-            Some(badge) => (self.glyphs.badge(badge), self.badge_ink(badge)),
-            None => (self.type_icon(subject), self.shades.ink(Ink::Faint)),
-        }
+        lit.or(subject.badge()).map_or_else(
+            || self.type_icon(subject),
+            |badge| (self.glyphs.badge(badge), theme::badge_color(badge)),
+        )
     }
 
-    fn type_icon(&self, subject: &Subject<'_>) -> &'static str {
-        match subject.node.kind() {
-            Kind::Symlink { .. } => self.glyphs.symlink,
-            Kind::File if is_instruction_file(self.tree, subject.row.id) => self.glyphs.instruction,
-            _ => self.glyphs.file_icon(&printable(subject.node.name())),
-        }
-    }
+    /// The icon of what the row is, in its type's colour, or dim where git ignores it.
+    fn type_icon(&self, subject: &Subject<'_>) -> (&'static str, Color) {
+        let (icon, colour) = match subject.node.kind() {
+            Kind::Dir if subject.node.is_expanded() => (self.glyphs.folder_open, theme::FOLDER),
+            Kind::Dir => (self.glyphs.folder_closed, theme::FOLDER),
+            Kind::Symlink { .. } => (self.glyphs.symlink, theme::SYMLINK),
+            Kind::File if is_instruction_file(self.tree, subject.row.id) => {
+                (self.glyphs.instruction, theme::INSTRUCTION)
+            }
+            Kind::File => self.glyphs.file_icon(&printable(subject.node.name())),
+        };
 
-    /// The colour of `badge`'s glyph: a commit's and a push's are as grey as an untouched name.
-    fn badge_ink(&self, badge: Badge) -> Color {
-        match theme::badge_color(badge) {
-            Color::Reset => self.shades.ink(Ink::Rest),
-            colour => colour,
+        if subject.row.dimmed {
+            (icon, self.shades.ink(Ink::Dim))
+        } else {
+            (icon, colour)
         }
     }
 
@@ -625,7 +549,7 @@ impl<'a> TreeView<'a> {
                 .then(|| Span::styled(self.glyphs.check, Color::Reset)),
             self.lock(subject),
             self.folder_badge(subject)
-                .map(|badge| Span::styled(self.glyphs.badge(badge), self.badge_ink(badge))),
+                .map(|badge| Span::styled(self.glyphs.badge(badge), theme::badge_color(badge))),
         ]
         .into_iter()
         .flatten()
@@ -658,7 +582,7 @@ impl<'a> TreeView<'a> {
             (_, Coverage::Unguarded) => return None,
             (Some(Denial::Flashing(_)), _) if !subject.is_folder() => return None,
             (Some(Denial::ThisTurn), _) => Color::Red,
-            (_, Coverage::Own) => self.shades.ink(Ink::Rest),
+            (_, Coverage::Own) => Color::Reset,
             (_, Coverage::Inherited) if subject.pointed == Pointed::No => return None,
             (_, Coverage::Inherited) => self.shades.ink(Ink::Quiet),
         };
@@ -1461,28 +1385,33 @@ mod tests {
     }
 
     #[test]
-    fn untouched_rows_are_three_greys() {
-        let drawn = Scene::new().in_colour("docs");
+    fn untouched_rows_rest_in_the_text_colour_and_ignored_ones_recede() {
+        let scene = Scene::new();
+        let drawn = scene.draw(34, |view| TreeView {
+            glyphs: GlyphSet::Nerd.glyphs(),
+            cursor: scene.index("docs"),
+            shades: van_helsing_shades(),
+            ..view
+        });
+        let (text, plain) = (Color::Reset, Modifier::empty());
         let shades = van_helsing_shades();
-        let [rest, quiet, faint] = [Ink::Rest, Ink::Quiet, Ink::Faint].map(|ink| shades.ink(ink));
+        let dim = shades.ink(Ink::Dim);
+        let [blue, magenta, yellow, cyan] =
+            [theme::FOLDER, Color::Magenta, Color::Yellow, Color::Cyan]
+                .map(|slot| shades.on(Ground::Plain, slot).unwrap().fg.unwrap());
 
-        for (path, icon, name, icon_ink, name_ink, modifier) in [
-            ("LICENSE", ".", "LICENSE", faint, rest, Modifier::empty()),
-            (
-                "AGENTS.md",
-                "*",
-                "AGENTS.md",
-                faint,
-                rest,
-                Modifier::empty(),
-            ),
-            ("target", "+", "target", quiet, quiet, Modifier::ITALIC),
-            (".env", ".", ".env", faint, quiet, Modifier::ITALIC),
-            ("src", "-", "src", quiet, rest, Modifier::empty()),
-            ("link", "@", "link", faint, rest, Modifier::empty()),
+        for (path, icon, name, modifier) in [
+            ("src", blue, text, plain),
+            ("Cargo.lock", magenta, text, plain),
+            ("LICENSE", yellow, text, plain),
+            ("AGENTS.md", magenta, text, plain),
+            ("link", cyan, text, plain),
+            ("target", dim, dim, Modifier::ITALIC),
+            (".env", dim, dim, Modifier::ITALIC),
         ] {
-            assert_eq!(drawn.cells(path)[0].fg, icon_ink, "{icon} of {path}");
-            assert_eq!(drawn.look(path, name), (name_ink, modifier), "{path}");
+            let cells = drawn.cells(path);
+            assert_eq!(cells[0].fg, icon, "the icon of {path}");
+            assert_eq!((cells[2].fg, cells[2].modifier), (name, modifier), "{path}");
         }
     }
 
@@ -1496,7 +1425,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_the_agent_changed_colours_its_chevron_and_ends_with_its_badge() {
+    fn a_folder_the_agent_changed_colours_its_icon_and_ends_with_its_badge() {
         let scene = Scene::new().changed("docs", Badge::Created, THIS_TURN);
 
         let drawn = scene.draw(20, |view| view);
@@ -1668,9 +1597,10 @@ mod tests {
         });
 
         for drawn in [hovered, under_cursor] {
-            // The guide of the cursor's folder stands beside it.
-            let text = drawn.text("src/auth/mod.rs").replace('|', " ");
-            assert_eq!(text, format!("{:19}#", "  . mod.rs"));
+            assert_eq!(
+                drawn.text("src/auth/mod.rs"),
+                format!("{:19}#", "  . mod.rs")
+            );
             assert_eq!(drawn.colour("src/auth/mod.rs", "#"), Color::DarkGray);
         }
     }
@@ -1724,7 +1654,7 @@ mod tests {
 
         assert_eq!(drawn.text("docs"), "+ docs");
         assert_eq!(drawn.cells("docs")[0].fg, Color::Red);
-        assert_eq!(drawn.cells("src")[0].fg, Color::DarkGray);
+        assert_eq!(drawn.cells("src")[0].fg, theme::FOLDER);
     }
 
     #[test]
@@ -1761,8 +1691,7 @@ mod tests {
             });
 
             for drawn in [hovered, focused, unfocused] {
-                // The guide of the cursor's folder stands beside a nested row.
-                assert_eq!(drawn.text(path).replace('|', " "), text);
+                assert_eq!(drawn.text(path), text);
             }
         }
     }
@@ -1892,177 +1821,6 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_runs_beside_the_cursors_folder() {
-        let scene = busy();
-        let guided = |cursor: &str, cursor_state| {
-            let drawn = scene.draw(34, |view| TreeView {
-                cursor: scene.index(cursor),
-                cursor_state,
-                ..view
-            });
-            let guided = drawn.rows.iter().filter_map(|path| {
-                let path = path.strip_prefix(ROOT).unwrap().to_str().unwrap();
-                let x = drawn.text(path).find('|')?;
-                Some((path.to_owned(), x))
-            });
-            guided.collect::<Vec<_>>()
-        };
-        let in_auth = ["mod.rs", "session.rs", "token.rs"].map(|name| format!("src/auth/{name}"));
-
-        let beside_auth: Vec<_> = in_auth.iter().map(|path| (path.clone(), 1)).collect();
-        assert_eq!(
-            guided("src/auth/session.rs", CursorState::Keys),
-            beside_auth
-        );
-        assert_eq!(guided("src/auth", CursorState::Keys), beside_auth);
-
-        let mut beside_src = vec![("src/auth".to_owned(), 0)];
-        beside_src.extend(in_auth.iter().map(|path| (path.clone(), 0)));
-        beside_src.push(("src/main.rs".to_owned(), 0));
-        assert_eq!(guided("src/main.rs", CursorState::Keys), beside_src);
-
-        assert_eq!(guided("LICENSE", CursorState::Keys), []);
-        assert_eq!(guided("src/main.rs", CursorState::Away), []);
-    }
-
-    impl Scene {
-        /// It with icons on Van Helsing's colours, `ms` after `NOW_MS`, the cursor on `cursor`.
-        fn with_icons(&self, cursor: &str, ms: u64, cursor_state: CursorState) -> Drawn {
-            self.draw(34, |view| TreeView {
-                glyphs: GlyphSet::Nerd.glyphs(),
-                now: after_ms(ms),
-                cursor: self.index(cursor),
-                cursor_state,
-                shades: van_helsing_shades(),
-                ..view
-            })
-        }
-    }
-
-    impl Drawn {
-        /// The colours of the lines beside a row, from the left.
-        #[track_caller]
-        fn lines(&self, path: &str) -> Vec<Color> {
-            let cells = self.cells(path).into_iter();
-            cells
-                .take_while(|cell| cell.symbol() == GlyphSet::Nerd.glyphs().line)
-                .map(|cell| cell.fg)
-                .collect()
-        }
-    }
-
-    #[test]
-    fn a_row_has_a_faint_line_for_each_folder_it_is_in() {
-        let scene = busy();
-        let line = van_helsing_shades().ink(Ink::Line);
-
-        for cursor_state in [CursorState::Keys, CursorState::Away] {
-            let drawn = scene.with_icons("LICENSE", 0, cursor_state);
-
-            for (path, folders) in [
-                ("src", 0),
-                ("src/auth", 1),
-                ("src/auth/mod.rs", 2),
-                ("src/auth/token.rs", 2),
-                ("src/main.rs", 1),
-                ("target", 0),
-            ] {
-                assert_eq!(drawn.lines(path), vec![line; folders], "{path}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_line_of_the_cursors_folder_is_stronger_while_the_tree_has_the_keys() {
-        let scene = Scene::new();
-        let shades = van_helsing_shades();
-        let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
-
-        for (cursor_state, own) in [(CursorState::Keys, faint), (CursorState::Away, line)] {
-            let drawn = scene.with_icons("src/main.rs", 0, cursor_state);
-
-            assert_eq!(drawn.lines("src/auth"), [own]);
-            assert_eq!(drawn.lines("src/auth/mod.rs"), [own, line]);
-        }
-    }
-
-    #[test]
-    fn the_line_beside_a_row_takes_its_calls_colour_as_the_name_does() {
-        let scene = Scene::new().after(&short_call(
-            "src/auth/session.rs",
-            ActivityKind::Write,
-            Phase::Succeeded,
-        ));
-        let shades = van_helsing_shades();
-        let on = |ground, colour| shades.on(ground, colour).unwrap().fg.unwrap();
-        let yellow = on(Ground::Plain, Color::Yellow);
-        let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
-        let beside = |ms| {
-            let drawn = scene.with_icons("LICENSE", ms, CursorState::Keys);
-            assert_eq!(drawn.lines("src/auth/mod.rs"), [line, line], "{ms}");
-            let lines = drawn.lines("src/auth/session.rs");
-            assert_eq!(lines[0], line, "{ms}");
-            lines[1]
-        };
-
-        // Arriving, there, settling and at rest.
-        assert_eq!(beside(0), line);
-        assert!(![line, yellow].contains(&beside(200)));
-        assert_eq!(beside(800), yellow);
-        assert!(![line, yellow].contains(&beside(1_600)));
-        assert_eq!(beside(2_000), line);
-
-        let under_the_cursor = scene.with_icons("src/auth/session.rs", 800, CursorState::Keys);
-        assert_eq!(
-            under_the_cursor.lines("src/auth/session.rs"),
-            [line, Color::Yellow].map(|colour| on(Ground::Band, colour))
-        );
-        assert_eq!(under_the_cursor.lines("src/auth/mod.rs"), [line, faint]);
-    }
-
-    #[test]
-    fn a_call_inside_a_closed_folder_colours_the_line_beside_that_folder() {
-        let fs = project_fs();
-        let mut tree = Tree::new(Path::new(ROOT), SortOrder::default(), &fs).unwrap();
-        let src = tree.find(Path::new("src")).unwrap();
-        tree.expand(src, &fs).unwrap();
-        let scene = Scene::of(tree).after(&[started("src/auth/session.rs", ActivityKind::Read)]);
-
-        let drawn = scene.with_icons("LICENSE", 550, CursorState::Keys);
-
-        let blue = van_helsing_shades().on(Ground::Plain, Color::Blue).unwrap();
-        assert_eq!(drawn.lines("src/auth"), [blue.fg.unwrap()]);
-        assert_eq!(
-            drawn.lines("src/main.rs"),
-            [van_helsing_shades().ink(Ink::Line)]
-        );
-    }
-
-    #[test]
-    fn only_the_cursors_folder_has_a_line_where_none_can_be_fainter() {
-        let scene = Scene::new().after(&[started("src/auth/session.rs", ActivityKind::Write)]);
-
-        for (set, shades) in [
-            (GlyphSet::Nerd, Shades::default()),
-            (GlyphSet::Text, van_helsing_shades()),
-        ] {
-            let glyphs = set.glyphs();
-            let drawn = scene.draw(34, |view| TreeView {
-                glyphs,
-                cursor: scene.index("src/main.rs"),
-                now: after_ms(550),
-                shades,
-                ..view
-            });
-
-            let cells = drawn.cells("src/auth/session.rs");
-            let grey = shades.ink(Ink::Faint);
-            assert_eq!((cells[0].symbol(), cells[0].fg), (glyphs.guide, grey));
-            assert_eq!(cells[1].symbol(), " ", "{set:?}");
-        }
-    }
-
-    #[test]
     fn the_cursors_name_is_bold_and_its_counts_are_not() {
         let scene = busy().read("LICENSE", THIS_TURN);
         let text = Color::Rgb(0xf8, 0xf8, 0xf2);
@@ -2124,9 +1882,9 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_out_of_focus_is_neither_bold_nor_forward() {
+    fn the_cursor_out_of_focus_is_not_bold() {
         let scene = Scene::new();
-        let on_hover = Color::Rgb(0xb3, 0xb4, 0xb0);
+        let text = Color::Rgb(0xf8, 0xf8, 0xf2);
 
         let drawn = scene.draw(34, |view| TreeView {
             cursor: scene.index("LICENSE"),
@@ -2135,10 +1893,7 @@ mod tests {
             ..view
         });
 
-        assert_eq!(
-            drawn.look("LICENSE", "LICENSE"),
-            (on_hover, Modifier::empty())
-        );
+        assert_eq!(drawn.look("LICENSE", "LICENSE"), (text, Modifier::empty()));
     }
 
     /// `scene` with the rows marked that `keys` mark in the closed project.
@@ -2168,10 +1923,11 @@ mod tests {
         });
 
         let y = u16::try_from(hovered).unwrap();
-        let guide = &drawn.buffer[(0, y)];
-        assert_eq!(guide.symbol(), GlyphSet::Text.glyphs().guide);
-        assert!(!guide.modifier.contains(Modifier::UNDERLINED));
-        assert!(drawn.buffer[(1, y)].modifier.contains(Modifier::UNDERLINED));
+        let is_underlined = |x| {
+            let cell = &drawn.buffer[(x, y)];
+            cell.modifier.contains(Modifier::UNDERLINED)
+        };
+        assert_eq!([0, 1].map(is_underlined), [false, true]);
     }
 
     #[test]
@@ -2723,12 +2479,11 @@ mod tests {
     fn a_quick_change_colours_the_name_only_where_its_light_has_been() {
         let edit = || short_call("LICENSE", ActivityKind::Write, Phase::Succeeded);
         let edited = || Scene::new().changed("LICENSE", Badge::Edited, NOW_MS + 100);
-        let grey = van_helsing_shades().ink(Ink::Rest);
         let yellow = Color::Rgb(0xff, 0xff, 0x80);
         let last_letter = |scene: &Scene, ms| lit_after(scene, ms).cells("LICENSE")[8].fg;
 
         let first = edited().after(&edit());
-        assert_eq!(last_letter(&first, 130), grey);
+        assert_eq!(last_letter(&first, 130), Color::Reset);
         assert_eq!(last_letter(&first, 1_000), yellow);
         assert_eq!(last_letter(&first, 3_000), yellow);
 

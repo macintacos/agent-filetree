@@ -139,14 +139,20 @@ The tree stays where it is when:
 
 ### What a tree row shows
 
-A colour in the tree means the agent did it, except red, which also marks a merge conflict
-and a broken link. Everything else is grey.
+At rest, a coloured name means the agent changed the file in its latest turn. While a call
+runs, its name takes [the call's colour](#shimmer). Red also marks a merge conflict and a
+broken link.
 
-- **The icon** is the file's type until the agent touches the file, then the badge of what
-  it did. A folder keeps its chevron.
+- **The icon** shows the file's type, most in [a colour](config.md#palette-overrides) and
+  the rest in your text colour, until the agent touches the file. Then it is the badge of
+  what the agent did. A folder's icon is blue, and takes the badge's colour once the agent
+  changes the folder itself. With [`theme.glyphs`](config.md#config-keys) set to `plain`
+  or `text`, every file shares one mark in your text colour, except symlinks and
+  instruction files, and a folder shows `▸` or `▾`, or `+` or `-`.
 - **The name** takes the badge's colour when the agent edited, created or deleted the file
-  in its latest turn. A deleted file keeps a row, struck through. An ignored one is
-  slanted.
+  in its latest turn. A deleted file keeps a row, struck through, which dims once that
+  turn is over. A file git ignores has a slanted name, dimmer than the rest, and a dimmer
+  icon.
 - **The right end** shows the first of these that applies: `denied`, the lines added and
   deleted, `conflict`, or git's letter. A guard's lock, a mark's check and a closed
   folder's badge show beside it.
@@ -160,12 +166,6 @@ press it again or quit. [`tree.columns`](config.md#config-keys) picks which it m
 While a call runs on a file, or inside a closed folder, the row that would show an age
 shows how long the call has run instead, as in `14s`, in cyan. A name too long for the
 pane loses its middle, and what doesn't fit beside a whole name goes, counts first.
-
-A faint line runs down from every open folder, beside everything inside it. The line of
-the cursor's folder is stronger while the tree has the keys. While a call runs on a file,
-or inside a closed folder, the line beside that row takes the call's colour. With
-[`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't report
-its colours, only the cursor's folder has a line, and it stays grey.
 
 `H` shows or hides the files and folders whose names start with a dot, until you quit, and
 the footer says which. [`tree.show_dotfiles`](config.md#config-keys) sets how they start.
@@ -185,8 +185,7 @@ name is bold and in the colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed, shimmers cyan. The line beside the row, down from the
-folder it is in, takes the colour too.
+another call, or a call that failed, shimmers cyan.
 
 A search lights the folder it searches while it runs, and its feed line names that folder;
 a search of the root, or of a folder above it, lights nothing until its found files light,

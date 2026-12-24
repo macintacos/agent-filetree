@@ -10,19 +10,24 @@ OpenCode or Claude Code, and shows what the agent reads, edits and runs. It is a
 operate, not to read: the user glances over from the agent's pane to see what is happening
 now.
 
-Every screen leads with what the agent touches now. In the tree, colour means the agent
-did it: lit filenames and badges stand out against a grey tree. The footer's corner says
-what the tree can't show, such as a running command. Repo state, such as line counts, the
-branch and ages, is present but recedes.
+Every screen leads with what the agent touches now. In the tree, a coloured name at rest
+means the agent changed the file this turn, and a badge in the place of a file's icon says
+what the agent did to it. The footer's corner says what the tree can't show, such as a
+running command. Repo state, such as line counts, the branch and ages, is present but
+recedes.
 
 Design for 34 columns by 41 rows first. The maintainer keeps the pane about that size. It
 must also hold from 28 to 48 columns and at 16 rows.
 
 ## Principles
 
-- **Let hue mean the agent did it.** In the tree only the agent's work takes a colour,
-  apart from a conflict and a broken link, which need the user. Names, counts and icons
-  the agent left alone take a grey.
+- **Let a coloured name mean the agent did it.** In the tree a name takes a hue only for
+  the agent's work, and so does what a row ends with, apart from a conflict and a broken
+  link, which need the user.
+- **Let an icon's colour say the file's type, until the agent touches the file.** Then its
+  badge takes the icon's place, so a row never shows both. No type is red, because red
+  says trouble. A folder's icon is filled and blue, so the folders stand out from the
+  files while their names stay the brightest text.
 - **Take every hue from the terminal's ANSI slots, and work out the greys.** The
   terminal's theme then supplies every colour, in dark and light, unless the user's
   `[theme.palette]` replaces a slot's, and agent-filetree ships no theme of its own. The
@@ -30,7 +35,10 @@ must also hold from 28 to 48 columns and at 16 rows.
   text, because no slot is a reliable grey in every theme
   ([`exceptions.md`](exceptions.md)). The tokens stay in
   `crates/agent-filetree/src/theme.rs`.
-- **Keep text at 4.5:1 and shapes at 3:1**, on whatever ground they lie.
+- **Keep text bright.** Names take the terminal's own text colour, and the facts beside
+  them a grey at 8:1. Among the greys for text, only `Dim` goes down to 4.5:1: for what
+  git ignores, and for a file deleted in an earlier turn. Shapes keep 3:1. Each holds on
+  whatever ground it lies.
 - **Move only to show state, or where a menu came from.** While a call runs, a soft light
   crosses the touched row's icon and name again and again. It takes the colour of the
   badge the call leaves, or cyan, the working colour, for a call that leaves none. No bar

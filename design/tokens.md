@@ -20,11 +20,16 @@ replacements. `App::shades_for` applies them to the grounds and greys, and `ui::
 applies them to everything else after every view has drawn, so tokens still name slots.
 With `NO_COLOR` set, the same step drops every colour instead.
 
-- **Greys:** `Ink`, from `Shades::ink`. `Rest` is for names, `Quiet` for facts, `Faint`
-  for shapes and `Line` for the lines beside what an open folder holds. Each keeps its
-  contrast on every ground: 8:1, 4.5:1, 3:1 and 1.8:1. Never use slot 8,
-  `Color::DarkGray`: on some themes it is a hue, or too faint to read. When the terminal
-  reports no colours, every ink but `Rest` falls back to it.
+- **Greys:** `Ink`, from `Shades::ink`. `Quiet` is for facts, `Dim` for names that recede
+  and `Faint` for shapes. Each keeps its contrast on every ground: 8:1, 4.5:1 and 3:1. Any
+  other name takes `Color::Reset`, or its badge's colour when the agent changed the file
+  this turn. Never use slot 8, `Color::DarkGray`: on some themes it is a hue, or too faint
+  to read. When the terminal reports no colours, every ink falls back to it.
+
+- **Type icons:** `Glyphs::file_icon` gives a file's icon with its colour, both from the
+  glyph set's `file_types` table. `FOLDER`, `SYMLINK` and `INSTRUCTION` colour the other
+  icons. None is red. In the Nerd set `folder_closed` and `folder_open` are both filled
+  folders. Plain draws triangles, and Text `+` and `-`.
 
 - **Grounds:** `Ground` names what a row lies on. `STEPS_ON_DARK` and `STEPS_ON_LIGHT` say
   how far each lies from the background, because a step that reads as raised in dark is a

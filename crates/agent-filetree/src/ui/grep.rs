@@ -70,9 +70,9 @@ fn heading(app: &App, path: &Path, width: usize) -> Line<'static> {
     let path = path.strip_prefix(app.root()).unwrap_or(path);
     let label = printable(path.as_os_str());
     let name = printable(path.file_name().unwrap_or_default());
-    let icon = Span::raw(app.glyphs().file_icon(&name));
+    let (icon, colour) = app.glyphs().file_icon(&name);
 
-    named_line(app, icon, &label, &[], width)
+    named_line(app, Span::styled(icon, colour), &label, &[], width)
 }
 
 /// `<line number>  <text>`, with the parts of the text that the query matches marked.

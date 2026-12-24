@@ -505,16 +505,13 @@ background. The picked item is a `Rounded` too, inside the menu's. The tree view
 `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
 cost as a small one.
 
-The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
-row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
-whether the user points at it, and decides from that the icon, the name's style and the
-facts at the right end. Two pure modules share the width out: `ui/tree_view/right_end.rs`
-keeps the most important facts that fit beside a whole name, and `ui/tree_view/name.rs`
-cuts the middle out of a name too long for the row and maps a search match through the
-cut. A row's depth alone says which columns hold its folders' lines, because every folder
-above a row on screen is open, so `TreeView::draw_lines` looks at no other row. A line
-draws in `Ink::Line`, or in `Ink::Faint` for the cursor's folder. Beside a lit row, the
-line of the folder that holds it takes the light's colour as the row's icon does.
+The tree view gives a name or a badge a hue only for what the agent did, and an icon the
+colour of what the row is. For each row on screen it gathers a `Subject`, the row with its
+badge, guard coverage, denial and whether the user points at it, and decides from that the
+icon, the name's style and the facts at the right end. Two pure modules share the width
+out: `ui/tree_view/right_end.rs` keeps the most important facts that fit beside a whole
+name, and `ui/tree_view/name.rs` cuts the middle out of a name too long for the row and
+maps a search match through the cut.
 
 `ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
 (`App::shown_badges`), with the files a guard denied this turn (`App::denied_files`, from

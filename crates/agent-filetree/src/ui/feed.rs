@@ -11,7 +11,7 @@ use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use agent_filetree_core::{Badge, Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
@@ -160,7 +160,7 @@ impl FeedView<'_> {
         let edge = glyphs.border.horizontal_top;
         let quiet = self.context.ink(Ink::Quiet);
         let style = if self.is_rule_lit {
-            self.context.ink(Ink::Rest)
+            Style::new()
         } else if self.is_active {
             theme::ACTIVE_BORDER
         } else {
@@ -229,7 +229,6 @@ impl FeedView<'_> {
                     .filter(|subagent| !labelled.contains(&subagent.id))
                     .map(|subagent| subagent.agent_type.as_deref().unwrap_or(UNTYPED)),
                 is_outside: self.filter.marks(line),
-                stands_out: is_hovered || (has_cursor && self.cursor_state == CursorState::Keys),
             };
             let fitted = view.fit(usize::from(row.width));
             fitted.line.render(row, buf);
@@ -256,8 +255,6 @@ struct LineView<'a> {
     label: Option<&'a str>,
     /// Whether it edited files only outside the project.
     is_outside: bool,
-    /// Whether the pointer or the focused cursor is on it, which brightens its name.
-    stands_out: bool,
 }
 
 /// A line without its age, fitted to its row.
@@ -302,9 +299,7 @@ impl LineView<'_> {
         let name = text.fit(name_room, glyphs.ellipsis);
         let spare = room.saturating_sub(Span::raw(name.as_str()).width() + GAP);
         let name_style = if self.line.outcome == Outcome::InProgress {
-            Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD)
-        } else if self.stands_out {
-            Style::new().fg(Color::Reset)
+            Style::new().add_modifier(Modifier::BOLD)
         } else {
             Style::new()
         };
@@ -327,7 +322,7 @@ impl LineView<'_> {
         }
 
         Fitted {
-            line: Line::from(spans).style(self.context.ink(Ink::Rest)),
+            line: Line::from(spans),
             shows_label,
         }
     }
@@ -773,7 +768,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::LazyLock;
 
-    use agent_filetree::theme::{self, GlyphSet, Ground, Ink, Shades};
+    use agent_filetree::theme::{self, GlyphSet, Ink, Shades};
     use agent_filetree_core::{Activity, Agent, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -888,43 +883,6 @@ mod tests {
             .draw(|frame| frame.render_widget(view, frame.area()))
             .unwrap();
         terminal
-    }
-
-    #[test]
-    fn the_name_under_the_pointer_or_the_focused_cursor_is_bright() {
-        let store = folded(&every_call());
-        let shades = van_helsing_shades();
-        let name_colour = |hovered, cursor, cursor_state| {
-            let view = view(GlyphSet::Text, &store);
-            let view = FeedView {
-                context: LineContext {
-                    shades,
-                    ..view.context
-                },
-                hovered,
-                cursor,
-                cursor_state,
-                ..view
-            };
-            // Under the rule, past the glyph and its blank.
-            draw_view(view, (60, 20)).backend().buffer()[(2, 1)].fg
-        };
-        let grey_on = |ground| {
-            let style = shades.on(ground, shades.ink(Ink::Rest));
-            style.and_then(|style| style.fg).unwrap()
-        };
-        let bright = Color::Rgb(0xf8, 0xf8, 0xf2);
-
-        assert_eq!(name_colour(Some(0), None, CursorState::Keys), bright);
-        assert_eq!(name_colour(None, Some(0), CursorState::Keys), bright);
-        assert_eq!(
-            name_colour(None, Some(0), CursorState::Away),
-            grey_on(Ground::Hover)
-        );
-        assert_eq!(
-            name_colour(None, None, CursorState::Keys),
-            shades.ink(Ink::Rest)
-        );
     }
 
     fn render(calls: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {
@@ -1048,34 +1006,6 @@ mod tests {
                 assert_eq!(colour(x), expected, "{y}");
             }
         }
-    }
-
-    #[test]
-    fn a_finished_calls_name_and_plain_glyph_rest_while_a_running_ones_stands_out() {
-        let shell = |id, phase| Activity {
-            commands: vec!["cargo test".into()],
-            at: ago(7),
-            ..call(id, Kind::Shell, phase)
-        };
-        let store = folded(&[shell("1", Phase::Succeeded), shell("2", Phase::Started)]);
-        let view = view(GlyphSet::Text, &store);
-        let shades = van_helsing_shades();
-
-        let terminal = draw_view(
-            FeedView {
-                context: LineContext {
-                    shades,
-                    ..view.context
-                },
-                ..view
-            },
-            (34, 3),
-        );
-
-        let buffer = terminal.backend().buffer();
-        let rest = shades.ink(Ink::Rest);
-        assert_eq!([0, 2].map(|x| buffer[(x, 1)].fg), [rest; 2]);
-        assert_eq!(buffer[(2, 2)].fg, Color::Reset);
     }
 
     #[test]

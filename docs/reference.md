@@ -238,7 +238,8 @@ right:
 
 ### What the agent did
 
-These replace a file's icon, and mark its lines in the feed. The last two columns are what
+These replace a file's icon, and mark its lines in the feed. Until then the icon shows
+[the file's type](config.md#palette-overrides). The last two columns are what
 [`theme.glyphs`](config.md#config-keys) draws without a Nerd Font.
 
 | Sign | Colour | Means | `plain` | `text` |

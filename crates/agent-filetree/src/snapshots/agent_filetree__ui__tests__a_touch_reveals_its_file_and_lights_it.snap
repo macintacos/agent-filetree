@@ -10,7 +10,7 @@ expression: terminal.backend()
 "    . lib.rs                                                    "
 "  . Cargo.toml                                                  "
 "- docs                                                          "
-"| R config.md                                         0s        "
+"  R config.md                                         0s        "
 ". a-file-name-longer-than-thirty-cells.txt                      "
 "* AGENTS.md                                                     "
 "?                                                              *"

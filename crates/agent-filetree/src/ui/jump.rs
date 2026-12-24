@@ -37,7 +37,8 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
                 }
                 Offer::OutsideFiles(_) | Offer::References(_) => {
                     let name = printable(place.path.file_name().unwrap_or_default());
-                    Span::raw(glyphs.file_icon(&name))
+                    let (icon, colour) = glyphs.file_icon(&name);
+                    Span::styled(icon, colour)
                 }
             };
             let matches: Vec<_> = match jump.filter().query() {
@@ -66,8 +67,7 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
 }
 
 /// `<icon> <name>  <folder>` in at most `width` columns, from the path `label` with its parts at
-/// `matches` marked. The name is in the icon's style. The folder loses its start first, so the
-/// name stays whole while it can.
+/// `matches` marked. The folder loses its start first, so the name stays whole while it can.
 pub(super) fn named_line(
     app: &App,
     icon: Span<'static>,
@@ -76,7 +76,6 @@ pub(super) fn named_line(
     width: usize,
 ) -> Line<'static> {
     let ellipsis = app.glyphs().ellipsis;
-    let style = icon.style;
     // A path that ends in its only `/` is all name.
     let name_start = label
         .rfind('/')
@@ -95,7 +94,9 @@ pub(super) fn named_line(
 
     let mut line = Line::from(vec![icon, Span::raw(" ")]);
     let room = width.saturating_sub(line.width());
-    line.extend(Excerpt::to_end(&label[name_start..], room, ellipsis).spans(style, &in_name));
+    line.extend(
+        Excerpt::to_end(&label[name_start..], room, ellipsis).spans(Style::new(), &in_name),
+    );
 
     let room = width.saturating_sub(line.width() + 2);
     let folder = Excerpt::to_end(folder, room, ellipsis);
@@ -233,7 +234,7 @@ mod tests {
 
         let palette = palette(&app, app.jump().unwrap(), Rect::new(0, 0, 60, 10));
 
-        let icon = app.glyphs().file_icon("main.rs");
+        let (icon, _) = app.glyphs().file_icon("main.rs");
         assert_eq!(
             palette.lines[0].to_string(),
             format!("{icon} main.rs  /tmp")

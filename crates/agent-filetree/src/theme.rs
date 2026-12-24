@@ -181,12 +181,10 @@ fn names_utf8(locale: &str) -> bool {
 /// One glyph set's tokens.
 #[derive(Debug)]
 pub struct Glyphs {
-    /// A folder in a list of folders.
+    /// A closed folder in the tree, and any folder in a list.
     pub folder_closed: &'static str,
-    /// A closed folder in the tree.
-    pub chevron_closed: &'static str,
     /// An open folder in the tree.
-    pub chevron_open: &'static str,
+    pub folder_open: &'static str,
     /// Goes back from a page.
     pub back: &'static str,
     /// Opens a row's menu. Upright, because a cut name has the dots that lie down.
@@ -214,11 +212,6 @@ pub struct Glyphs {
     pub outside: &'static str,
     /// An agent that waits for the user.
     pub asks: &'static str,
-    /// Runs down beside the children of the cursor's folder.
-    pub guide: &'static str,
-    /// Runs down beside the children of every other open folder; empty where it could not be
-    /// fainter than `guide`.
-    pub line: &'static str,
     /// The half of a cell that starts a row's ground left of its text; empty where no glyph fills
     /// half a cell.
     pub ground_start: &'static str,
@@ -266,8 +259,9 @@ pub struct Glyphs {
     pub corner: Corner,
     badges: Badges,
     kinds: Kinds,
-    /// File name or extension, then its icon.
-    file_types: &'static [(&'static str, &'static str)],
+    /// File name or extension, then its icon and the colour that icon rests in. Never red, which
+    /// says trouble.
+    file_types: &'static [(&'static str, &'static str, Color)],
 }
 
 /// The icons of the footer's corner, beside `Glyphs::denied` and `Glyphs::failed`.
@@ -348,44 +342,41 @@ impl Glyphs {
         }
     }
 
-    /// The icon for a file name: exact name first, then extension, then `file`.
+    /// The icon for a file name, and its colour: exact name first, then extension, then `file`.
     #[must_use]
-    pub fn file_icon(&self, name: &str) -> &'static str {
+    pub fn file_icon(&self, name: &str) -> (&'static str, Color) {
         let extension = name.rsplit_once('.').map(|(_, extension)| extension);
 
         self.lookup(name)
             .or_else(|| extension.and_then(|extension| self.lookup(extension)))
-            .unwrap_or(self.file)
+            .unwrap_or((self.file, Color::Reset))
     }
 
-    fn lookup(&self, key: &str) -> Option<&'static str> {
+    fn lookup(&self, key: &str) -> Option<(&'static str, Color)> {
         self.file_types
             .iter()
-            .find(|(candidate, _)| *candidate == key)
-            .map(|(_, icon)| *icon)
+            .find(|(candidate, ..)| *candidate == key)
+            .map(|&(_, icon, colour)| (icon, colour))
     }
 }
 
 static NERD: Glyphs = Glyphs {
-    folder_closed: "\u{e5ff}",  // nf-custom-folder
-    chevron_closed: "\u{eab6}", // nf-cod-chevron_right
-    chevron_open: "\u{eab4}",   // nf-cod-chevron_down
-    back: "\u{eab5}",           // nf-cod-chevron_left
-    menu: "\u{f142}",           // nf-fa-ellipsis_v
-    expand: "\u{eb4c}",         // nf-cod-screen_full
-    restore: "\u{eb4d}",        // nf-cod-screen_normal
-    file: "\u{f016}",           // nf-fa-file_o
-    symlink: "\u{eaee}",        // nf-cod-file_symlink_file
-    link_arrow: "\u{2192}",     // rightwards arrow
-    instruction: "\u{f09d1}",   // nf-md-brain
-    lock: "\u{f023}",           // nf-fa-lock
-    check: "\u{f00c}",          // nf-fa-check
-    minus: "\u{2212}",          // minus sign
+    folder_closed: "\u{f07b}", // nf-fa-folder
+    folder_open: "\u{f07c}",   // nf-fa-folder_open
+    back: "\u{eab5}",          // nf-cod-chevron_left
+    menu: "\u{f142}",          // nf-fa-ellipsis_v
+    expand: "\u{eb4c}",        // nf-cod-screen_full
+    restore: "\u{eb4d}",       // nf-cod-screen_normal
+    file: "\u{f016}",          // nf-fa-file_o
+    symlink: "\u{eaee}",       // nf-cod-file_symlink_file
+    link_arrow: "\u{2192}",    // rightwards arrow
+    instruction: "\u{f09d1}",  // nf-md-brain
+    lock: "\u{f023}",          // nf-fa-lock
+    check: "\u{f00c}",         // nf-fa-check
+    minus: "\u{2212}",         // minus sign
     ignored: "",
     outside: "\u{f08e}",      // nf-fa-external_link
     asks: "\u{f0f3}",         // nf-fa-bell
-    guide: "\u{2502}",        // box drawings light vertical
-    line: "\u{2502}",         // box drawings light vertical
     ground_start: "\u{2590}", // right half block
     ground_end: "\u{258c}",   // left half block
     rail_start: "\u{256d}",   // box drawings light arc down and right
@@ -398,7 +389,7 @@ static NERD: Glyphs = Glyphs {
     above: "\u{2191}",        // upwards arrow
     below: "\u{2193}",        // downwards arrow
     enter: "\u{21b5}",        // downwards arrow with corner leftwards
-    one_folder: "\u{e5ff}",   // nf-custom-folder
+    one_folder: "\u{f07b}",   // nf-fa-folder
     border: border::ROUNDED,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
@@ -447,53 +438,50 @@ static NERD: Glyphs = Glyphs {
         other: "\u{f013}",  // nf-fa-cog
     },
     file_types: &[
-        ("Cargo.toml", "\u{e7a8}"), // nf-dev-rust
-        ("Cargo.lock", "\u{e7a8}"), // nf-dev-rust
-        (".gitignore", "\u{e702}"), // nf-dev-git
-        ("Dockerfile", "\u{f308}"), // nf-linux-docker
-        ("Makefile", "\u{e779}"),   // nf-dev-gnu
-        ("LICENSE", "\u{e60a}"),    // nf-seti-license
-        ("rs", "\u{e7a8}"),         // nf-dev-rust
-        ("toml", "\u{e6b2}"),       // nf-custom-toml
-        ("md", "\u{e73e}"),         // nf-dev-markdown
-        ("json", "\u{e60b}"),       // nf-seti-json
-        ("js", "\u{e74e}"),         // nf-dev-javascript
-        ("ts", "\u{e628}"),         // nf-seti-typescript
-        ("tsx", "\u{e7ba}"),        // nf-dev-react
-        ("py", "\u{e73c}"),         // nf-dev-python
-        ("go", "\u{e627}"),         // nf-seti-go
-        ("sh", "\u{f489}"),         // nf-oct-terminal
-        ("yml", "\u{e6a8}"),        // nf-seti-yml
-        ("yaml", "\u{e6a8}"),       // nf-seti-yml
-        ("lock", "\u{f023}"),       // nf-fa-lock
-        ("png", "\u{f1c5}"),        // nf-fa-file_image_o
-        ("jpg", "\u{f1c5}"),        // nf-fa-file_image_o
-        ("gif", "\u{f1c5}"),        // nf-fa-file_image_o
-        ("svg", "\u{f0721}"),       // nf-md-svg
-        ("txt", "\u{f15c}"),        // nf-fa-file_text
+        ("Cargo.toml", "\u{e7a8}", Color::Magenta), // nf-dev-rust
+        ("Cargo.lock", "\u{e7a8}", Color::Magenta), // nf-dev-rust
+        (".gitignore", "\u{e702}", Color::Reset),   // nf-dev-git
+        ("Dockerfile", "\u{f308}", Color::Blue),    // nf-linux-docker
+        ("Makefile", "\u{e779}", Color::Reset),     // nf-dev-gnu
+        ("LICENSE", "\u{e60a}", Color::Yellow),     // nf-seti-license
+        ("rs", "\u{e7a8}", Color::Magenta),         // nf-dev-rust
+        ("toml", "\u{e6b2}", Color::Cyan),          // nf-custom-toml
+        ("md", "\u{e73e}", Color::Blue),            // nf-dev-markdown
+        ("json", "\u{e60b}", Color::Yellow),        // nf-seti-json
+        ("js", "\u{e74e}", Color::Yellow),          // nf-dev-javascript
+        ("ts", "\u{e628}", Color::Blue),            // nf-seti-typescript
+        ("tsx", "\u{e7ba}", Color::Cyan),           // nf-dev-react
+        ("py", "\u{e73c}", Color::Blue),            // nf-dev-python
+        ("go", "\u{e627}", Color::Cyan),            // nf-seti-go
+        ("sh", "\u{f489}", Color::Green),           // nf-oct-terminal
+        ("yml", "\u{e6a8}", Color::Cyan),           // nf-seti-yml
+        ("yaml", "\u{e6a8}", Color::Cyan),          // nf-seti-yml
+        ("lock", "\u{f023}", Color::Reset),         // nf-fa-lock
+        ("png", "\u{f1c5}", Color::Magenta),        // nf-fa-file_image_o
+        ("jpg", "\u{f1c5}", Color::Magenta),        // nf-fa-file_image_o
+        ("gif", "\u{f1c5}", Color::Magenta),        // nf-fa-file_image_o
+        ("svg", "\u{f0721}", Color::Magenta),       // nf-md-svg
+        ("txt", "\u{f15c}", Color::Reset),          // nf-fa-file_text
     ],
 };
 
 static PLAIN: Glyphs = Glyphs {
-    folder_closed: "\u{25b8}",  // black right-pointing small triangle
-    chevron_closed: "\u{25b8}", // black right-pointing small triangle
-    chevron_open: "\u{25be}",   // black down-pointing small triangle
-    back: "\u{25c2}",           // black left-pointing small triangle
-    menu: "\u{22ee}",           // vertical ellipsis
-    expand: "\u{2922}",         // north east and south west arrow
-    restore: "\u{2921}",        // north west and south east arrow
-    file: "\u{b7}",             // middle dot
-    symlink: "\u{21aa}",        // rightwards arrow with hook
-    link_arrow: "\u{2192}",     // rightwards arrow
-    instruction: "\u{2726}",    // black four pointed star
-    lock: "\u{26bf}",           // squared key
-    check: "\u{2713}",          // check mark
-    minus: "\u{2212}",          // minus sign
+    folder_closed: "\u{25b8}", // black right-pointing small triangle
+    folder_open: "\u{25be}",   // black down-pointing small triangle
+    back: "\u{25c2}",          // black left-pointing small triangle
+    menu: "\u{22ee}",          // vertical ellipsis
+    expand: "\u{2922}",        // north east and south west arrow
+    restore: "\u{2921}",       // north west and south east arrow
+    file: "\u{b7}",            // middle dot
+    symlink: "\u{21aa}",       // rightwards arrow with hook
+    link_arrow: "\u{2192}",    // rightwards arrow
+    instruction: "\u{2726}",   // black four pointed star
+    lock: "\u{26bf}",          // squared key
+    check: "\u{2713}",         // check mark
+    minus: "\u{2212}",         // minus sign
     ignored: "",
     outside: "\u{2197}",      // north east arrow
     asks: "!",                // exclamation mark
-    guide: "\u{2502}",        // box drawings light vertical
-    line: "\u{2502}",         // box drawings light vertical
     ground_start: "\u{2590}", // right half block
     ground_end: "\u{258c}",   // left half block
     rail_start: "\u{256d}",   // box drawings light arc down and right
@@ -559,8 +547,7 @@ static PLAIN: Glyphs = Glyphs {
 
 static TEXT: Glyphs = Glyphs {
     folder_closed: "+",
-    chevron_closed: "+",
-    chevron_open: "-",
+    folder_open: "-",
     back: "<",
     menu: ":",
     expand: "<>",
@@ -575,8 +562,6 @@ static TEXT: Glyphs = Glyphs {
     ignored: "!",
     outside: "!",
     asks: "!",
-    guide: "|",
-    line: "",
     ground_start: "",
     ground_end: "",
     rail_start: ",",
@@ -645,8 +630,12 @@ pub const ICON_WIDTH: u16 = 2;
 
 /// The one accent colour beside the terminal's named palette.
 pub const ACCENT: Color = Color::Cyan;
-/// A folder's icon and name: the terminal's default text colour.
-pub const FOLDER: Style = Style::new().fg(Color::Reset);
+/// A folder's icon.
+pub const FOLDER: Color = Color::Blue;
+/// A symlink's icon.
+pub const SYMLINK: Color = Color::Cyan;
+/// The icon of an instruction file the agent loads.
+pub const INSTRUCTION: Color = Color::Magenta;
 /// Text to read only when looked for, while [`Shades`] knows no colours.
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
 /// The fallback for a cursor row and the hovered toggle while [`Shades`] knows no colours.
@@ -781,26 +770,23 @@ impl Ground {
 /// A grey between the terminal's background and its text colour, named for what draws in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ink {
-    /// Names and marks that need no emphasis.
-    Rest,
-    /// Counts, ages and other facts to read only when looked for.
+    /// Counts, ages and other facts beside a name.
     Quiet,
-    /// Shapes that carry no text, such as a type icon or the guide of the cursor's folder.
+    /// The names that recede: those git ignores, and a file deleted in an earlier turn.
+    Dim,
+    /// Shapes that carry no text, such as a page's frame or a toggle that is off.
     Faint,
-    /// The lines beside what the open folders hold. Under 3:1, because the indent says the same.
-    Line,
 }
 
 impl Ink {
-    const ALL: [Self; 4] = [Self::Rest, Self::Quiet, Self::Faint, Self::Line];
+    const ALL: [Self; 3] = [Self::Quiet, Self::Dim, Self::Faint];
 
     /// The least contrast the ink keeps with the ground under it.
     const fn contrast(self) -> f64 {
         match self {
-            Self::Rest => 8.0,
-            Self::Quiet => MIN_CONTRAST,
+            Self::Quiet => 8.0,
+            Self::Dim => MIN_CONTRAST,
             Self::Faint => 3.0,
-            Self::Line => 1.8,
         }
     }
 }
@@ -831,11 +817,9 @@ impl Shades {
     /// What `ink` draws in on the terminal's own background.
     #[must_use]
     pub fn ink(&self, ink: Ink) -> Color {
-        match (self.0, ink) {
-            (Some([[plain, ..], ..]), _) => Color::from(plain.inks[ink as usize]),
-            (None, Ink::Rest) => Color::Reset,
-            (None, Ink::Quiet | Ink::Faint | Ink::Line) => Color::DarkGray,
-        }
+        self.0.map_or(Color::DarkGray, |[[plain, ..], ..]| {
+            Color::from(plain.inks[ink as usize])
+        })
     }
 
     /// How text of `colour`, as drawn on the plain ground, draws on `ground`: an ink keeps its
@@ -1184,8 +1168,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_and_renames_leave_blue() {
-        assert_eq!(FOLDER.fg, Some(Color::Reset));
+    fn a_rename_is_yellow() {
         assert_eq!(
             git_status_glyph(GitStatus::Renamed).1.fg,
             Some(Color::Yellow)
@@ -1196,15 +1179,14 @@ mod tests {
     fn every_tree_mark_is_one_cell_wide() {
         for set in SETS {
             let glyphs = set.glyphs();
-            assert_ne!(glyphs.chevron_closed, glyphs.chevron_open, "{set:?}");
+            assert_ne!(glyphs.folder_closed, glyphs.folder_open, "{set:?}");
             for glyph in [
-                glyphs.chevron_closed,
-                glyphs.chevron_open,
+                glyphs.folder_closed,
+                glyphs.folder_open,
                 glyphs.menu,
                 glyphs.check,
                 glyphs.lock,
                 glyphs.minus,
-                glyphs.guide,
                 glyphs.ellipsis,
             ] {
                 assert_eq!(Span::raw(glyph).width(), 1, "{set:?} {glyph:?}");
@@ -1451,8 +1433,7 @@ mod tests {
         let glyphs = GlyphSet::Text.glyphs();
         let mut all = vec![
             glyphs.folder_closed,
-            glyphs.chevron_closed,
-            glyphs.chevron_open,
+            glyphs.folder_open,
             glyphs.check,
             glyphs.minus,
             glyphs.ignored,
@@ -1465,7 +1446,6 @@ mod tests {
             glyphs.menu,
             glyphs.expand,
             glyphs.restore,
-            glyphs.guide,
             glyphs.rail_start,
             glyphs.rail_call,
             glyphs.rail_through,
@@ -1480,7 +1460,7 @@ mod tests {
         all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
         all.extend(KINDS.iter().map(|&kind| glyphs.kind(kind)));
         all.extend(toggle_glyphs(glyphs));
-        all.extend(glyphs.file_types.iter().map(|(_, icon)| *icon));
+        all.extend(glyphs.file_types.iter().map(|(_, icon, _)| *icon));
         for glyph in all {
             assert!(glyph.is_ascii(), "{glyph:?}");
         }
@@ -1542,68 +1522,20 @@ mod tests {
     #[test]
     fn each_ground_and_ink_steps_from_the_background_to_the_text() {
         let van_helsing_steps = [
-            (
-                Ground::Plain,
-                0x0b_0d0f,
-                [0xa7_a8a5, 0x7a_7b7a, 0x5e_5f5e, 0x3d_3e3f],
-            ),
-            (
-                Ground::Hover,
-                0x1c_1d1f,
-                [0xb3_b4b0, 0x84_8583, 0x67_6968, 0x46_4848],
-            ),
-            (
-                Ground::Band,
-                0x23_2426,
-                [0xba_bbb7, 0x8b_8c8a, 0x6f_706e, 0x4b_4c4c],
-            ),
-            (
-                Ground::Open,
-                0x1c_1d1f,
-                [0xb3_b4b0, 0x84_8583, 0x67_6968, 0x46_4848],
-            ),
-            (
-                Ground::Menu,
-                0x2c_2e2f,
-                [0xc6_c7c2, 0x94_9593, 0x76_7775, 0x54_5655],
-            ),
-            (
-                Ground::Picked,
-                0x44_4545,
-                [0xec_ece7, 0xb1_b2ae, 0x90_918e, 0x6c_6d6c],
-            ),
+            (Ground::Plain, 0x0b_0d0f, [0xa7_a8a5, 0x7a_7b7a, 0x5e_5f5e]),
+            (Ground::Hover, 0x1c_1d1f, [0xb3_b4b0, 0x84_8583, 0x67_6968]),
+            (Ground::Band, 0x23_2426, [0xba_bbb7, 0x8b_8c8a, 0x6f_706e]),
+            (Ground::Open, 0x1c_1d1f, [0xb3_b4b0, 0x84_8583, 0x67_6968]),
+            (Ground::Menu, 0x2c_2e2f, [0xc6_c7c2, 0x94_9593, 0x76_7775]),
+            (Ground::Picked, 0x44_4545, [0xec_ece7, 0xb1_b2ae, 0x90_918e]),
         ];
         let alucard_steps = [
-            (
-                Ground::Plain,
-                0xf7_f5f2,
-                [0x4a_4a49, 0x71_706f, 0x8f_8e8d, 0xb8_b7b5],
-            ),
-            (
-                Ground::Hover,
-                0xe8_e6e3,
-                [0x42_4141, 0x66_6665, 0x82_8180, 0xae_acaa],
-            ),
-            (
-                Ground::Band,
-                0xe1_e0dd,
-                [0x3d_3d3d, 0x64_6363, 0x80_7f7e, 0xa7_a6a4],
-            ),
-            (
-                Ground::Open,
-                0xec_eae7,
-                [0x44_4343, 0x68_6867, 0x87_8684, 0xb0_aeac],
-            ),
-            (
-                Ground::Menu,
-                0xdd_dbd9,
-                [0x3b_3b3a, 0x60_5f5e, 0x7c_7b7a, 0xa5_a4a2],
-            ),
-            (
-                Ground::Picked,
-                0xca_c8c6,
-                [0x2e_2e2e, 0x55_5454, 0x6f_6e6d, 0x94_9391],
-            ),
+            (Ground::Plain, 0xf7_f5f2, [0x4a_4a49, 0x71_706f, 0x8f_8e8d]),
+            (Ground::Hover, 0xe8_e6e3, [0x42_4141, 0x66_6665, 0x82_8180]),
+            (Ground::Band, 0xe1_e0dd, [0x3d_3d3d, 0x64_6363, 0x80_7f7e]),
+            (Ground::Open, 0xec_eae7, [0x44_4343, 0x68_6867, 0x87_8684]),
+            (Ground::Menu, 0xdd_dbd9, [0x3b_3b3a, 0x60_5f5e, 0x7c_7b7a]),
+            (Ground::Picked, 0xca_c8c6, [0x2e_2e2e, 0x55_5454, 0x6f_6e6d]),
         ];
 
         for (terminal, steps) in [
@@ -1704,7 +1636,7 @@ mod tests {
             let least = contrast(foreground, background).min(MIN_CONTRAST);
 
             for ground in Ground::ALL {
-                for colour in [Color::Reset, Color::Yellow, shades.ink(Ink::Rest)] {
+                for colour in [Color::Reset, Color::Yellow, shades.ink(Ink::Quiet)] {
                     let (text, under) = on(&shades, ground, colour);
                     let reads = contrast(channels(text), channels(under));
                     assert!(reads >= least, "{colour:?} on {ground:?}: {reads}");
@@ -1763,9 +1695,9 @@ mod tests {
     fn unknown_colours_fall_back_to_the_slots() {
         let shades = Shades::default();
 
-        assert_eq!(shades.ink(Ink::Rest), Color::Reset);
-        assert_eq!(shades.ink(Ink::Quiet), Color::DarkGray);
-        assert_eq!(shades.ink(Ink::Faint), Color::DarkGray);
+        for ink in Ink::ALL {
+            assert_eq!(shades.ink(ink), Color::DarkGray, "{ink:?}");
+        }
         assert_eq!(shades.on(Ground::Band, Color::Red), None);
         assert_eq!(shades.matched(Ground::Band, Color::Red), None);
     }
@@ -1800,7 +1732,7 @@ mod tests {
 
         let stopped = (Color::from(rgb(0x70_7070)), Color::from(rgb(0x20_2020)));
         assert_eq!(on(&shades, Ground::Plain, Color::Indexed(4)), stopped);
-        assert_eq!(on(&shades, Ground::Plain, shades.ink(Ink::Rest)), stopped);
+        assert_eq!(on(&shades, Ground::Plain, shades.ink(Ink::Quiet)), stopped);
     }
 
     #[test]
@@ -1842,11 +1774,22 @@ mod tests {
     fn unknown_file_types_fall_back_to_the_file_icon() {
         for set in SETS {
             let glyphs = set.glyphs();
-            assert_eq!(glyphs.file_icon("x.unknownext"), glyphs.file);
-            assert_eq!(glyphs.file_icon("noext"), glyphs.file);
+            let generic = (glyphs.file, Color::Reset);
+            assert_eq!(glyphs.file_icon("x.unknownext"), generic);
+            assert_eq!(glyphs.file_icon("noext"), generic);
         }
+    }
+
+    #[test]
+    fn a_type_icon_takes_its_types_colour_and_never_red() {
         let nerd = GlyphSet::Nerd.glyphs();
-        assert_ne!(nerd.file_icon("main.rs"), nerd.file);
+
+        assert_eq!(nerd.file_icon("main.rs"), ("\u{e7a8}", Color::Magenta));
+        assert_eq!(nerd.file_icon("Cargo.toml"), nerd.file_icon("main.rs"));
+        assert_eq!(nerd.file_icon("mise.toml").1, Color::Cyan);
+        for (name, _, colour) in nerd.file_types {
+            assert!(![Color::Red, Color::LightRed].contains(colour), "{name}");
+        }
     }
 
     #[test]

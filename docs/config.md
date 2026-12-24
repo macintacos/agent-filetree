@@ -179,11 +179,11 @@ lights are mixed from the colours of the calls they stand for.
 | --- | --- | --- |
 | `black` | 0 | nothing of its own; syntax highlighting and pagers may use it |
 | `red` | 1 | deleted files and lines, denied edits, errors, conflicts, broken links, and the footer's messages about what a key could not do |
-| `green` | 2 | files the agent created, added lines, and in a diff that lists files, the letter of an added or untracked one |
-| `yellow` | 3 | files the agent edited, warnings, and in a diff that lists files, the letter of a modified or renamed one |
-| `blue` | 4 | read files |
-| `magenta` | 5 | syntax highlighting in a peek or a page |
-| `cyan` | 6 | the accent: running calls, the corner's icon while the agent works, keys on the keys sheet, the file the corner points at, the active region's border, and a diff's hunk headers |
+| `green` | 2 | files the agent created, the icons of shell scripts, added lines, and in a diff that lists files, the letter of an added or untracked one |
+| `yellow` | 3 | files the agent edited, the icons of JavaScript, JSON and licence files, warnings, and in a diff that lists files, the letter of a modified or renamed one |
+| `blue` | 4 | folders, read files, and the icons of Markdown, TypeScript, Python and Docker files |
+| `magenta` | 5 | the icons of Rust files, `Cargo.toml` and `Cargo.lock`, images, and the instruction files an agent loads, such as `AGENTS.md`; syntax highlighting in a peek or a page |
+| `cyan` | 6 | the icons of other TOML files, of YAML, Go and TSX files, and of symlinks, and the accent: running calls, the corner's icon while the agent works, keys on the keys sheet, the file the corner points at, the active region's border, and a diff's hunk headers |
 | `white` | 7 | nothing of its own; syntax highlighting and pagers may use it |
 | `bright_black` | 8 | muted text, when your terminal doesn't report its colours |
 | `bright_red` | 9 | nothing of its own; syntax highlighting and pagers may use it |
@@ -198,8 +198,10 @@ lights are mixed from the colours of the calls they stand for.
   pager's output in the 16 colours. A pager's 24-bit colours don't change, and neither do
   its 256-colour ones (indexes 16–255).
 - You can't override the default text and background colours. The companion's greys are
-  steps between the two: names, counts and icons the agent left alone, and the header's
-  and footer's quiet text. The committed and pushed badges take the text colour.
+  steps between the two: counts, ages, ignored files, files deleted in an earlier turn,
+  and the header's and footer's quiet text. The text colour itself is for any other name,
+  unless the agent changed the file in its latest turn. It is also for the committed and
+  pushed badges, and for the icon of a file type the table doesn't name.
 - The companion adjusts a colour's contrast only in the tree, on the cursor row and on the
   control under the pointer, and only when your terminal reports its colours. Elsewhere,
   pick a colour that reads on your terminal's background.

@@ -66,11 +66,12 @@ glyphs = "plain" # only for a terminal without a Nerd Font
 
 ## Read the tree
 
-Colour means the agent did it. A file's icon and name are grey until the agent touches the
-file. Then the icon becomes what it did: a blue eye for read, a yellow pencil for edited,
-a green plus for created, a red bin for deleted. The colours are your terminal theme's
-own, so their shades may differ from the pictures here. A light moving across a name means
-a call is working on that file now.
+Folders are blue. A file's icon and its colour show its type until the agent touches the
+file. Then the icon becomes what the agent did: a blue eye for read, a yellow pencil for
+edited, a green plus for created, a red bin for deleted. Once a call ends, a coloured name
+means the agent changed that file in its latest turn. The colours are your terminal
+theme's own, so their shades may differ from the pictures here. A light moving across a
+name means a call is working on that file now.
 
 Four other places are worth a look:
 

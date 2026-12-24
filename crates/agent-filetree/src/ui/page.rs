@@ -254,7 +254,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let (border, name) = if app.is_page_open() && !app.are_keys_on_feed_lines() {
         (theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
     } else {
-        (ink(Ink::Faint), ink(Ink::Rest))
+        (ink(Ink::Faint), Style::new())
     };
 
     // The corners, a blank at each end of the title, and the control after it.

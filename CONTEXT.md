@@ -95,7 +95,9 @@ Only a file changed this turn keeps its badge's colour in its name. _Avoid_: Cur
 recent
 
 **Resting colour**: The colour a row's icon and name keep while no shimmer lights them: a
-grey, or its badge's colour. _Avoid_: Idle colour, base colour
+badge's, a file type's for an icon, the terminal's text colour, or a grey for a name that
+recedes: one git ignores, or a file deleted in an earlier turn. _Avoid_: Idle colour, base
+colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 the badge its call leaves, or cyan for a call that leaves none: a light that crosses the
