@@ -77,14 +77,16 @@ def _write_version(root: Path, version: Version) -> None:
         VersionLineError: A file doesn't have exactly one version line; no file is
             changed.
     """
-    texts: dict[Path, str] = {}
+    updated_texts: dict[Path, str] = {}
     for name, version_line in _VERSION_LINES.items():
         path = root / name
-        texts[path], count = version_line.subn(rf"\g<1>{version}", path.read_text())
+        updated_texts[path], count = version_line.subn(
+            rf"\g<1>{version}", path.read_text()
+        )
         if count != 1:
             raise VersionLineError(f"{name} should have exactly one version line")
 
-    for path, text in texts.items():
+    for path, text in updated_texts.items():
         path.write_text(text)
 
     # Rewrites only the workspace's own crates in Cargo.lock.

@@ -84,7 +84,7 @@ impl Repo {
     }
 
     /// The version the script prints for `args`, which must succeed.
-    fn version(&self, args: &[&str]) -> String {
+    fn printed_version(&self, args: &[&str]) -> String {
         let output = self.bump(args);
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
@@ -116,7 +116,11 @@ fn starts_from_zero_when_nothing_is_released() {
         ("minor", "0.1.0\n"),
         ("major", "1.0.0\n"),
     ] {
-        assert_eq!(repo.version(&[level, "--dry-run"]), version, "{level}");
+        assert_eq!(
+            repo.printed_version(&[level, "--dry-run"]),
+            version,
+            "{level}"
+        );
     }
 }
 
@@ -131,7 +135,11 @@ fn counts_from_the_highest_release_on_origin() {
         ("minor", "0.11.0\n"),
         ("major", "1.0.0\n"),
     ] {
-        assert_eq!(repo.version(&[level, "--dry-run"]), version, "{level}");
+        assert_eq!(
+            repo.printed_version(&[level, "--dry-run"]),
+            version,
+            "{level}"
+        );
     }
 }
 
@@ -139,7 +147,7 @@ fn counts_from_the_highest_release_on_origin() {
 fn writes_the_version_everywhere_and_nothing_else() {
     let repo = Repo::released(&["v0.4.0"]);
 
-    assert_eq!(repo.version(&["patch"]), "0.4.1\n");
+    assert_eq!(repo.printed_version(&["patch"]), "0.4.1\n");
 
     for (path, before) in [
         ("Cargo.toml", CARGO_TOML),
@@ -165,10 +173,10 @@ fn writes_the_whole_repo_from_a_subfolder() {
 fn repeats_itself_until_the_tag_is_pushed() {
     let repo = Repo::released(&["v0.4.0"]);
 
-    assert_eq!(repo.version(&["minor"]), "0.5.0\n");
+    assert_eq!(repo.printed_version(&["minor"]), "0.5.0\n");
     repo.git(&["commit", "-qam", "release"]);
 
-    assert_eq!(repo.version(&["minor"]), "0.5.0\n");
+    assert_eq!(repo.printed_version(&["minor"]), "0.5.0\n");
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }
 
@@ -176,7 +184,7 @@ fn repeats_itself_until_the_tag_is_pushed() {
 fn dry_run_changes_no_file() {
     let repo = Repo::released(&["v0.4.0"]);
 
-    assert_eq!(repo.version(&["major", "--dry-run"]), "1.0.0\n");
+    assert_eq!(repo.printed_version(&["major", "--dry-run"]), "1.0.0\n");
 
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }
