@@ -32,6 +32,7 @@ docs: Edit every doc the change affects
   TUI rules > tui-rules
   OpenCode integration rules > opencode-integration
   testing rules > testing-rules
+  an agent skill: when it loads, or what an agent does differently from the doc it links > agent-skills
 agents-md: Edit AGENTS.md
   > done
 context: Edit CONTEXT.md
@@ -75,6 +76,8 @@ tui-rules: Edit docs/agents/tui-rules.md
 opencode-integration: Edit docs/agents/opencode-integration.md
   > done
 testing-rules: Edit docs/agents/testing-rules.md
+  > done
+agent-skills: Edit .agents/skills/
   > done
 done!: Docs current
 ```
@@ -137,10 +140,12 @@ change with it. Its pointer file says when and how to edit it.
   reshapes a component. See [architecture](references/architecture.md).
 - **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers, fixtures and
   cutting a release, for contributors. It holds the commands and environment a contributor
-  runs. A change to `.github/workflows/release.yml` or `xtask release-notes` changes it. A
-  new or renamed mise task changes it, the `## Verifying changes` list in `AGENTS.md`,
-  `CONTRIBUTING.md` § Everyday tasks when the task is one, and its § Try your change when
-  it is `try`. See [development](references/development.md).
+  runs. A change to `.github/workflows/release.yml`, `.github/workflows/ci.yml`,
+  `xtask release-notes`, or `check_release` in `crates/agent-filetree/src/setup.rs`
+  changes it when § Cutting a release describes what changed. A new or renamed mise task
+  changes it, the `## Verifying changes` list in `AGENTS.md`, `CONTRIBUTING.md` § Everyday
+  tasks when the task is one, and its § Try your change when it is `try`. See
+  [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting. It holds every section, key and default, remapping and the
   key notation, the kinds of call, and both plugins' options. A feature that adds a config
@@ -180,13 +185,18 @@ change with it. Its pointer file says when and how to edit it.
 - **`docs/agents/testing-rules.md`**: rules for tests and fixtures, read by agents writing
   either. It holds the scrub, snapshot and test-server rules. A new mise task for tests
   also changes `docs/DEVELOPMENT.md`. See [agent-rules](references/agent-rules.md).
+- **`.agents/skills/`**: the repo's agent skills, loaded by Claude Code and OpenCode when
+  a request matches a skill's description. It holds one folder per skill, each for a job
+  an agent does from start to finish, such as `release`. A skill links the doc that holds
+  its steps, so a change to the steps changes that doc, and renaming or moving the linked
+  section changes the skill. See [agent-skills](references/agent-skills.md).
 
 ## The maintenance rule
 
 Put a new doc where its readers look. A contributor guide goes in `docs/`, a decision
-record in `docs/adr/`, and an agent rule file in `docs/agents/`. `design/` is the
-exception: it sits at the repo root, because the `/taste` skill reads it there. A new
-area's rules start in `AGENTS.md` and move to a rule file once they need one.
+record in `docs/adr/`, an agent rule file in `docs/agents/`, and an agent skill in
+`.agents/skills/`. `design/` sits at the repo root, because the `/taste` skill reads it
+there. A new area's rules start in `AGENTS.md` and move to a rule file once they need one.
 
 Adding, removing or renaming a doc updates, in the same change, its exit and bullet here,
 its pointer file under `references/` (the shared `references/agent-rules.md` for a rule

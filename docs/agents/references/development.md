@@ -9,7 +9,9 @@ When to edit it:
 
 - A mise task is added, removed, renamed or changes what it runs.
 - A flag, environment variable or harness a contributor uses changes.
-- `.github/workflows/release.yml` or `xtask release-notes` changes what a release needs.
+- `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `xtask release-notes`, or
+  `check_release` in `crates/agent-filetree/src/setup.rs` changes what § Cutting a release
+  says about it.
 - A piece the guide names as forthcoming lands: describe it as it now works.
 
 How to edit it:
