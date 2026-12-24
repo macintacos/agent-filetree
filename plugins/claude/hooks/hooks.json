@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "agent-filetree hook",
+            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook",
             "onFailure": "block",
             "timeout": 5
           }
@@ -15,22 +15,46 @@
     ],
     "PostToolUse": [
       {
-        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook || exit 1",
+            "async": true
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
       {
-        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook || exit 1",
+            "async": true
+          }
+        ]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook || exit 1",
+            "async": true
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook || exit 1",
+            "async": true
+          }
+        ]
       }
     ]
   }

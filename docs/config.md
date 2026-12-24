@@ -293,7 +293,7 @@ back to its default.
 | --- | --- | --- | --- |
 | `autoOpen` | `false` | `true`, `false` | opens the companion once, unfocused, when an OpenCode TUI or an interactive Claude Code starts (not in `claude -p` runs, where `/filetree` still works) |
 | `ratio` | `35` | a whole number from 1 to 99 | sets the companion's share of the agent's pane, in percent of its width |
-| `command` | `agent-filetree` | an absolute path, or a name on the `PATH` the agent starts with | names the companion program to run |
+| `command` | `agent-filetree` | an absolute path, or a name on the `PATH` the agent starts with | names the companion program to run; the Claude Code plugin's [hooks](install.md#the-claude-code-plugin) run it too, so a program that can't run blocks every tool call |
 
 `agent-filetree setup` asks whether to turn on `autoOpen` when it first adds either
 plugin. When it moves one to another version, it keeps the options you already set.

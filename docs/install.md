@@ -25,8 +25,10 @@ Then run `agent-filetree setup`, as in the README.
 
 ## Your `PATH`
 
-`agent-filetree` must be on the `PATH` that OpenCode and Claude Code start with.
-`mise activate` in your shell's startup file puts the binary's own folder there.
+`agent-filetree` must be on the `PATH` that OpenCode and Claude Code start with, unless
+the agent's plugin sets its [`command` option](config.md#plugin-options) to the binary's
+absolute path. `mise activate` in your shell's startup file puts the binary's own folder
+there.
 
 mise can instead put a shim on your `PATH`: a stand-in, in mise's `shims` folder, that
 finds and starts the real binary. The agents must not run the shim, because it fails in
@@ -143,11 +145,12 @@ restores them. Before it moves a plugin that has saved options or is disabled, `
 prints the `claude plugin` commands that finish the move by hand, in case it is
 interrupted.
 
-Its hooks run `agent-filetree hook` before every tool call. If the hook can't run, because
-`agent-filetree` is missing, crashes, takes over 5 seconds, is too old to know `hook`, or
-is a mise shim that fails, Claude Code blocks the call and shows the hook's error. That
-blocks every call, reads included. Update `agent-filetree` before you install or update
-the plugin.
+Its hooks run `agent-filetree hook` before every tool call, or the program its
+[`command` option](config.md#plugin-options) names in place of `agent-filetree`. If the
+hook can't run, because that program is missing, crashes, takes over 5 seconds, is too old
+to know `hook`, or is a mise shim that fails, Claude Code blocks the call and shows the
+hook's error. That blocks every call, reads included. Update `agent-filetree` before you
+install or update the plugin.
 
 ### From a clone
 
@@ -199,10 +202,9 @@ Code refused or you interrupted stops reading as running.
 - **"Couldn't open the file tree: agent-filetree isn't on PATH."** Start
   `agent-filetree setup` by the binary's full path, which with mise is
   `"$(mise which agent-filetree)" setup`. It prints the folder to put first on the `PATH`
-  OpenCode or Claude Code starts with. With OpenCode you can instead set the reporter's
-  `command` option to the binary's absolute path. The Claude Code plugin's hooks also run
-  `agent-filetree`, so it must be on Claude Code's `PATH` whatever its `command` option
-  says.
+  OpenCode or Claude Code starts with. You can instead set the plugin's
+  [`command` option](config.md#plugin-options) to the binary's absolute path. In Claude
+  Code, the plugin's hooks run that path too.
 
 - **Claude Code blocks every tool call.** The plugin's hook couldn't run `agent-filetree`,
   usually for one of these reasons:
@@ -210,8 +212,9 @@ Code refused or you interrupted stops reading as running.
   - The binary is missing from the `PATH` Claude Code starts with.
   - The binary is older than the plugin.
   - `PATH` finds mise's shim, in a folder whose mise config isn't trusted.
+  - The plugin's `command` option names a program that is missing or isn't the companion.
 
-  To fix it:
+  If the option is set, correct it or clear it in `/config` first. To fix the rest:
 
   1. In the shell you start Claude Code from, start `setup` by the binary's full path,
      which with mise is `"$(mise which agent-filetree)" setup`.
@@ -219,6 +222,11 @@ Code refused or you interrupted stops reading as running.
      folder it prints first on your `PATH`, then run it again.
   3. Accept its offer to move the plugin to the binary's version, if it makes one.
   4. Restart Claude Code.
+
+  To keep the hooks off `PATH` instead, set the plugin's
+  [`command` option](config.md#plugin-options) to the binary's absolute path in `/config`,
+  then restart Claude Code. If the path names one version's folder, change it when you
+  upgrade.
 
   If the calls are still blocked, the hook crashed or took over 5 seconds. The error
   Claude Code shows says which.

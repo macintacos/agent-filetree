@@ -22,7 +22,7 @@
     "command": {
       "type": "string",
       "title": "File tree command",
-      "description": "The companion program: an absolute path, or a name on the PATH Claude Code starts with.",
+      "description": "The companion program, which /filetree and the plugin's hooks run: an absolute path, or a name on the PATH Claude Code starts with.",
       "default": "agent-filetree"
     }
   }

@@ -68,8 +68,8 @@ mise run try tui -t claude
 
 It builds the companion with cargo, the same build `mise run test claude` runs, then
 starts `claude --plugin-dir plugins/claude` with the build's directory first on that
-session's `PATH`, so the hooks, the mod and `/filetree` with the plugin's default
-`command` all run the build, never the `agent-filetree` you installed. Claude Code reads
+session's `PATH`, so with the plugin's default `command` the hooks, the mod and
+`/filetree` all run the build, never the `agent-filetree` you installed. Claude Code reads
 your own config, so your login works, and the plugin loads for that session only: nothing
 is installed and no config is written. It fails before building when `REX_BLOCK` is unset
 or empty, since the companion needs a Rex pane. Arguments after `--` go to `claude`. Like
