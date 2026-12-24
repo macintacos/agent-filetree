@@ -141,11 +141,11 @@ change with it. Its pointer file says when and how to edit it.
 - **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers, fixtures and
   cutting a release, for contributors. It holds the commands and environment a contributor
   runs. A change to `.github/workflows/release.yml`, `.github/workflows/ci.yml`,
-  `xtask release-notes`, or `check_release` in `crates/agent-filetree/src/setup.rs`
-  changes it when § Cutting a release describes what changed. A new or renamed mise task
-  changes it, the `## Verifying changes` list in `AGENTS.md`, `CONTRIBUTING.md` § Everyday
-  tasks when the task is one, and its § Try your change when it is `try`. See
-  [development](references/development.md).
+  `xtask release-notes`, `scripts/bump_version.py`, or `check_release` in
+  `crates/agent-filetree/src/setup.rs` changes it when § Cutting a release describes what
+  changed. A new or renamed mise task changes it, the `## Verifying changes` list in
+  `AGENTS.md`, `CONTRIBUTING.md` § Everyday tasks when the task is one, and its § Try your
+  change when it is `try`. See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting. It holds every section, key and default, remapping and the
   key notation, the kinds of call, and both plugins' options. A feature that adds a config
