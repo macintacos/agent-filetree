@@ -140,8 +140,8 @@ The tree stays where it is when:
 ### What a tree row shows
 
 At rest, a coloured name means the agent changed the file in its latest turn. While a call
-runs, its name takes [the call's colour](#shimmer). Red also marks a merge conflict and a
-broken link.
+runs on a file, the file's name takes [the call's colour](#shimmer). Red also marks a
+merge conflict and a broken link.
 
 - **The icon** shows the file's type, most in [a colour](config.md#palette-overrides) and
   the rest in your text colour, until the agent touches the file. Then it is the badge of
