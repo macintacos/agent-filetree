@@ -354,7 +354,8 @@ variables a git hook sets, and uses a neutral identity. It needs `git` 2.28 or l
 ## Cutting a release
 
 Pushing a `v<version>` tag publishes a release. Every release needs a new version, because
-Claude Code keeps its cached copy of the plugin while the version stays the same.
+Claude Code keeps its cached copy of the plugin while the version stays the same. If
+`main` already carries a version that has no tag, start at step 3.
 
 1. Set `version` under `[workspace.package]` in `Cargo.toml`, then update `Cargo.lock` to
    match:
@@ -365,24 +366,36 @@ Claude Code keeps its cached copy of the plugin while the version stays the same
 
 2. Set the same `version` in `plugins/claude/.claude-plugin/plugin.json`.
 
-3. Add a `## <version>` section to `CHANGELOG.md`. It becomes the release notes.
+3. Give `CHANGELOG.md` a `## <version>` section, which becomes the release notes. If it is
+   already there, check that it covers what a user would notice in the commits since the
+   last release, or in the whole history for the first one.
 
 4. Check that the versions agree and the changelog has the section, and read the notes it
    prints:
 
    ```bash
-   cargo run -q --locked -p xtask -- release-notes
+   cargo run -q --locked -p xtask -- release-notes v<version>
    ```
 
-5. Open a PR. Its `Release` workflow builds and packs all four targets, macOS and Linux on
-   arm64 and x86_64, and publishes nothing. When the PR changes only versions and the
-   changelog, add the `docs-not-needed` label, because the docs gate counts `plugin.json`
-   as user-visible.
+5. Open a PR, unless the steps above changed nothing. Its `Release` workflow builds and
+   packs all four targets, macOS and Linux on arm64 and x86_64, and publishes nothing.
+   When the PR changes only versions and the changelog, add the `docs-not-needed` label,
+   because the docs gate counts `plugin.json` as user-visible.
 
-6. After the merge, tag the merge commit and push the tag:
+6. Once `main` has the changes, pick the commit to release: the latest, or an earlier one
+   that already has this version and its changelog section. Check that its `CI` run
+   succeeded, because the `Release` workflow runs no tests. If the run failed, merge a fix
+   and pick the new commit:
 
    ```bash
-   git tag -a v<version> -m v<version> <merge commit>
+   git fetch origin main
+   gh run list --workflow ci.yml --commit <full commit sha>
+   ```
+
+7. Tag that commit and push the tag:
+
+   ```bash
+   git tag -a v<version> -m v<version> <commit>
    git push origin v<version>
    ```
 
@@ -391,3 +404,59 @@ The tag runs `.github/workflows/release.yml` again. The workflow fails if the ta
 for the version, or if a build fails. Otherwise it publishes a GitHub release with one
 archive per target, their checksums in `SHA256SUMS`, and the changelog section as its
 notes.
+
+### Check the release
+
+1. Wait for the tag's run to succeed. It can take a few seconds to appear, so check that
+   the listed run names `v<version>` before you watch it:
+
+   ```bash
+   gh run list --workflow release.yml --event push --limit 1
+   gh run watch <run id> --exit-status
+   ```
+
+2. Read the release. It lists the four archives and `SHA256SUMS`, and its notes are the
+   changelog section:
+
+   ```bash
+   gh release view v<version>
+   ```
+
+3. Download it into an empty folder, then check the archives from inside that folder. The
+   check prints `OK` for each of the four:
+
+   ```bash
+   gh release download v<version> --dir <folder>
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+4. Install it with mise in another empty folder outside the repo, giving that folder's
+   absolute path as `<folder>`. The four directory variables keep your own tools and mise
+   config out of it, and `MISE_USE_VERSIONS_HOST=0` makes mise read the release from
+   GitHub, not from its own version server:
+
+   ```bash
+   env MISE_DATA_DIR=<folder>/data MISE_CACHE_DIR=<folder>/cache MISE_STATE_DIR=<folder>/state MISE_CONFIG_DIR=<folder>/config MISE_USE_VERSIONS_HOST=0 mise -C <folder> exec github:macintacos/agent-filetree@<version> -- agent-filetree --version
+   ```
+
+   It prints `agent-filetree <version>`. Name the version, because mise's `latest` skips a
+   release for its first 24 hours.
+
+### When the release run fails
+
+A failed run publishes nothing, but its tag stays. Until you fix that,
+`agent-filetree setup` can install the plugins for a version that isn't out, because it
+checks only that the tag exists. Do one of these soon:
+
+- If the failure was temporary, such as a download that timed out, rerun it with
+  `gh run rerun <run id> --failed`.
+
+- If the repo needs a change, delete the tag, merge the fix, then start again at step 6:
+
+  ```bash
+  git push origin --delete v<version>
+  git tag -d v<version>
+  ```
+
+Once a release is published, never move or reuse its tag, because users and Claude Code's
+plugin cache may already hold that version. Release a new version instead.
