@@ -49,7 +49,7 @@ git push -u origin HEAD
 1. Run `opencode` in the `repo` folder the setup made. Look for: the companion opens one
    split, to the right about 35% wide, without focus, rooted at the repo. Its top row
    shows the repo's name and the branch, and the bottom right corner says
-   `OpenCode ready`, or `OpenCode`, the version and `untested` when it isn't 2.4.5. No
+   `OpenCode ready`, or `OpenCode`, the version and `untested` when it isn't 2.6.7. No
    activity shows.
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it

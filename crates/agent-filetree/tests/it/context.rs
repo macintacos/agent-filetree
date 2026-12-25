@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use agent_filetree::follow::ConnectionState;
 use agent_filetree::opencode::{
-    self, Client, ContextDone, ContextError, ContextJob, ServiceFile, StreamLimits, Update,
-    context_entry, send_context,
+    self, Client, ContextDone, ContextError, ContextJob, ServiceFile, StreamLimits, TESTED_VERSION,
+    Update, context_entry, send_context,
 };
 use reqwest::Method;
 use serde_json::Value;
@@ -140,7 +140,7 @@ async fn keeps_the_password_out_of_failures() {
     std::fs::write(
         &wrong,
         format!(
-            r#"{{"version":"2.4.5","url":"{}","password":"{PASSWORD}"}}"#,
+            r#"{{"version":"{TESTED_VERSION}","url":"{}","password":"{PASSWORD}"}}"#,
             fake.url()
         ),
     )
@@ -148,7 +148,9 @@ async fn keeps_the_password_out_of_failures() {
     let refused = dir.path().join("refused.json");
     std::fs::write(
         &refused,
-        format!(r#"{{"version":"2.4.5","url":"http://127.0.0.1:1","password":"{PASSWORD}"}}"#),
+        format!(
+            r#"{{"version":"{TESTED_VERSION}","url":"http://127.0.0.1:1","password":"{PASSWORD}"}}"#
+        ),
     )
     .unwrap();
 

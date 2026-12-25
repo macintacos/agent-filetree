@@ -25,6 +25,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use agent_filetree::follow::Followed;
+use agent_filetree::opencode::TESTED_VERSION;
 use agent_filetree_core::{Activity, Phase};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use tokio::time::timeout;
@@ -480,7 +481,7 @@ impl FakeOpenCode {
     /// Writes a service file naming this fake, replacing `path` in one step.
     pub fn write_service_file(&self, path: &Path) {
         let json = format!(
-            r#"{{"id":"fake","version":"2.4.5","url":"{}","pid":1,"password":"{}"}}"#,
+            r#"{{"id":"fake","version":"{TESTED_VERSION}","url":"{}","pid":1,"password":"{}"}}"#,
             self.url(),
             self.password
         );

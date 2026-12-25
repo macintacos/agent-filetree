@@ -6,6 +6,7 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Changed
 
+- Is tested with OpenCode 2.6.7. Beside any other version, the bottom corner says `untested` until the agent's first call.
 - Gives the background of a marked row, and of the row under the cursor or the pointer, a little more room around the text. The room above and below needs a terminal that shows pictures through the Kitty graphics protocol, such as Rex.
 
 ## 0.0.2

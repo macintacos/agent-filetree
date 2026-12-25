@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use agent_filetree::follow::ConnectionState;
-use agent_filetree::opencode::{self, Adapter, Client, ServiceFile, StreamLimits, Update};
+use agent_filetree::opencode::{
+    self, Adapter, Client, ServiceFile, StreamLimits, TESTED_VERSION, Update,
+};
 use agent_filetree_core::Phase;
 use reqwest::Method;
 use serde_json::Value;
@@ -46,7 +48,7 @@ async fn next_event_id(updates: &mut mpsc::Receiver<Update>) -> String {
 
 fn connected() -> Update {
     Update::State(ConnectionState::Connected {
-        version: "2.4.5".to_owned(),
+        version: TESTED_VERSION.to_owned(),
     })
 }
 
@@ -226,7 +228,7 @@ async fn keeps_the_password_out_of_debug_and_errors() {
     let client = Client::new(&service).unwrap();
     let wrong = ServiceFile::parse(
         format!(
-            r#"{{"version":"2.4.5","url":"{}","password":"wrong-{PASSWORD}"}}"#,
+            r#"{{"version":"{TESTED_VERSION}","url":"{}","password":"wrong-{PASSWORD}"}}"#,
             server.url()
         )
         .as_bytes(),
@@ -234,8 +236,10 @@ async fn keeps_the_password_out_of_debug_and_errors() {
     .unwrap();
     // Port 1 has no listener, so the connection is refused.
     let nowhere = ServiceFile::parse(
-        format!(r#"{{"version":"2.4.5","url":"http://127.0.0.1:1","password":"{PASSWORD}"}}"#)
-            .as_bytes(),
+        format!(
+            r#"{{"version":"{TESTED_VERSION}","url":"http://127.0.0.1:1","password":"{PASSWORD}"}}"#
+        )
+        .as_bytes(),
     )
     .unwrap();
 

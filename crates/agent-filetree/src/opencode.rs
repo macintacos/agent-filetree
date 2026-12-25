@@ -31,7 +31,7 @@ pub use stream::{StreamLimits, Update, follow};
 pub use turn::TurnEnd;
 
 /// The `OpenCode` version the adapter is tested against.
-pub const TESTED_VERSION: &str = "2.4.5";
+pub const TESTED_VERSION: &str = "2.6.7";
 
 use std::ffi::OsString;
 use std::fmt;
@@ -57,7 +57,7 @@ pub fn default_service_file(
 /// any version is accepted.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ServiceFile {
-    /// The service's `OpenCode` version, such as `2.4.5`.
+    /// The service's `OpenCode` version, in the form of [`TESTED_VERSION`].
     pub version: String,
     /// The service's base URL, such as `http://127.0.0.1:4096`. `OpenCode` writes it without a trailing
     /// slash, which `Client::request` and `Client::get` rely on.
