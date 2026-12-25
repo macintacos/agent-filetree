@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::follow::{ConnectionState, Followed, SessionIds, Target};
-use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits, follow_session};
+use agent_filetree::opencode::{
+    BACKFILL_CAP, Follow, FollowConfig, StreamLimits, TESTED_VERSION, follow_session,
+};
 use agent_filetree_core::{Agent, Focus, Gap, Prompted, Reference, Replied, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -319,7 +321,7 @@ async fn reports_reconnecting_and_recovers_with_a_gap() {
     let (_focus_tx, focus_rx) = mpsc::channel::<Focus>(1);
     let mut run = start(&server, Follow::Pane(focus_rx), unreadable).await;
     let connected = Followed::Connection(ConnectionState::Connected {
-        version: "2.6.7".to_owned(),
+        version: TESTED_VERSION.to_owned(),
     });
 
     assert_eq!(next(&mut run.out).await, connected);
