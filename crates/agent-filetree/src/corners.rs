@@ -194,10 +194,10 @@ impl Corners {
 
         let wanted = place(rounded, shades);
         for (&(picture, nth), &cells) in &wanted {
-            let next = self.sent.values().max().map_or(FIRST_ID, |last| last + 1);
+            let next_id = self.sent.values().max().map_or(FIRST_ID, |last| last + 1);
             let id = *self.sent.entry(picture).or_insert_with(|| {
-                picture.send(next, cell, &mut out);
-                next
+                picture.send(next_id, cell, &mut out);
+                next_id
             });
             if self.placed.get(&(picture, nth)) != Some(&cells) {
                 picture.show((id, nth), cells, &mut out);
@@ -262,11 +262,11 @@ fn place(rounded: &[Rounded], shades: &Shades) -> Placements {
         }
         pictures.extend(place_room(ground, shades));
     }
-    let cut = |((column, row), (colour, cut))| {
+    let cut_picture = |((column, row), (colour, cut))| {
         let shape = Shape::Cut(cut);
         (Picture { colour, shape }, Rect::new(column, row, 1, 1))
     };
-    pictures.extend(cuts.into_iter().map(cut));
+    pictures.extend(cuts.into_iter().map(cut_picture));
 
     let mut count = BTreeMap::new();
     let number = |(picture, cells)| {
@@ -545,16 +545,19 @@ mod tests {
                 let (width, pixels) = &self.pictures[picture];
                 let height = u32::try_from(pixels.len()).unwrap() / width;
                 // A picture one pixel wide is stretched, and any other is as wide as its cell.
-                let (cell, shown) = if *width == 1 {
+                let (column_width, shown_width) = if *width == 1 {
                     (self.cell_width, placed.columns * self.cell_width)
                 } else {
                     (*width, *width)
                 };
-                for (y, x) in (0..height).flat_map(|y| (0..shown).map(move |x| (y, x))) {
+                for (y, x) in (0..height).flat_map(|y| (0..shown_width).map(move |x| (y, x))) {
                     let pixel = pixels[(y * width + x % width) as usize];
                     if pixel[3] > 0 {
                         let (column, row) = placed.cell;
-                        let at = (u32::from(column) * cell + x, u32::from(row) * height + y);
+                        let at = (
+                            u32::from(column) * column_width + x,
+                            u32::from(row) * height + y,
+                        );
                         covered.insert(at, pixel);
                     }
                 }
@@ -775,16 +778,16 @@ mod tests {
 
     #[test]
     fn a_moved_ground_takes_its_corners_and_its_room_along() {
-        for row in [row, roomy] {
+        for ground_on in [row, roomy] {
             let (mut corners, mut screen) = (Corners::default(), Screen::new(CELL));
             let window = window(34, CELL);
-            screen.read(&corners.show(&[row(5), row(9)], &shades(DARK), &window));
+            screen.read(&corners.show(&[ground_on(5), ground_on(9)], &shades(DARK), &window));
 
-            let moved = corners.show(&[row(6), row(9)], &shades(DARK), &window);
+            let moved = corners.show(&[ground_on(6), ground_on(9)], &shades(DARK), &window);
             assert!(!moved.contains("a=t"), "the pictures are there: {moved:?}");
             screen.read(&moved);
 
-            let expected = shown(&[row(6), row(9)], DARK, CELL);
+            let expected = shown(&[ground_on(6), ground_on(9)], DARK, CELL);
             assert_eq!(screen.covered(), expected.covered());
         }
     }

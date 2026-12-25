@@ -71,7 +71,7 @@ pub(super) fn spread(buf: &Buffer, app: &mut App) {
             height: 1,
             ..ground.cells
         };
-        let into = |beside: u16, own: u16| {
+        let layers_into = |beside: u16, own: u16| {
             let is_lit = |(step, _): (Ground, Ground)| step != Ground::Plain;
             let is_free = buf.area.contains(row(beside).as_position())
                 && !layers_at_ends(buf, row(beside), &shades)
@@ -83,8 +83,10 @@ pub(super) fn spread(buf: &Buffer, app: &mut App) {
         };
 
         let (first, last) = (ground.cells.y, ground.cells.bottom() - 1);
-        let above = first.checked_sub(1).and_then(|above| into(above, first));
-        let below = into(last + 1, last);
+        let above = first
+            .checked_sub(1)
+            .and_then(|above| layers_into(above, first));
+        let below = layers_into(last + 1, last);
         (ground.above, ground.below) = (above, below);
     }
 }
