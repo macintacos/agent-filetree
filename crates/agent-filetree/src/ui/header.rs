@@ -401,6 +401,9 @@ mod tests {
             Path::new(test_fs::ROOT).join(".git"),
             "gitdir: /src/orbit/.git/modules/wt\n".to_owned(),
         );
+        submodule
+            .dirs
+            .insert("/src/orbit/.git/modules/wt".into(), Vec::new());
         for (fs, project) in [
             (worktree_of("/src/orbit/.git"), "orbit"),
             (worktree_of("/src/orbit/.bare"), "orbit"),
@@ -489,6 +492,21 @@ mod tests {
         read_git(&mut app, None, &fs);
 
         assert_eq!(header(&mut app, 40), "core");
+        assert_eq!(hint(&mut app, 40).trim_end(), "");
+    }
+
+    #[test]
+    fn a_root_that_becomes_a_repo_inside_another_is_its_own_project() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = started_in_core(&fs);
+        read_git(&mut app, Some(on_branch_repo("main")), &fs);
+        assert_eq!(header(&mut app, 40), "agent-filetree git main");
+
+        let git = Path::new(test_fs::ROOT).join("crates/core/.git");
+        fs.dirs.insert(git, Vec::new());
+        read_git(&mut app, Some(on_branch_repo("trunk")), &fs);
+
+        assert_eq!(header(&mut app, 40), "core git trunk");
         assert_eq!(hint(&mut app, 40).trim_end(), "");
     }
 

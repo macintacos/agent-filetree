@@ -2,21 +2,21 @@
 
 use std::time::{Duration, SystemTime};
 
-/// Starts at the first frame that draws the motion, however long after its cause that is.
+/// Times a short motion from the first frame that draws it, however long after its cause that is.
 #[derive(Debug, Default)]
 pub(super) struct FrameClock {
     started_at: Option<SystemTime>,
 }
 
 impl FrameClock {
-    /// Starts it at `now`, unless it already runs.
+    /// Starts it at `now`, unless it has started before.
     pub(super) fn start(&mut self, now: SystemTime) {
         self.started_at.get_or_insert(now);
     }
 
     /// How far into a motion of `length` it is; `None` before its first frame and once it is over.
     pub(super) fn age(&self, now: SystemTime, length: Duration) -> Option<Duration> {
-        // A clock set back must not leave the motion half done.
+        // The system's clock set back must not leave the motion half done.
         let age = now.duration_since(self.started_at?).ok()?;
 
         (age < length).then_some(age)

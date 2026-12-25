@@ -16,8 +16,10 @@ use ratatui::text::Line;
 use crate::app::Sections;
 
 /// Folders mapped to their listings, symlinks to their resolved target (`None` when broken), and
-/// files to their text. Every path these name, and every folder above one, canonicalizes to itself;
-/// any other is missing. Unlisted folders list empty, and a path without text reads as a folder.
+/// files to their text. A path exists when it is one of these, a symlink's target, a folder above
+/// any of them, or an entry of a listing. A symlink canonicalizes to its target, and every other
+/// path to itself. A folder without a listing lists empty, and a path without text reads as a
+/// folder.
 #[derive(Debug, Default)]
 pub struct MemFs {
     pub dirs: HashMap<PathBuf, Vec<DirEntry>>,
@@ -26,13 +28,14 @@ pub struct MemFs {
 }
 
 impl MemFs {
-    /// Whether `path` is one the maps name, a folder above one, or an entry of a listing.
+    /// Whether `path` exists, a broken symlink included.
     fn holds(&self, path: &Path) -> bool {
         let mut named = self
             .dirs
             .keys()
             .chain(self.files.keys())
-            .chain(self.links.keys());
+            .chain(self.links.keys())
+            .chain(self.links.values().flatten());
         let is_listed = || {
             let listing = path.parent().and_then(|dir| self.dirs.get(dir));
             listing
@@ -45,6 +48,8 @@ impl MemFs {
 
 impl Fs for MemFs {
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        self.canonicalize(dir)?;
+
         Ok(self.dirs.get(dir).cloned().unwrap_or_default())
     }
 
@@ -57,6 +62,8 @@ impl Fs for MemFs {
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.canonicalize(path)?;
+
         self.files
             .get(path)
             .cloned()

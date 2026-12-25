@@ -465,9 +465,8 @@ pub(super) mod tests {
 
     #[test]
     fn an_edit_that_climbs_out_through_a_missing_folder_counts() {
-        let climb = Path::new(ROOT).join("newdir/../..");
-        let gone = climb.join("gone.txt");
-        let fs = linked_fs([(climb, None), (gone.clone(), None)]);
+        let gone = Path::new(ROOT).join("newdir/../../gone.txt");
+        let fs = test_fs::fixture_fs();
         let mut app = app_in(ROOT, &fs);
 
         fold(&mut app, edit("1", gone, Phase::Succeeded), &fs);
@@ -506,10 +505,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_new_file_under_a_symlink_to_the_project_is_inside() {
-        let fs = linked_fs([
-            ("/alias".into(), Some(ROOT.into())),
-            ("/alias/new.rs".into(), None),
-        ]);
+        let fs = linked_fs([("/alias".into(), Some(ROOT.into()))]);
         let mut app = app_in(ROOT, &fs);
 
         fold(&mut app, edit("1", "/alias/new.rs", Phase::Succeeded), &fs);
@@ -552,21 +548,6 @@ pub(super) mod tests {
         assert_eq!(app.outside_writes(), 0);
 
         fold(&mut app, edit("2", "/work/a.rs", Phase::Succeeded), &fs);
-        assert_eq!(app.outside_writes(), 1);
-    }
-
-    #[test]
-    fn a_session_that_changes_directory_keeps_its_project() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app_in(ROOT, &fs);
-
-        show(&mut app, "ses_a", "/work/other", &fs);
-        fold(
-            &mut app,
-            edit("1", "/work/other/a.rs", Phase::Succeeded),
-            &fs,
-        );
-
         assert_eq!(app.outside_writes(), 1);
     }
 
@@ -625,18 +606,28 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn outside_git_another_folder_never_joins() {
-        let fs = linked_fs([(Path::new(ROOT).join(".git"), None)]);
-        let mut app = app_in(ROOT, &fs);
+    fn another_folder_never_joins_the_project() {
+        let mut another_repository = test_fs::fixture_fs();
+        another_repository
+            .dirs
+            .insert("/work/other/.git".into(), Vec::new());
+        let outside_git = linked_fs([(Path::new(ROOT).join(".git"), None)]);
 
-        show(&mut app, "ses_a", "/work/other", &fs);
-        fold(
-            &mut app,
-            edit("1", "/work/other/a.rs", Phase::Succeeded),
-            &fs,
-        );
+        for (case, fs) in [
+            ("another repository", another_repository),
+            ("outside git", outside_git),
+        ] {
+            let mut app = app_in(ROOT, &fs);
 
-        assert_eq!(app.outside_writes(), 1);
+            show(&mut app, "ses_a", "/work/other", &fs);
+            fold(
+                &mut app,
+                edit("1", "/work/other/a.rs", Phase::Succeeded),
+                &fs,
+            );
+
+            assert_eq!(app.outside_writes(), 1, "{case}");
+        }
     }
 
     #[test]

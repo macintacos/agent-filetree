@@ -91,10 +91,8 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     }
 
     let keep = app.cursor_node();
-    // The root may have become part of a repo since the project was found, or its repo gone away.
-    if app.repo.is_some() != repo.is_some() {
-        app.note_project(fs);
-    }
+    // A repo may have appeared at or above the root, or gone away, since the project was found.
+    app.note_project(fs);
     app.repo = repo;
     app.tree.set_git_statuses(statuses);
     app.refresh_rows(keep);

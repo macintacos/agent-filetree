@@ -222,7 +222,7 @@ impl App {
 
         self.note_folds();
         let cursor = self.row_path(self.cursor());
-        let project = self.project().to_path_buf();
+        let old_project = self.project().to_path_buf();
         let branch = self.repo.as_ref().map(|repo| repo.branch.clone());
 
         if !self.re_root(&directory, None, fs) {
@@ -233,7 +233,7 @@ impl App {
         self.shimmer.revealed.clear();
         // The header would otherwise lose the branch until the git read lands.
         self.repo = branch
-            .filter(|_| self.project() == project)
+            .filter(|_| self.project() == old_project)
             .map(|branch| RepoView::new(branch, HashMap::new()));
         self.restore_folds(cursor.as_deref(), fs);
 
@@ -683,8 +683,12 @@ mod tests {
         };
         flow_for_event(&mut app, AppEvent::GitRead(read), &fs);
 
+        let branch_only = RepoView::new(branch, HashMap::new());
         move_to(&mut app, under_root("crates"), &fs);
-        assert_eq!(app.repo(), Some(&RepoView::new(branch, HashMap::new())));
+        assert_eq!(app.repo(), Some(&branch_only));
+
+        move_to(&mut app, under_root("docs"), &fs);
+        assert_eq!(app.repo(), Some(&branch_only));
 
         move_to(&mut app, "/work/other", &fs);
         assert_eq!(app.repo(), None);

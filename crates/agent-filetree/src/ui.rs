@@ -1904,7 +1904,7 @@ pub(crate) mod tests {
     }
 
     /// The colour of the first letter of each of the tree's two rows, `waited` after the tree first
-    /// drew on its new root.
+    /// drew on its new root. The tree starts on row 2, under the header and the root's path.
     fn name_colours_after(app: &mut App, waited: Duration) -> [Color; 2] {
         let terminal = render_after(app, (30, 12), waited);
         [2, 3].map(|y| terminal.backend().buffer()[(2, y)].fg)

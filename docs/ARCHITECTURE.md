@@ -908,8 +908,8 @@ file's row, and a closed folder's, with its line counts. Outside a repo all of t
 `App::project` is the git worktree that holds the root, or the root outside git, and
 `App::main_checkout` names it by its main checkout's folder when it is a linked worktree.
 `App::note_project` finds both at startup and on every re-root, so the header names the
-project before git answers. It runs again when a read of git finds a repo where the last
-one found none, or none where it found one.
+project before git answers. It runs again on each read of git that changes what is shown,
+because a repo may have appeared or gone away.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the
