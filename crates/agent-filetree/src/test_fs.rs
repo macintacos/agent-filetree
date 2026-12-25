@@ -30,7 +30,7 @@ pub struct MemFs {
 impl MemFs {
     /// Whether `path` exists, a broken symlink included.
     fn holds(&self, path: &Path) -> bool {
-        let mut named = self
+        let mut known_paths = self
             .dirs
             .keys()
             .chain(self.files.keys())
@@ -42,7 +42,7 @@ impl MemFs {
                 .is_some_and(|entries| entries.iter().any(|e| Some(&*e.name) == path.file_name()))
         };
 
-        named.any(|name| name.starts_with(path)) || is_listed()
+        known_paths.any(|known_path| known_path.starts_with(path)) || is_listed()
     }
 }
 
