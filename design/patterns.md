@@ -10,9 +10,10 @@ lists what each key and click does, and [`docs/behaviour.md`](../docs/behaviour.
 how each part behaves; this file says how the result looks and why it gives way as it
 does.
 
-From top to bottom, the pane holds the header, a blank row, the tree, the activity feed
-while it is open, another blank row, and the footer. The blank rows need a pane of 24
-rows. A page covers the header and the tree.
+From top to bottom, the pane holds the header, the root's path while the tree is in a
+folder inside the project, a blank row, the tree, the activity feed while it is open,
+another blank row, and the footer. The blank rows need a pane of 24 rows. A page covers
+the header and the tree.
 
 The widths in this file count the pane's columns. The code measures the text area, which
 is two narrower, because the pane's first and last column hold no text.
@@ -121,8 +122,19 @@ row. It changes the ground and the letters, never the layout.
   underline three letters wide moves along it. A denied name is in reverse video while it
   flashes.
 
-A menu opening is the only other animation. Nothing else moves unless the user moves it,
-apart from counts of seconds.
+## A tree on a new root
+
+When the tree goes to another folder, `raise` in `ui.rs` brings its rows up. Every row
+starts at a quarter of its strength and rises to its resting colours, each a little after
+the row above, so the change runs down the tree. The names are faint but present from the
+first frame, and pass below the 4.5:1 floor for part of the 360 ms
+([`exceptions.md`](exceptions.md)). No row moves, and the grounds stay as they are. The
+header and the root's path are at full strength at once, because they say what changed.
+Without the terminal's colours, with `NO_COLOR` or with `[shimmer] enabled = false`, the
+rows are at rest from the start, and only the header and the path say it.
+
+The touch motion above, a menu opening and this are the only animations. Nothing else
+moves unless the user moves it, apart from counts of seconds.
 
 ## Header
 
@@ -130,10 +142,16 @@ apart from counts of seconds.
 or `±5` where the words don't fit, with `⇡1 ⇣2` when the branch and its upstream differ.
 The project is in the default text colour, and the rest is `Ink::Quiet`. In a linked
 worktree the project is the main checkout's folder name, because the worktree's own folder
-mostly repeats the branch.
+mostly repeats the branch. The project keeps its name wherever the tree is in it.
 
-In a pane with a blank row under the header, that row shows the path of the cursor's
-folder once the folder's own row has scrolled off, in `Ink::Quiet` and cut from the left.
+`header::draw_place` draws the row under the header, which says where in the project the
+tree is. A root inside the project shows its path there, such as `crates/core`, in the
+default text colour, and keeps the blank row between it and the tree. It has no folder
+icon, because with one it read as the tree's first row. A pane too short for the blank row
+still shows the path. At the project's top the path takes the blank row, and only once the
+row of the cursor's folder has scrolled off. The way from the root to that folder is
+`Ink::Quiet`. A path too long is cut from the left. When not even its last name fits, the
+whole path is cut from the right instead.
 
 What gives way, in order: the words of the right end, the right end, the end of the
 branch, the branch, and last the end of the project.

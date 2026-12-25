@@ -31,10 +31,10 @@ pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{Glyphs, Ground, SlotOverrides};
+use agent_filetree::theme::{Glyphs, Ground, Shades, SlotOverrides, row_arrived};
 use agent_filetree_core::Family;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -60,6 +60,8 @@ const TALL: u16 = 24;
 ///   git columns only in a repo and its badge column while a family shows), the activity feed while
 ///   it is open, and the footer (the help key and the counts, a notice or the name search, then the
 ///   corner). A pane of `TALL` rows sets the header and the feed apart with a blank row each.
+/// - The root's path in its project, on the row under the header, which a shorter pane has only while
+///   the root is not the project's top. The tree comes up a row at a time on each new root.
 /// - A file's peek under its row.
 /// - A page, over everything but the footer, or in a frame beside or below the tree in a pane of
 ///   100 columns, a loaded picture drawn into its body.
@@ -81,15 +83,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let pane = look.map_or(frame.area(), |look| look.tree);
     let text = pane.inner(MARGIN);
     let is_tall = pane.height >= TALL;
-    let [header, air, body, footer] = Layout::vertical([
+    let [header, place, body, footer] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(u16::from(is_tall)),
+        Constraint::Length(u16::from(is_tall) + u16::from(app.root() != app.project())),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
     .areas(text);
     let feed_rows = app
-        .feed_rows(air.height + body.height)
+        .feed_rows(place.height + body.height)
         .min(body.height.saturating_sub(1));
     let [tree, feed] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(feed_rows)]).areas(body);
@@ -122,7 +124,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         };
         app.set_viewport(usize::from(rows.height));
         app.set_areas(rows, beside);
-        header::draw_folder(frame, app, air);
+        header::draw_place(frame, app, place);
         if let Some(beside) = beside {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
@@ -135,9 +137,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 
     footer::draw(frame, app, footer, now);
-    draw_palette(frame, app, air.union(body));
+    draw_palette(frame, app, place.union(body));
     let (row, below) = if app.is_page_covering() {
-        (pane.y, air.union(body))
+        (pane.y, place.union(body))
     } else {
         let line = app.tree_lines().line_of(app.cursor());
         let columns = Rect {
@@ -158,7 +160,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     // After the tree and the palettes, which may already have drawn on this row.
     if !app.is_page_covering()
-        && let Some(below) = air.rows().chain(body.rows()).next()
+        && let Some(below) = place.rows().chain(body.rows()).next()
     {
         header::draw_hint(frame, app, below, now);
     }
@@ -292,6 +294,9 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
         },
         area,
     );
+    if let Some(age) = app.time_arrival(now) {
+        raise(frame.buffer_mut(), &app.shades(), area, age);
+    }
 
     peek::draw(frame, app, area, now);
 
@@ -301,6 +306,22 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     ground::draw_ends(frame, app, area);
     if let Some(card) = peek::card(app, area) {
         ground::round_card(app, card);
+    }
+}
+
+/// Takes the text of the tree in `area` back to where it is `age` after the tree began to come up on
+/// a new root. It stays at rest while the terminal's colours are unknown.
+fn raise(buf: &mut Buffer, shades: &Shades, area: Rect, age: Duration) {
+    for (row, cells) in (0..).zip(area.rows()) {
+        let percent = row_arrived(age, row, area.height);
+        if percent == 100 {
+            continue;
+        }
+
+        for at in cells.positions() {
+            let cell = &mut buf[at];
+            cell.fg = shades.risen(cell.fg, cell.bg, percent).unwrap_or(cell.fg);
+        }
     }
 }
 
@@ -1864,6 +1885,62 @@ pub(crate) mod tests {
         for followed in [session(Some("ses_a")), git_push(phase, reason)] {
             flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
         }
+    }
+
+    /// An app with `config` whose tree is on a new root, `crates/core` of the fixture.
+    fn on_a_new_root(config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        app.set_shades(&van_helsing_shades());
+        let core = Path::new(test_fs::ROOT).join("crates/core");
+        let shown = AppEvent::Followed(test_fs::shows("ses_a", core));
+        flow_for_event(&mut app, shown, &test_fs::fixture_fs());
+        app
+    }
+
+    /// The colour of the first letter of each of the tree's two rows, `waited` after the tree first
+    /// drew on its new root.
+    fn name_colours_after(app: &mut App, waited: Duration) -> [Color; 2] {
+        let terminal = render_after(app, (30, 12), waited);
+        [1, 2].map(|y| terminal.backend().buffer()[(2, y)].fg)
+    }
+
+    #[test]
+    fn a_tree_on_a_new_root_comes_up_out_of_its_ground_from_the_top_down() {
+        let mut app = on_a_new_root("");
+
+        let [first, _] = name_colours_after(&mut app, Duration::ZERO);
+        let [above, below] = name_colours_after(&mut app, theme::TREE_ARRIVES / 4);
+        let at_rest = name_colours_after(&mut app, theme::TREE_ARRIVES);
+
+        let brightness = |colour: Color| match colour {
+            Color::Rgb(red, green, blue) => u16::from(red) + u16::from(green) + u16::from(blue),
+            _ => u16::MAX,
+        };
+        assert!(brightness(first) < brightness(above), "{first} {above}");
+        assert!(brightness(below) < brightness(above), "{below} {above}");
+        assert_eq!(at_rest[1], Color::Reset);
+    }
+
+    #[test]
+    fn a_new_root_asks_for_frames_only_while_its_tree_comes_up() {
+        let after = |waited| test_fs::now() + waited;
+        for (config, animates) in [("", true), ("[shimmer]\nenabled = false", false)] {
+            let mut app = on_a_new_root(config);
+            render_sized(&mut app, 30, 12);
+
+            let half_way = theme::TREE_ARRIVES / 2;
+            assert_eq!(app.is_animating(after(half_way)), animates, "{config}");
+            assert!(!app.is_animating(after(theme::TREE_ARRIVES)), "{config}");
+        }
+    }
+
+    #[test]
+    fn a_new_tree_draws_at_rest_while_motion_is_off() {
+        let mut app = on_a_new_root("[shimmer]\nenabled = false");
+
+        let first = name_colours_after(&mut app, Duration::ZERO);
+
+        assert_eq!(first, name_colours_after(&mut app, theme::TREE_ARRIVES));
     }
 
     #[test]

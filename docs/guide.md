@@ -218,9 +218,10 @@ and asks you about a shell command that names the file, but it
 ## When the tree is somewhere else
 
 - **The cursor isn't on the agent's file.** Press <kbd>f</kbd>.
-- **The tree shows another folder.** Press <kbd>_</kbd> to go to the agent's directory and
-  follow it from there. The bottom row says `following the agent`. If it says
-  `not following the agent`, press the key again.
+- **The tree shows another folder.** The top row names the project the tree is in. In a
+  folder inside it, the row below gives the path, such as `crates/core`. Press
+  <kbd>_</kbd> to go to the agent's directory and follow it from there. The bottom row
+  says `following the agent`. If it says `not following the agent`, press the key again.
 - **A file is missing.** <kbd>H</kbd> shows or hides names that start with a dot. The
   [`tree.ignore`](config.md#config-keys) setting hides others.
 - **Nothing moves.** Read the corner. It says when there is no agent to follow, as in

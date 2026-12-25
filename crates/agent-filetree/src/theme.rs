@@ -883,6 +883,17 @@ impl Shades {
         Some(&self.0.as_ref()?[low_tint.max(tint)][low_step.max(step)])
     }
 
+    /// `colour`, the text of a cell on `background`, `percent` of the way up out of that background.
+    /// `None` while the terminal's colours are unknown.
+    #[must_use]
+    pub fn risen(&self, colour: Color, background: Color, percent: u16) -> Option<Color> {
+        let plain = self.shade(Ground::Plain, Ground::Plain)?;
+        let background = shimmer::rgb(background, plain.ground);
+        let colour = shimmer::rgb(plain.text(colour, plain), plain.text);
+
+        Some(Color::from(mix(background, colour, percent)))
+    }
+
     /// How text of `colour` draws where it matches the search, on a row that lies on `ground`.
     /// `None` while the terminal's colours are unknown.
     #[must_use]
@@ -1071,10 +1082,38 @@ pub const MENU_OPENS: Duration = Duration::from_millis(180);
 /// reads as a jump.
 #[must_use]
 pub fn menu_opened(age: Duration) -> u64 {
-    let spent = age.as_millis() * 1000 / MENU_OPENS.as_millis();
+    ease_out(age, MENU_OPENS)
+}
+
+/// How much of its way a motion that takes `takes` has gone at `age`, in thousandths.
+fn ease_out(age: Duration, takes: Duration) -> u64 {
+    let spent = age.as_millis() * 1000 / takes.as_millis();
     let left = 1000 - u64::try_from(spent).unwrap_or(1000).min(1000);
 
     1000 - left.pow(3) / 1000_u64.pow(2)
+}
+
+/// How long after the first row of a tree on a new root the last starts to come up.
+const ROWS_SPREAD: Duration = Duration::from_millis(200);
+
+/// How long each row of it takes.
+const ROW_ARRIVES: Duration = Duration::from_millis(160);
+
+/// How long the whole tree takes.
+pub const TREE_ARRIVES: Duration = ROWS_SPREAD.saturating_add(ROW_ARRIVES);
+
+/// How far up each row starts, in percent, so that no name is missing from the first frame.
+const ROW_ARRIVES_FROM: u16 = 25;
+
+/// How far up row `row` of the `rows` a new tree has room for has come at `age`, in percent. Each
+/// starts a little after the row above it.
+#[must_use]
+pub fn row_arrived(age: Duration, row: u16, rows: u16) -> u16 {
+    let delay = ROWS_SPREAD * u32::from(row) / u32::from(rows.max(1));
+    let way = ease_out(age.saturating_sub(delay), ROW_ARRIVES);
+    let way = u16::try_from(way / 10).unwrap_or(100);
+
+    ROW_ARRIVES_FROM + (100 - ROW_ARRIVES_FROM) * way / 100
 }
 
 /// The agent is working here now.
@@ -1167,6 +1206,25 @@ mod tests {
         assert_eq!(badge_color(Badge::Deleted), Color::Red);
         assert_eq!(badge_color(Badge::Committed), Color::Reset);
         assert_eq!(badge_color(Badge::Pushed), Color::Reset);
+    }
+
+    #[test]
+    fn a_new_tree_comes_up_from_the_top_row_down() {
+        let ms = Duration::from_millis;
+        for rows in [1, 12, 60] {
+            let at = |age| {
+                (0..rows)
+                    .map(|row| row_arrived(age, row, rows))
+                    .collect::<Vec<_>>()
+            };
+
+            assert!(at(ms(0)).iter().all(|&percent| (1..100).contains(&percent)));
+            for age in (0..=TREE_ARRIVES.as_millis()).step_by(33) {
+                let now = at(ms(u64::try_from(age).unwrap()));
+                assert!(now.is_sorted_by(|above, below| above >= below), "{now:?}");
+            }
+            assert!(at(TREE_ARRIVES).iter().all(|&percent| percent == 100));
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::path::Path;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Row, Tree};
 
+use super::arrival::Arrival;
 use super::page::Page;
 use super::preview::Region;
 use super::row_lines::RowLines;
@@ -314,6 +315,8 @@ impl App {
             .and_then(|path| tree.find(path));
         self.search.drop_hidden(&tree);
         self.tree = tree;
+        self.note_project(fs);
+        self.arrival = Some(Arrival::default());
         // Their ids name nodes of the old tree.
         self.rows.clear();
         self.repo = None;

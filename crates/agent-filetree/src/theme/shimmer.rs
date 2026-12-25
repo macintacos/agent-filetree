@@ -277,7 +277,7 @@ fn percent(share: f32) -> u16 {
 }
 
 /// `colour` in red, green and blue; `reset` for the terminal's default.
-fn rgb(colour: Color, reset: Rgb) -> Rgb {
+pub(super) fn rgb(colour: Color, reset: Rgb) -> Rgb {
     if let Color::Rgb(red, green, blue) = colour {
         [red, green, blue]
     } else {

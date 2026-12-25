@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent_directory;
+mod arrival;
 mod cascade;
 mod changed;
 mod columns;
@@ -196,8 +197,12 @@ pub struct App {
     git_need: GitNeed,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
-    /// What `App::main_checkout` returns while `repo` is `Some`.
+    /// What `App::project` returns.
+    project: PathBuf,
+    /// What `App::main_checkout` returns.
     main_checkout: Option<String>,
+    /// `None` until the first re-root.
+    arrival: Option<arrival::Arrival>,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
@@ -323,6 +328,7 @@ impl App {
         Self {
             rows: tree.visible_rows(),
             guards_request: Some(tree.root().to_path_buf()),
+            project: tree.root().to_path_buf(),
             tree,
             view: view::View::new(),
             os: Os::HOST,
@@ -368,6 +374,7 @@ impl App {
             git_need: GitNeed::Read,
             repo: None,
             main_checkout: None,
+            arrival: None,
             context_job: None,
             paste: None,
             guards: Err(GuardError::Unavailable),
@@ -663,10 +670,13 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers, a denied edit flashes or a menu opens at `now`, which is what arms
-    /// the frame tick.
+    /// Whether a row shimmers, a denied edit flashes, a menu opens or a tree comes up on a new root
+    /// at `now`, which is what arms the frame tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.any_lit(now) || !self.flashed(now).is_empty() || self.is_menu_opening(now)
+        self.any_lit(now)
+            || !self.flashed(now).is_empty()
+            || self.is_menu_opening(now)
+            || self.is_arriving(now)
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,

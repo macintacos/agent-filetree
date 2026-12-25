@@ -141,7 +141,7 @@ command = "nvim"
 | `activity.kinds` | all six | a list of the kinds of call the feed and the tree show: any of `read`, `write`, `search`, `shell`, `git`, `other`, in any order; `[]` shows none; see [Activity kinds](#activity-kinds) | `src/app/activity.rs` |
 | `feed.shown` | `false` | `true` (the feed is open when the companion starts), `false` (it is closed) | `src/app/feed.rs` |
 | `feed.height` | `12` | the most rows an open feed takes, the rule above it included, at least 1; it takes a third of the rows it shares with the tree when that is fewer, until you resize it | `src/app/feed.rs` |
-| `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on, and a row's menu opens in steps), `false` (neither) | `src/app/shimmer.rs` |
+| `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on, a row's menu opens in steps, and the tree's rows [fade in](behaviour.md#following-the-agents-directory) in another folder), `false` (none of them, and a denied edit's flash holds still) | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true` (folders the agent's activity opened [close again](behaviour.md#auto-collapse)), `false`; `zA` switches it until the companion quits | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | how long after the agent's last call below a folder ends it closes, in whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |

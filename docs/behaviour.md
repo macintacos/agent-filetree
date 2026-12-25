@@ -72,6 +72,13 @@ kept. When the agent moves several times meanwhile, the tree goes only to the la
 directory. A move keeps the folders you had open, and the cursor on its file or the
 nearest folder above it that the tree still shows.
 
+While the tree shows a folder inside [its project](#the-header), the row under the header
+names that folder by its path from the project's top, such as `crates/core`. Each time the
+tree goes to another folder, whether the agent or you took it there, its rows fade in from
+the top down in about a third of a second. They show at full strength at once when your
+terminal doesn't report its colours, when `NO_COLOR` is set, and with
+`[shimmer] enabled = false`.
+
 When you pick a root yourself, with `-`, `zi`, `go`, or `gr` on a file outside the root,
 the tree stops following the agent and stays at your root. Press `_` to take the tree to
 the agent's directory at once, give it the cursor and follow the agent again. While the
@@ -201,10 +208,12 @@ When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can
 name turns bold instead, and an underline three letters wide moves along it. A denied
 edit's name is then reversed for its 0.7 seconds.
 
-The companion draws about 30 frames a second while a row is lit or
-[a row's menu](#the-menu-for-a-row) opens, and none otherwise. `[shimmer] enabled = false`
-stops the shimmer and shows a menu whole at once, and a denied edit's flash then holds
-still for its 0.7 seconds. A row's running seconds still count.
+The companion draws about 30 frames a second while a row is lit,
+[a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
+[in another folder](#following-the-agents-directory), and none otherwise.
+`[shimmer] enabled = false` stops the shimmer, shows a menu and a new folder's rows whole
+at once, and holds a denied edit's flash still for its 0.7 seconds. A row's running
+seconds still count.
 
 While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
 agent reads or changes. A file inside a closed folder is revealed while its call runs and
@@ -910,9 +919,13 @@ move the pointer, and a press within 200 ms still goes to the row or line that w
 
 The header is the companion's top row. It shows the project's name, the branch, and at the
 right how the branch stands: `⇡1 ⇣2` for the commits ahead of and behind its upstream, and
-`5 changed` for the files git reports changed. The project's name is the root folder's, or
-in a git worktree the main checkout's. A narrow pane shortens `5 changed` to `±5`, then
-leaves out what is left at the right, then cuts the branch.
+`5 changed` for the files git reports changed. The header's project is the git worktree
+that holds the tree's root, or the root itself outside git. It can differ from the project
+that [outside edits](#edits-outside-the-project) are judged by, which follows the session.
+Its name is its folder's, or in a worktree added with `git worktree add` the main
+checkout's, and it stays the same when the tree moves to a folder inside the project. A
+narrow pane shortens `5 changed` to `±5`, then leaves out what is left at the right, then
+cuts the branch.
 
 Rest the pointer on the header to see [five toggles](reference.md#the-headers-toggles) in
 the branch's place. The blank cell on either side of a toggle counts as part of it.
@@ -927,9 +940,17 @@ focus, and after 3 seconds without a mouse event, because a pointer that leaves 
 says nothing. They also work while the `/` prompt is open, and a click leaves it open.
 While a palette, the keys sheet or a row's menu is open, the header stays as it is.
 
-In a pane of 24 rows or more, the row under the header is blank until the row of the
-cursor's folder scrolls off the top. Then it shows that folder's path from the root, cut
-from the left to fit, and a click on it does nothing.
+While the pointer is off the header, the row under it says where the tree is in the
+project:
+
+- **At the project's top**, it is blank until the row of the cursor's folder scrolls off
+  the top. Then it shows that folder's path. A pane under 24 rows has no such row.
+- **In a folder inside the project**, it shows the path of the tree's root, such as
+  `crates/core`, in a pane of any height. Once the row of the cursor's folder scrolls off,
+  the path goes on to that folder in a quieter colour.
+
+Paths start at the project's top and are cut from the left to fit. A click on the row does
+nothing.
 
 ## The footer
 
