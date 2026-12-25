@@ -140,7 +140,7 @@ async fn keeps_the_password_out_of_failures() {
     std::fs::write(
         &wrong,
         format!(
-            r#"{{"version":"2.4.5","url":"{}","password":"{PASSWORD}"}}"#,
+            r#"{{"version":"2.6.7","url":"{}","password":"{PASSWORD}"}}"#,
             fake.url()
         ),
     )
@@ -148,7 +148,7 @@ async fn keeps_the_password_out_of_failures() {
     let refused = dir.path().join("refused.json");
     std::fs::write(
         &refused,
-        format!(r#"{{"version":"2.4.5","url":"http://127.0.0.1:1","password":"{PASSWORD}"}}"#),
+        format!(r#"{{"version":"2.6.7","url":"http://127.0.0.1:1","password":"{PASSWORD}"}}"#),
     )
     .unwrap();
 

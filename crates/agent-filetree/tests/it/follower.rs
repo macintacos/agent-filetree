@@ -319,7 +319,7 @@ async fn reports_reconnecting_and_recovers_with_a_gap() {
     let (_focus_tx, focus_rx) = mpsc::channel::<Focus>(1);
     let mut run = start(&server, Follow::Pane(focus_rx), unreadable).await;
     let connected = Followed::Connection(ConnectionState::Connected {
-        version: "2.4.5".to_owned(),
+        version: "2.6.7".to_owned(),
     });
 
     assert_eq!(next(&mut run.out).await, connected);

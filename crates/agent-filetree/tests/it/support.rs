@@ -480,7 +480,7 @@ impl FakeOpenCode {
     /// Writes a service file naming this fake, replacing `path` in one step.
     pub fn write_service_file(&self, path: &Path) {
         let json = format!(
-            r#"{{"id":"fake","version":"2.4.5","url":"{}","pid":1,"password":"{}"}}"#,
+            r#"{{"id":"fake","version":"2.6.7","url":"{}","pid":1,"password":"{}"}}"#,
             self.url(),
             self.password
         );

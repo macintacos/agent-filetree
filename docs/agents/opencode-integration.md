@@ -7,7 +7,7 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 ## Version
 
-- **Target OpenCode 2.4.5.** The adapter and plugins are tested against 2.4.5, and the
+- **Target OpenCode 2.6.7.** The adapter and plugins are tested against 2.6.7, and the
   plugins pin `@opencode/plugin` to that version. `opencode::TESTED_VERSION` holds it, and
   the footer's corner warns when the service file names another. No route reports the
   version; only the service file does.
@@ -27,7 +27,7 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Filter by session family yourself.** The server-sent events (SSE) stream isn't scoped
   by directory, so the companion keeps only events whose session belongs to the followed
   root's family.
-- **Know the tool ids.** The 2.4.5 tools are `read`, `write`, `edit`, `patch`, `shell`,
+- **Know the tool ids.** The 2.6.7 tools are `read`, `write`, `edit`, `patch`, `shell`,
   `grep`, `glob`, `subagent` and `todowrite`, among others such as `skill` and MCP tools.
   `read` and `write` take `path`. `grep` and `glob` take an optional `path`, the folder
   they search, absolute or relative to the session's directory; without one they search
@@ -90,7 +90,7 @@ earlier replies named and where its root's turns ended; `BackfillGate` folds the
 before live events.
 
 - **Use the session routes.** All take Basic auth; times are epoch-ms numbers. The message
-  routes are experimental in 2.4.5.
+  routes are experimental in 2.6.7.
   - `GET /api/session/{sessionID}` returns `{ "data": Info }`, with `id`, optional
     `parentID` and `location.directory`. `fetch_backfill` follows `parentID` up to the top
     session and loads that session's family, so a manual run never follows a subagent as
@@ -195,7 +195,7 @@ before live events.
 - **At run time, import only packages the plugin loader supplies.** A user's install has
   no `devDependencies`. OpenCode's loader supplies `@opentui/core`, `@opentui/solid`,
   `solid-js` and `solid-js/store` from its own copies, even when `node_modules` beside the
-  plugin holds others. The reporter pins the versions OpenCode 2.4.5 uses, for types and
+  plugin holds others. The reporter pins the versions OpenCode 2.6.7 uses, for types and
   tests.
 - **Import sidebar code dynamically, inside a `try`.** `tui.ts` does so with `summary.ts`,
   so a failed import or slot claim costs only the count, never Focus. The `try` doesn't

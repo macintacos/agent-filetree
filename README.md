@@ -33,7 +33,7 @@ With it you can:
 You need:
 
 - [Rex](https://www.superlogical.com/rex/docs), because the tree opens in a Rex split.
-- OpenCode 2.4.5, Claude Code, or both. Other OpenCode versions run, but the tree calls
+- OpenCode 2.6.7, Claude Code, or both. Other OpenCode versions run, but the tree calls
   them `untested` until the agent's first call.
 - macOS or Linux, on arm64 or x86_64. Linux needs glibc 2.39 or later, as in Ubuntu 24.04.
 - A [Nerd Font](https://www.nerdfonts.com) in your terminal for the icons, or

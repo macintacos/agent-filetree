@@ -200,12 +200,11 @@ What `follow_session` sends lives outside the adapter, in the library's agent-ne
 what both followers share: `BACKFILL_CAP`, `canonical`, `forward`, and the `by_agent`
 router.
 
-A refused or interrupted call still ends on OpenCode, as observed on 2.4.6, one patch past
-the tested 2.4.5: both send `session.tool.failed`, which the adapter maps to failed. A
-refused permission carries `error.type: "aborted"` and the message
-`The user declined this tool call`; an interrupt carries `error.type: "tool.execution"`
-and `metadata.interrupted: true`. Either way `session.execution.interrupted` follows, and
-ends the turn.
+A refused or interrupted call still ends on OpenCode, as observed on 2.4.6: both send
+`session.tool.failed`, which the adapter maps to failed. A refused permission carries
+`error.type: "aborted"` and the message `The user declined this tool call`; an interrupt
+carries `error.type: "tool.execution"` and `metadata.interrupted: true`. Either way
+`session.execution.interrupted` follows, and ends the turn.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
