@@ -505,10 +505,10 @@ says how much of it shows by then. Every item has its target from that first fra
 
 `src/app/arrival.rs` times the tree coming up on a new root, which `App::re_root` starts.
 As with the menu, the first frame that draws the tree starts its clock
-(`App::time_arrival`). `theme::row_arrived` says how far up each row is by then, and
-`raise` in `src/ui.rs` mixes the text of the drawn rows back toward their grounds with
-`Shades::risen`. It is off without `App::is_shimmer_on`, and while the terminal's colours
-are unknown.
+(`App::time_arrival`); both clocks are the `FrameClock` of `src/app/frame_clock.rs`.
+`theme::row_arrived` says how far up each row is by then, and `raise` in `src/ui.rs` mixes
+the text of the drawn rows back toward their grounds with `Shades::risen`. It is off
+without `App::is_shimmer_on`, and while the terminal's colours are unknown.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each

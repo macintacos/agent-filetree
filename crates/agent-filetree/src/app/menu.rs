@@ -10,6 +10,7 @@ use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::context::SEND_CONTEXT;
+use super::frame_clock::FrameClock;
 use super::insert_path::INSERT_PATH;
 use super::launch::{EDIT, QUICK_LOOK, SHELL};
 use super::look::LOOK;
@@ -34,8 +35,8 @@ pub struct Menu {
     items: Vec<MenuItem>,
     view: View,
     opener: Opener,
-    /// When it first drew, which is when it starts to open.
-    drawn_at: Option<SystemTime>,
+    /// Times its opening.
+    clock: FrameClock,
 }
 
 /// What opened a menu.
@@ -154,7 +155,7 @@ impl App {
             items: self.menu_items(),
             view: View::new(),
             opener,
-            drawn_at: None,
+            clock: FrameClock::default(),
         });
     }
 
@@ -190,7 +191,7 @@ impl App {
     /// motion is off. The first frame that draws a menu starts its clock.
     pub fn time_menu(&mut self, now: SystemTime) -> Duration {
         if let Some(menu) = &mut self.menu {
-            menu.drawn_at.get_or_insert(now);
+            menu.clock.start(now);
         }
 
         self.menu_age(now).unwrap_or(MENU_OPENS)
@@ -198,19 +199,14 @@ impl App {
 
     /// Whether the menu is still opening.
     pub(super) fn is_menu_opening(&self, now: SystemTime) -> bool {
-        self.menu_age(now).is_some_and(|age| age < MENU_OPENS)
+        self.menu_age(now).is_some()
     }
 
-    /// `None` until the menu has drawn, and while motion is off.
+    /// `None` until the menu has drawn, once it is open, and while motion is off.
     fn menu_age(&self, now: SystemTime) -> Option<Duration> {
-        let drawn_at = self.menu.as_ref()?.drawn_at?;
+        let age = self.menu.as_ref()?.clock.age(now, MENU_OPENS)?;
 
-        // A clock set back must not leave it half open.
-        self.is_shimmer_on().then(|| {
-            now.duration_since(drawn_at)
-                .unwrap_or(MENU_OPENS)
-                .min(MENU_OPENS)
-        })
+        self.is_shimmer_on().then_some(age)
     }
 
     /// Closes the menu once the cursor is no longer on the row it is for.
