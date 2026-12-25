@@ -51,9 +51,11 @@ and draws each frame.
   `App::note_agent_directory` canonicalizes a call's directory when it differs from the
   last one, up to once per call of a history that loads. The `ponytail:` note on `record`
   names the move into `follow::forward`'s `spawn_blocking` if it ever stalls the UI.
-- **Naming the main checkout may run on the loop.** `main_checkout` in `app/git.rs` reads
-  the root's `.git` file and a `commondir` file when the first read of git after a re-root
-  arrives. Both are small.
+- **Finding and naming the project may run on the loop.** `App::note_project` in
+  `app/git.rs` looks for a `.git` in the root and each folder above it, then reads the
+  project's `.git` file and a `commondir` file, on each re-root and when a read of git
+  finds that the root's repo has appeared or gone away. Both files are small. `main.rs`
+  also calls it once before the loop starts.
 - **Finding the companion's own checkout may run on the loop.** `checkout_of` in
   `app/rebuild.rs` tries to read one small manifest in each folder above the agent's
   directory, once per press of `R`.

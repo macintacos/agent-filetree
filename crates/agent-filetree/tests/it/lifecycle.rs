@@ -341,6 +341,21 @@ fn the_pane_is_titled_with_the_projects_name_until_it_quits() {
 }
 
 #[test]
+fn a_tree_inside_a_project_git_cannot_read_shows_the_project_and_its_path_there() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let project = sandbox.path().join("monorepo");
+    let root = project.join("packages/inner");
+    fs::create_dir_all(&root).unwrap();
+    // git fails on an empty `.git`, so only the filesystem can name the project.
+    fs::create_dir(project.join(".git")).unwrap();
+
+    let mut companion = Companion::start_at(Some(&root), &[], &[]);
+
+    companion.wait_for("monorepo");
+    companion.wait_for("packages/inner");
+}
+
+#[test]
 fn a_new_size_never_shows_the_wiped_screen() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);

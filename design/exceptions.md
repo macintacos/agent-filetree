@@ -23,6 +23,11 @@ reviewer read the departure as intended.
   state change 150–300 ms. A shimmer runs for as long as its call does, up to `RUN_CAP`,
   and a quick call still gets one full pass, because the user glances over from the
   agent's pane and would miss a short flash.
+- **Motion and contrast: a tree on a new root fades in over 360 ms.** The default gives a
+  routine state change 150–300 ms, and text a floor of 4.5:1. Each row takes 160 ms, and
+  the rest is the delay from the first row to the last, which is what makes the change run
+  down the tree. A row's text starts at `ROW_ARRIVES_FROM` of its strength, under the
+  floor, and ends at its resting colours.
 - **Colour: the ground under a shimmer is a mixed colour.** The default stays within the
   terminal's ANSI slots. `Shades::light` mixes the call's slot into the row's ground as
   far as the text still reads at 4.5:1, then gives back the saturation the mixing took,

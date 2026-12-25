@@ -6,6 +6,7 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Changed
 
+- Shows where the tree is in your project. When the agent works in a folder inside it, the top row keeps the project's name, and the row below gives the folder's path, such as `crates/core`. The tree's rows fade in from the top down when it goes to another folder, unless `[shimmer] enabled` is `false`.
 - Is tested with OpenCode 2.6.7. Beside any other version, the bottom corner says `untested` until the agent's first call.
 - Gives the background of a marked row, and of the row under the cursor or the pointer, a little more room around the text. The room above and below needs a terminal that shows pictures through the Kitty graphics protocol, such as Rex.
 

@@ -6,6 +6,23 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-25: Saying where the tree went
+
+- **Asked:** when the tree "moves into a sub-directory to help with following the agent",
+  the maintainer wants it "to be more clear that that has happened". They suggested "a
+  visual indication at the top" of "where we are in relation to the root of the project",
+  and "a subtle, quick animation" when the whole tree is redrawn.
+- **Compared:** the path in the header after the project's name, on paper. Then, in
+  screenshots at 34 columns, tall and short: the path under the header with an open
+  folder's icon, against the path alone, each with and without a blank row below it.
+- **Won:** the path alone, under a header that keeps the project's name, with the blank
+  row below it where the pane has one. The new tree fades in from the top row down in 360
+  ms, from a quarter of its strength.
+- **Why:** the header named only the new folder, so nothing tied `core` to the project it
+  is in. In the header, `agent-filetree/crates/core` leaves a 34-column pane no room for
+  the branch. With the icon, the path read as one more folder in the tree. The rows start
+  faint rather than blank, so no name is missing while they fade in.
+
 ## 2026-12-25: More room around a lit row
 
 - **Asked:** on the ground of the hovered, highlighted or selected row, "increase padding

@@ -1,5 +1,5 @@
-//! Git status reads landing in the tree and refreshing a shown diff. Also the `[branch_row]`
-//! section.
+//! Git status reads landing in the tree and refreshing a shown diff. Also finds and names the
+//! project that holds the root, and holds the `[branch_row]` section.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use agent_filetree::tree::Fs;
 use agent_filetree::watch::{common_dir, git_dir};
 use serde::Deserialize;
 
+use super::outside::project_of;
 use super::{App, Flow};
 
 /// `[branch_row]`: whether the header's hint names the branch's upstream.
@@ -41,11 +42,21 @@ impl RepoView {
 }
 
 impl App {
-    /// The folder name of the repo's main checkout while the root is the top of one of its other
-    /// worktrees, whose own folder is named for a branch.
+    /// The top of the project that holds the root: its git worktree, or the root itself outside git.
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+
+    /// The folder name of the repo's main checkout while the project is another of its worktrees,
+    /// whose own folder is named for a branch.
     pub fn main_checkout(&self) -> Option<&str> {
-        self.repo.as_ref()?;
         self.main_checkout.as_deref()
+    }
+
+    /// Finds the project that holds the root. Until its first call, the project is the root itself.
+    pub fn note_project(&mut self, fs: &impl Fs) {
+        self.project = project_of(self.root(), fs).to_path_buf();
+        self.main_checkout = main_checkout(&self.project, fs);
     }
 
     /// The upstream's name for the header's hint to show; `None` without one, or while
@@ -80,9 +91,9 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     }
 
     let keep = app.cursor_node();
-    // One read per root: a re-root clears `repo`.
-    if app.repo.is_none() {
-        app.main_checkout = main_checkout(app.root(), fs);
+    // The root may have become part of a repo since the project was found, or its repo gone away.
+    if app.repo.is_some() != repo.is_some() {
+        app.note_project(fs);
     }
     app.repo = repo;
     app.tree.set_git_statuses(statuses);
@@ -91,11 +102,11 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     Flow::Redraw
 }
 
-/// The folder name of the main checkout of the repo that `root` is another worktree's top of.
-fn main_checkout(root: &Path, fs: &impl Fs) -> Option<String> {
+/// The folder name of the main checkout of the repo that `project` is another worktree's top of.
+fn main_checkout(project: &Path, fs: &impl Fs) -> Option<String> {
     // A folder in the main checkout; a file at the top of a worktree or a submodule.
-    fs.read_to_string(&root.join(".git")).ok()?;
-    let git_dir = git_dir(root, fs)?;
+    fs.read_to_string(&project.join(".git")).ok()?;
+    let git_dir = git_dir(project, fs)?;
     let shared = common_dir(&git_dir, fs)?;
     if shared == git_dir {
         return None;

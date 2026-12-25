@@ -77,8 +77,12 @@ What each slot means to a user is the table in
   it has taken each cell at a moment, and `Shades::light` turns that into colours. Nothing
   shimmers past `RUN_CAP`, from `agent_filetree_core`.
 - **The flash of a denied edit:** `shimmer::flash`, for `FLASH`.
-- **A row's menu:** it opens over `MENU_OPENS`, on the ease-out curve in `menu_opened`, a
-  whole row at a time.
+- **A row's menu:** it opens over `MENU_OPENS`, on the curve in `ease_out`, a whole row at
+  a time.
+- **A tree on a new root:** it comes up over `TREE_ARRIVES`. `row_arrived` says how far up
+  each row is. A row starts at `ROW_ARRIVES_FROM` and takes `ROW_ARRIVES`, on the menu's
+  curve. `ROWS_SPREAD` is how much later the last row starts than the first.
+  `Shades::risen` mixes the text that far out of its ground.
 - **A commit's cascade:** `cascade_step` says how long each row of one commit waits after
   the row above it, from `CASCADE_STEP` and `CASCADE_SPREAD`.
 

@@ -172,10 +172,14 @@ command." Look for:
 
 1. Leave the companion's keys and mouse alone for five seconds, with no peek or page open.
    Ask, with the repo's own absolute path in place of `/path/to/repo`: "Run `ls` with your
-   shell tool, with its workdir set to /path/to/repo/src." Look for: the tree rooted at
-   `src`, and `src` in the top row.
+   shell tool, with its workdir set to /path/to/repo/src." Watch the tree as the call
+   runs, because its rows fade in only once, in a third of a second. Look for:
+   - the tree rooted at `src`
+   - its rows fading in from the top down
+   - the repo's name still in the top row
+   - `src` in the row below
 2. Ask: "Run `ls` with your shell tool, without a workdir." Look for: the tree rooted at
-   the repo again.
+   the repo again, and no `src` under the top row.
 3. Move focus to the companion and press `-`. Look for: the tree rooted at the folder
    above the repo, and `not following the agent` in the footer. Press `_`. Look for: the
    tree rooted at the repo again, and `following the agent` in the footer. Expand `src`

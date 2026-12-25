@@ -19,7 +19,8 @@ use super::corner::next_count;
 use super::row_lines::LineAt;
 use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
-/// `[shimmer]`: whether rows the agent touches shimmer, and whether a row's menu grows open.
+/// `[shimmer]`: whether rows the agent touches shimmer, whether a row's menu grows open, and whether
+/// the tree's rows fade in on a new root.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shimmer {
@@ -455,7 +456,8 @@ impl App {
         }
     }
 
-    /// Whether the rows the agent touches shimmer, and whether a row's menu grows open.
+    /// Whether the rows the agent touches shimmer, whether a row's menu grows open, and whether the
+    /// tree's rows fade in on a new root.
     pub fn is_shimmer_on(&self) -> bool {
         self.sections.shimmer.enabled
     }

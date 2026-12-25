@@ -166,6 +166,10 @@ commits ahead of and behind its upstream, and the count of changed entries. Whil
 pointer is on it, the toggles take the branch's place. _Avoid_: Title row, branch row
 (though `[branch_row] upstream` keeps the name), title bar
 
+**Project**: In the header, the git worktree holding the tree's root, or the root itself
+outside git. Outside writes are judged by the session's project instead, which stays with
+the session when the user roots the tree elsewhere. _Avoid_: Repo, workspace
+
 **Toggle**: One of the five clickable glyphs in the header, which runs a key action and
 shows its state. _Avoid_: Button
 
