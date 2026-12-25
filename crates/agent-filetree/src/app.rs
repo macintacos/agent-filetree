@@ -469,6 +469,7 @@ impl App {
         &self.rounded
     }
 
+    /// As [`App::rounded`], for `ground::spread` to give each its room.
     pub fn rounded_mut(&mut self) -> &mut [Rounded] {
         &mut self.rounded
     }

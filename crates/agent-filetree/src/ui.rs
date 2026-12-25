@@ -1338,10 +1338,17 @@ pub(crate) mod tests {
         })
     }
 
+    /// The margins of a row on `ground`: a glyph fills the ground's part of the last cell, and the
+    /// blank part of the first, which is in reverse video.
+    fn part_margins(app: &App, ground: Color) -> [(String, Color, Color, bool); 2] {
+        let glyphs = app.glyphs();
+        [(glyphs.ground_start, true), (glyphs.ground_end, false)]
+            .map(|(part, is_reversed)| (part.to_owned(), ground, Color::Reset, is_reversed))
+    }
+
     #[test]
     fn a_ground_ends_three_quarters_of_a_cell_past_the_text_at_each_side() {
-        let part = |symbol: &str, colour| (symbol.to_owned(), colour, Color::Reset, false);
-        let blank = part(" ", Color::Reset);
+        let blank = (" ".to_owned(), Color::Reset, Color::Reset, false);
         let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         for glyphs in [GlyphSet::Nerd, GlyphSet::Plain] {
             let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
@@ -1351,9 +1358,9 @@ pub(crate) mod tests {
 
             let terminal = render_pane(&mut app, 34, 12);
 
-            assert_eq!(margins(&terminal, 1), [part("🮊", band), part("▊", band)]);
+            assert_eq!(margins(&terminal, 1), part_margins(&app, band));
             assert_eq!(margins(&terminal, 2), [blank.clone(), blank.clone()]);
-            assert_eq!(margins(&terminal, 3), [part("🮊", hover), part("▊", hover)]);
+            assert_eq!(margins(&terminal, 3), part_margins(&app, hover));
         }
     }
 
@@ -1421,7 +1428,7 @@ pub(crate) mod tests {
         let terminal = render_pane(&mut app, 100, 12);
 
         let buffer = terminal.backend().buffer();
-        let cursor = (0..12).find(|&y| buffer[(0, y)].symbol() == "🮊");
+        let cursor = (0..12).find(|&y| buffer[(0, y)].symbol() == app.glyphs().ground_start);
         let y = cursor.expect("the cursor's row");
         assert_eq!(buffer[(39, y)].symbol(), "▊");
         assert_eq!(buffer[(40, y)].symbol(), app.glyphs().border.vertical_left);
@@ -1532,9 +1539,9 @@ pub(crate) mod tests {
             })
         {
             let ground = Color::from(shades.colour(Ground::Plain, ground).unwrap());
-            let ends = ["🮊", "▊"].map(|part| (part.to_owned(), ground, Color::Reset, false));
             let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
             app.set_shades(&shades);
+            let ends = part_margins(&app, ground);
             let touch = Followed::Activity(vec![Activity {
                 paths: vec![Path::new(test_fs::ROOT).join(name)],
                 at: test_fs::NOW_MS,
@@ -1618,11 +1625,12 @@ pub(crate) mod tests {
             let terminal = render_pane(&mut app, width, 24);
 
             let buffer = terminal.backend().buffer();
+            let parts = [app.glyphs().ground_start, app.glyphs().ground_end];
             assert!(!app.rounded().is_empty(), "{keys} at {width}");
             for cells in app.rounded().iter().map(|ground| ground.cells) {
                 for y in [cells.y, cells.bottom() - 1] {
                     let ends = [cells.x - 1, cells.right()].map(|x| buffer[(x, y)].symbol());
-                    assert_eq!(ends, ["🮊", "▊"], "{keys} at {width}: {cells:?}");
+                    assert_eq!(ends, parts, "{keys} at {width}: {cells:?}");
                 }
             }
         }

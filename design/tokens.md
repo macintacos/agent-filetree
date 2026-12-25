@@ -49,9 +49,8 @@ With `NO_COLOR` set, the same step drops every colour instead.
 - **Round corners:** a ground's corner has a radius of a quarter of the cell's height, and
   never more than half its width. `Picture::coverage` in `corners.rs` holds the rule.
 
-- **Room around a ground:** a tenth of the cell's height above and below, from `room` in
-  `corners.rs`, and three quarters of a cell at each side, from `Glyphs::ground_start` and
-  `Glyphs::ground_end`.
+- **Room around a ground:** `room` in `corners.rs` sets it above and below, and
+  `Sides::Out` with `Glyphs::ground_start` and `Glyphs::ground_end` at each side.
 
 - **Matches:** `Shades::matched` for a name in the tree, and `LIST_MATCH` in a list.
 

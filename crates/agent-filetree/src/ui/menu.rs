@@ -88,11 +88,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
     if let Some(cells) = picked {
         ground::lay(frame.buffer_mut(), cells, &shades, Ground::Picked);
         app.round(Rounded {
-            cells,
             sides: Sides::Flush,
-            outside: Ground::Menu,
-            above: None,
-            below: None,
+            ..Rounded::rows(cells, Ground::Menu)
         });
     }
     app.cover_targets(area);
@@ -328,11 +325,11 @@ mod tests {
         let right = buffer.area.right() - 1;
 
         let area = |y| {
-            let [start, end] = [(0, ends[0]), (right, ends[1])].map(|(x, half)| {
+            let [start, end] = [(0, ends[0]), (right, ends[1])].map(|(x, part)| {
                 let cell = &buffer[(x, y)];
-                if half.is_empty() {
+                if part.is_empty() {
                     cell.bg
-                } else if cell.symbol() == half {
+                } else if cell.symbol() == part {
                     cell.fg
                 } else {
                     Color::Reset

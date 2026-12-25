@@ -68,7 +68,7 @@ enum Edge {
 pub enum Sides {
     /// At the edges of its cells.
     Flush,
-    /// Three quarters of a cell past them.
+    /// Three quarters of a cell past them, as `Glyphs::ground_start` and `ground_end` draw it.
     Out,
 }
 
@@ -80,7 +80,7 @@ pub struct Rounded {
     pub sides: Sides,
     /// What it lies on, which shows outside its corners.
     pub outside: Ground,
-    /// The step and the tint it runs on in into the row above; `None` where it ends with its cells.
+    /// The step and the tint that continue into the row above; `None` where it ends with its cells.
     pub above: Option<(Ground, Ground)>,
     /// As `above`, into the row below.
     pub below: Option<(Ground, Ground)>,
@@ -334,7 +334,9 @@ impl Picture {
         let (row, column, columns) = (cells.y + 1, cells.x + 1, cells.width);
         let z = match self.shape {
             Shape::Strip(_) => -1,
-            Shape::Cut(_) | Shape::End(_) => 1,
+            Shape::Cut(_) => 1,
+            // Over the cut of a card whose own edge is not lit, which may share the cell.
+            Shape::End(_) => 2,
         };
         let _ = write!(
             out,
@@ -355,6 +357,8 @@ impl Picture {
             let from_side = if corner.is_left() { x } else { width - 1 - x };
             let covered = match sides {
                 Sides::Flush => width,
+                // Each rounded as a terminal rounds the block in that margin.
+                Sides::Out if corner.is_left() => width - (width + 2) / 4,
                 Sides::Out => (3 * width + 2) / 4,
             };
             (from_side + covered).checked_sub(width)
@@ -434,12 +438,13 @@ mod tests {
         placements: BTreeMap<(u32, u32), Placed>,
     }
 
-    /// The first cell of a placement, how many it is stretched over, and whether text covers it.
+    /// The first cell of a placement, how many it is stretched over, and its height in the stack,
+    /// where text is at 0.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct Placed {
         cell: (u16, u16),
         columns: u32,
-        is_under_text: bool,
+        z: i32,
     }
 
     impl Screen {
@@ -504,7 +509,7 @@ mod tests {
                     let placed = Placed {
                         cell: cursor,
                         columns: number("c"),
-                        is_under_text: keys["z"] == "-1",
+                        z: keys["z"].parse().unwrap(),
                     };
                     self.placements.insert((picture, placement), placed);
                 }
@@ -529,10 +534,14 @@ mod tests {
             self.open = (more == 1).then_some(picture);
         }
 
-        /// Every pixel of the window that a picture covers, with its colour and opacity.
+        /// Every pixel of the window that a picture covers, with the colour and opacity of the top
+        /// one, which is the last sent of those at one height.
         fn covered(&self) -> BTreeMap<(u32, u32), [u8; 4]> {
+            let mut stack: Vec<_> = self.placements.iter().collect();
+            stack.sort_by_key(|(_, placed)| placed.z);
+
             let mut covered = BTreeMap::new();
-            for ((picture, _), placed) in &self.placements {
+            for ((picture, _), placed) in stack {
                 let (width, pixels) = &self.pictures[picture];
                 let height = u32::try_from(pixels.len()).unwrap() / width;
                 // A picture one pixel wide is stretched, and any other is as wide as its cell.
@@ -634,13 +643,18 @@ mod tests {
 
     #[test]
     fn a_rows_ends_are_cut_by_a_quarter_disc_three_quarters_of_a_cell_past_its_text() {
-        // The radius is a quarter of the cell's height, and never more than half its width.
-        for (cell, reach, radius) in [(CELL, 14, 10.0), ((8, 16), 6, 4.0), ((14, 60), 11, 7.0)] {
+        // The radius is a quarter of the cell's height, and never more than half its width. A
+        // terminal rounds each margin's block to whole pixels: at the left, the quarter left blank.
+        for (cell, [start, end], radius) in [
+            (CELL, [14, 14], 10.0),
+            ((8, 16), [6, 6], 4.0),
+            ((14, 60), [10, 11], 7.0),
+        ] {
             let screen = shown(&[row(5)], DARK, cell);
 
             let (width, height) = (u32::from(cell.0), u32::from(cell.1));
             let tips = tips(
-                (width - reach, 33 * width + reach - 1),
+                (width - start, 33 * width + end - 1),
                 (5 * height, 6 * height - 1),
             );
             assert_round(&screen, &tips, tips, radius);
@@ -684,15 +698,15 @@ mod tests {
 
     #[test]
     fn a_ground_runs_a_tenth_of_a_row_past_its_own_and_is_round_there() {
-        for (cell, reach, radius, room) in [
-            (CELL, 14, 10.0, 4),
-            ((8, 16), 6, 4.0, 2),
-            ((14, 60), 11, 7.0, 6),
+        for (cell, [start, end], radius, room) in [
+            (CELL, [14, 14], 10.0, 4),
+            ((8, 16), [6, 6], 4.0, 2),
+            ((14, 60), [10, 11], 7.0, 6),
         ] {
             let covered = shown(&[roomy(5)], DARK, cell).covered();
 
             let (width, height) = (u32::from(cell.0), u32::from(cell.1));
-            let (left, right) = (width - reach, 33 * width + reach);
+            let (left, right) = (width - start, 33 * width + end);
             let (top, bottom) = (5 * height - room, 6 * height + room);
             let band = shades(DARK).colour(Ground::Plain, Ground::Band).unwrap();
             // How much of a pixel the ground fills: its own row, less what is cut from it, and what
@@ -728,7 +742,26 @@ mod tests {
     fn a_picture_among_the_names_lies_under_them() {
         for placed in shown(&[roomy(5)], DARK, CELL).placements.values() {
             let is_margin = placed.columns == 1 && [0, 33].contains(&placed.cell.0);
-            assert_eq!(placed.is_under_text, !is_margin, "{placed:?}");
+            assert_eq!(placed.z < 0, !is_margin, "{placed:?}");
+        }
+    }
+
+    #[test]
+    fn a_grounds_room_lies_whole_over_the_unlit_top_of_a_card() {
+        let (mut corners, mut screen) = (Corners::default(), Screen::new(CELL));
+        let window = window(34, CELL);
+        let card = Rounded {
+            cells: Rect::new(1, 8, 32, 3),
+            above: None,
+            ..roomy(8)
+        };
+        // The card's cut goes out after the ends of the room, so it has the higher id.
+        screen.read(&corners.show(&[roomy(8)], &shades(DARK), &window));
+        screen.read(&corners.show(&[roomy(7), card], &shades(DARK), &window));
+
+        let covered = screen.covered();
+        for (at, pixel) in shown(&[roomy(7)], DARK, CELL).covered() {
+            assert_eq!(covered.get(&at), Some(&pixel), "{at:?}");
         }
     }
 

@@ -490,7 +490,8 @@ alone. When the terminal doesn't report its colours, the cursor row is reverse v
 hovered row is underlined from its icon on. `ui::draw` keeps a margin of one cell,
 `MARGIN`, at each side of the pane and of a framed page's inside, and every view draws in
 what is left. Once a region has drawn its rows, `ground::draw_ends` ends each row's ground
-in the margins, with a three-quarter block, or a whole cell in a glyph set that has none.
+in the margins: a quarter block in reverse video at the left and a three-quarter block at
+the right, which most fonts have, or whole cells in a glyph set without those blocks.
 `Mouse::text_cell` gives a pointer in a margin the cell of text beside it. `draw_ends`
 also gives `App` each run of lit rows as a `Rounded`, and `ground::round_card` makes one
 of a row and what opened from it. Once every view has drawn, `ground::spread` gives each
@@ -505,7 +506,7 @@ strip along the near edge of the next row, drawn under that row's text. The pict
 rounds each end of the strip lies over a margin, which holds no text. A picture's size is
 given in cells, because Rex tells the companion the cell size of one screen only, and
 another may show the same pane with cells of another size. `main.rs` makes no `Corners`
-where the terminal takes no Kitty pictures, in tmux, or in a glyph set without half
+where the terminal takes no Kitty pictures, in tmux, or in a glyph set without those
 blocks, so there the corners are square and a ground ends with its rows. `Ground::Band`
 means the cursor or a press and `Ground::Hover` the pointer: `App::control_ground` picks
 one for a control, which `ground::lay_control` also makes bold. The cursor's ground is the

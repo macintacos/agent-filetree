@@ -58,7 +58,8 @@ pub(super) fn round_card(app: &mut App, cells: Rect) {
 }
 
 /// Runs each round ground on a little into the rows above and below it, for room around its text.
-/// Where a row there is lit too, the two meet instead.
+/// Where a row there is lit too, the two meet instead. Call it once every view has drawn, because it
+/// reads what they drew.
 pub(super) fn spread(buf: &Buffer, app: &mut App) {
     let shades = app.shades();
     for ground in app.rounded_mut() {
@@ -125,14 +126,17 @@ fn layers_at_ends(buf: &Buffer, row: Rect, shades: &Shades) -> [(Ground, Ground)
 }
 
 /// Ends the ground of each row in `text` in the blank cells beside it: three quarters of a cell
-/// past the text, or a whole one where `glyphs` has no such block, so text at a row's edge never touches the ground's.
+/// past the text, or a whole one where `glyphs` has no such block, so text at a row's edge never
+/// touches the ground's.
 fn end_rows(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &Glyphs) {
     for row in text.rows().filter(|row| !row.is_empty()) {
         let [start, end] = layers_at_ends(buf, row, shades);
         let last = row.right() - 1;
-        for (edge, margin, part, (step, tint)) in [
-            (row.x, row.x.checked_sub(1), glyphs.ground_start, start),
-            (last, last.checked_add(1), glyphs.ground_end, end),
+        let (before, after) = (row.x.checked_sub(1), last.checked_add(1));
+        let (blank, filled) = (Modifier::REVERSED, Modifier::empty());
+        for (edge, margin, (part, modifier), (step, tint)) in [
+            (row.x, before, (glyphs.ground_start, blank), start),
+            (last, after, (glyphs.ground_end, filled), end),
         ] {
             let reversed = buf[(edge, row.y)].modifier & Modifier::REVERSED;
             let Some(margin) = margin.and_then(|x| buf.cell_mut((x, row.y))) else {
@@ -146,7 +150,7 @@ fn end_rows(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &Glyphs) {
                     margin.set_bg(ground);
                 }
                 Some(ground) => {
-                    margin.set_symbol(part).set_fg(ground);
+                    margin.set_symbol(part).set_fg(ground).modifier = modifier;
                 }
             }
         }

@@ -212,10 +212,11 @@ pub struct Glyphs {
     pub outside: &'static str,
     /// An agent that waits for the user.
     pub asks: &'static str,
-    /// The part of a cell that starts a row's ground left of its text; empty where no glyph fills
-    /// one.
+    /// The part of a cell left blank where a row's ground starts, left of its text. Drawn in reverse
+    /// video, because few fonts have the block that fills the rest. Empty where no glyph fills one.
     pub ground_start: &'static str,
-    /// As `ground_start`, for the ground's end right of the text.
+    /// The part of a cell that ends a row's ground, right of its text; empty where no glyph fills
+    /// one.
     pub ground_end: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
     pub rail_start: &'static str,
@@ -375,21 +376,21 @@ static NERD: Glyphs = Glyphs {
     check: "\u{f00c}",         // nf-fa-check
     minus: "\u{2212}",         // minus sign
     ignored: "",
-    outside: "\u{f08e}",       // nf-fa-external_link
-    asks: "\u{f0f3}",          // nf-fa-bell
-    ground_start: "\u{1fb8a}", // right three quarters block
-    ground_end: "\u{258a}",    // left three quarters block
-    rail_start: "\u{256d}",    // box drawings light arc down and right
-    rail_call: "\u{251c}",     // box drawings light vertical and right
-    rail_through: "\u{2502}",  // box drawings light vertical
-    rail_end: "\u{2570}",      // box drawings light arc up and right
-    pending: "\u{2026}",       // horizontal ellipsis
-    ellipsis: "\u{2026}",      // horizontal ellipsis
-    separator: "\u{b7}",       // middle dot
-    above: "\u{2191}",         // upwards arrow
-    below: "\u{2193}",         // downwards arrow
-    enter: "\u{21b5}",         // downwards arrow with corner leftwards
-    one_folder: "\u{f07b}",    // nf-fa-folder
+    outside: "\u{f08e}",      // nf-fa-external_link
+    asks: "\u{f0f3}",         // nf-fa-bell
+    ground_start: "\u{258e}", // left one quarter block
+    ground_end: "\u{258a}",   // left three quarters block
+    rail_start: "\u{256d}",   // box drawings light arc down and right
+    rail_call: "\u{251c}",    // box drawings light vertical and right
+    rail_through: "\u{2502}", // box drawings light vertical
+    rail_end: "\u{2570}",     // box drawings light arc up and right
+    pending: "\u{2026}",      // horizontal ellipsis
+    ellipsis: "\u{2026}",     // horizontal ellipsis
+    separator: "\u{b7}",      // middle dot
+    above: "\u{2191}",        // upwards arrow
+    below: "\u{2193}",        // downwards arrow
+    enter: "\u{21b5}",        // downwards arrow with corner leftwards
+    one_folder: "\u{f07b}",   // nf-fa-folder
     border: border::ROUNDED,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
@@ -480,20 +481,20 @@ static PLAIN: Glyphs = Glyphs {
     check: "\u{2713}",         // check mark
     minus: "\u{2212}",         // minus sign
     ignored: "",
-    outside: "\u{2197}",       // north east arrow
-    asks: "!",                 // exclamation mark
-    ground_start: "\u{1fb8a}", // right three quarters block
-    ground_end: "\u{258a}",    // left three quarters block
-    rail_start: "\u{256d}",    // box drawings light arc down and right
-    rail_call: "\u{251c}",     // box drawings light vertical and right
-    rail_through: "\u{2502}",  // box drawings light vertical
-    rail_end: "\u{2570}",      // box drawings light arc up and right
-    pending: "\u{2026}",       // horizontal ellipsis
-    ellipsis: "\u{2026}",      // horizontal ellipsis
-    separator: "\u{b7}",       // middle dot
-    above: "\u{2191}",         // upwards arrow
-    below: "\u{2193}",         // downwards arrow
-    enter: "\u{21b5}",         // downwards arrow with corner leftwards
+    outside: "\u{2197}",      // north east arrow
+    asks: "!",                // exclamation mark
+    ground_start: "\u{258e}", // left one quarter block
+    ground_end: "\u{258a}",   // left three quarters block
+    rail_start: "\u{256d}",   // box drawings light arc down and right
+    rail_call: "\u{251c}",    // box drawings light vertical and right
+    rail_through: "\u{2502}", // box drawings light vertical
+    rail_end: "\u{2570}",     // box drawings light arc up and right
+    pending: "\u{2026}",      // horizontal ellipsis
+    ellipsis: "\u{2026}",     // horizontal ellipsis
+    separator: "\u{b7}",      // middle dot
+    above: "\u{2191}",        // upwards arrow
+    below: "\u{2193}",        // downwards arrow
+    enter: "\u{21b5}",        // downwards arrow with corner leftwards
     one_folder: "dir",
     border: border::ROUNDED,
     branch: "\u{2387}", // alternative key symbol

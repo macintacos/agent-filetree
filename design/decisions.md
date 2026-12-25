@@ -125,6 +125,7 @@ Add new entries at the top, dated.
   from samples in their own terminal.
 - **Why:** it costs 2 of 34 columns. Across this repository's 492 names, 9 more lose their
   counts at 34 columns, and no more names are cut.
+- **Superseded:** in its width, by "More room around a lit row", above.
 
 ## 2026-12-23: A faint line beside what each open folder holds
 
