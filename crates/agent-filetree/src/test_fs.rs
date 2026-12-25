@@ -16,13 +16,31 @@ use ratatui::text::Line;
 use crate::app::Sections;
 
 /// Folders mapped to their listings, symlinks to their resolved target (`None` when broken), and
-/// files to their text. Unlisted folders list empty; any other path canonicalizes to itself and
-/// reads as a folder.
+/// files to their text. Every path these name, and every folder above one, canonicalizes to itself;
+/// any other is missing. Unlisted folders list empty, and a path without text reads as a folder.
 #[derive(Debug, Default)]
 pub struct MemFs {
     pub dirs: HashMap<PathBuf, Vec<DirEntry>>,
     pub links: HashMap<PathBuf, Option<PathBuf>>,
     pub files: HashMap<PathBuf, String>,
+}
+
+impl MemFs {
+    /// Whether `path` is one the maps name, a folder above one, or an entry of a listing.
+    fn holds(&self, path: &Path) -> bool {
+        let mut named = self
+            .dirs
+            .keys()
+            .chain(self.files.keys())
+            .chain(self.links.keys());
+        let is_listed = || {
+            let listing = path.parent().and_then(|dir| self.dirs.get(dir));
+            listing
+                .is_some_and(|entries| entries.iter().any(|e| Some(&*e.name) == path.file_name()))
+        };
+
+        named.any(|name| name.starts_with(path)) || is_listed()
+    }
 }
 
 impl Fs for MemFs {
@@ -33,8 +51,8 @@ impl Fs for MemFs {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         match self.links.get(path) {
             Some(Some(target)) => Ok(target.clone()),
-            Some(None) => Err(io::ErrorKind::NotFound.into()),
-            None => Ok(path.to_path_buf()),
+            None if self.holds(path) => Ok(path.to_path_buf()),
+            _ => Err(io::ErrorKind::NotFound.into()),
         }
     }
 

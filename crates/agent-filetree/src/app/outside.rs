@@ -531,7 +531,7 @@ pub(super) mod tests {
     #[test]
     fn a_session_in_a_subfolder_takes_the_repo_as_its_project() {
         let crates = Path::new(ROOT).join("crates");
-        let fs = linked_fs([(crates.join(".git"), None)]);
+        let fs = test_fs::fixture_fs();
         let mut app = app_in(crates, &fs);
 
         let readme = Path::new(ROOT).join("README.md");
@@ -544,11 +544,7 @@ pub(super) mod tests {
 
     #[test]
     fn outside_git_the_sessions_directory_is_its_project() {
-        let fs = linked_fs([
-            (Path::new(ROOT).join(".git"), None),
-            ("/work/.git".into(), None),
-            ("/.git".into(), None),
-        ]);
+        let fs = linked_fs([(Path::new(ROOT).join(".git"), None)]);
         let mut app = app_in(ROOT, &fs);
 
         let inside = Path::new(ROOT).join("README.md");
@@ -578,10 +574,7 @@ pub(super) mod tests {
     pub(in crate::app) fn worktrees_fs() -> MemFs {
         let repository = Path::new(ROOT).join(".git");
         let git_dir = repository.join("worktrees/other");
-        let mut fs = linked_fs([
-            (git_dir.join("../.."), Some(repository)),
-            ("/work/other/src/.git".into(), None),
-        ]);
+        let mut fs = linked_fs([(git_dir.join("../.."), Some(repository))]);
         fs.files.extend([
             (
                 "/work/other/.git".into(),
@@ -633,12 +626,7 @@ pub(super) mod tests {
 
     #[test]
     fn outside_git_another_folder_never_joins() {
-        let fs = linked_fs([
-            (Path::new(ROOT).join(".git"), None),
-            ("/work/other/.git".into(), None),
-            ("/work/.git".into(), None),
-            ("/.git".into(), None),
-        ]);
+        let fs = linked_fs([(Path::new(ROOT).join(".git"), None)]);
         let mut app = app_in(ROOT, &fs);
 
         show(&mut app, "ses_a", "/work/other", &fs);

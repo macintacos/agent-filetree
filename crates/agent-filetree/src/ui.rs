@@ -1907,7 +1907,7 @@ pub(crate) mod tests {
     /// drew on its new root.
     fn name_colours_after(app: &mut App, waited: Duration) -> [Color; 2] {
         let terminal = render_after(app, (30, 12), waited);
-        [1, 2].map(|y| terminal.backend().buffer()[(2, y)].fg)
+        [2, 3].map(|y| terminal.backend().buffer()[(2, y)].fg)
     }
 
     #[test]

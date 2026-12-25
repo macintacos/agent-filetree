@@ -368,8 +368,7 @@ mod tests {
     fn a_record_shows_where_the_agent_works() {
         use Phase::{Started, Succeeded};
 
-        let mut fs = test_fs::fixture_fs();
-        fs.links.insert("/gone".into(), None);
+        let fs = test_fs::fixture_fs();
         let cd = || {
             [
                 shell("cd", Started, ROOT),
@@ -664,8 +663,7 @@ mod tests {
 
     #[test]
     fn the_branch_row_stays_within_a_worktree_and_goes_with_another_project() {
-        let mut fs = worktrees_fs();
-        fs.links.insert(under_root("crates/.git"), None);
+        let fs = worktrees_fs();
         let mut app = app_in(ROOT, &fs);
         let branch = Branch {
             head: Head::Branch("main".into()),
@@ -890,7 +888,8 @@ mod tests {
 
     #[test]
     fn a_root_the_user_picks_stops_the_following() {
-        let fs = test_fs::fixture_fs();
+        let mut fs = test_fs::fixture_fs();
+        fs.dirs.insert("/elsewhere".into(), Vec::new());
 
         for (keys, picked) in [("-", "/work"), ("zi", "/work/other"), ("go", "/elsewhere")] {
             let mut app = app_in(ROOT, &fs);
