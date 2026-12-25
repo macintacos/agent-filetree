@@ -10,7 +10,6 @@ use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, Phase};
 
 use super::hands::Next;
-use super::outside::project_of;
 use super::{App, Flow, Notice, RepoView};
 
 const FOLLOW_AGENT: Action = Action {
@@ -223,12 +222,8 @@ impl App {
 
         self.note_folds();
         let cursor = self.row_path(self.cursor());
-        // The header would otherwise lose the branch until the git read lands.
-        let branch = self
-            .repo
-            .as_ref()
-            .filter(|_| project_of(self.root(), fs) == project_of(&directory, fs))
-            .map(|repo| repo.branch.clone());
+        let project = self.project().to_path_buf();
+        let branch = self.repo.as_ref().map(|repo| repo.branch.clone());
 
         if !self.re_root(&directory, None, fs) {
             return false;
@@ -236,7 +231,10 @@ impl App {
         self.clear_root_views();
         // The new tree has yet to reveal the files touched lately.
         self.shimmer.revealed.clear();
-        self.repo = branch.map(|branch| RepoView::new(branch, HashMap::new()));
+        // The header would otherwise lose the branch until the git read lands.
+        self.repo = branch
+            .filter(|_| self.project() == project)
+            .map(|branch| RepoView::new(branch, HashMap::new()));
         self.restore_folds(cursor.as_deref(), fs);
 
         true
