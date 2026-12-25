@@ -1,6 +1,6 @@
-//! The header: the project and its branch. While the pointer is on it, the tree's toggles take the
-//! branch's place, and the row below says what the hovered one does, or what the header had no
-//! room for.
+//! The header: the project and its branch, over a row that shows where in the project the root is.
+//! While the pointer is on the header, the tree's toggles take the branch's place, and the row below
+//! says what the hovered one does, or what the header had no room for.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -176,15 +176,19 @@ pub(super) fn draw_place(frame: &mut Frame, app: &App, row: Rect) {
     }
 
     let (room, ellipsis) = (usize::from(row.width), app.glyphs().ellipsis);
-    let path =
-        feed::fit_folder(&path, room, ellipsis).unwrap_or_else(|| cut_end(&path, room, ellipsis));
+    let onward = printable(relative(folder, app.root()));
+    let (text, roots_part) = if let Some(text) = feed::fit_folder(&path, room, ellipsis) {
+        let roots_part = text.strip_suffix(&onward).map_or(0, str::len);
+        (text, roots_part)
+    } else {
+        let text = cut_end(&path, room, ellipsis);
+        let kept = text.len().saturating_sub(ellipsis.len());
+        (text, kept.min(path.len() - onward.len()))
+    };
 
-    // The part of `path` that is the root's own, empty where the cut goes past it.
-    let below = printable(relative(folder, app.root()));
-    let above = path.strip_suffix(&below).unwrap_or_default();
-    let quiet = Span::styled(&path[above.len()..], app.shades().ink(Ink::Quiet));
-
-    frame.render_widget(Line::from(vec![Span::raw(above), quiet]), row);
+    let (roots_part, onward) = text.split_at(roots_part);
+    let quiet = Span::styled(onward, app.shades().ink(Ink::Quiet));
+    frame.render_widget(Line::from(vec![Span::raw(roots_part), quiet]), row);
 }
 
 /// The path of `folder` from `above`, empty for `above` itself.
@@ -457,21 +461,51 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_tree_that_starts_inside_the_project_shows_its_path_once_git_is_read() {
-        let fs = nested(test_fs::fixture_fs());
+    /// An app that starts in `crates/core` of the fixture's root.
+    fn started_in_core(fs: &MemFs) -> App {
         let core = Path::new(test_fs::ROOT).join("crates/core");
-        let tree = Tree::new(&core, SortOrder::default(), &fs).unwrap();
+        let tree = Tree::new(&core, SortOrder::default(), fs).unwrap();
         let mut app = app_with_config(tree, "");
-        let read = GitRead {
-            root: core,
-            repo: Some(on_branch_repo("main")),
-        };
+        app.note_project(fs);
+        app
+    }
 
-        flow_for_event(&mut app, AppEvent::GitRead(read), &fs);
+    fn read_git(app: &mut App, repo: Option<Repo>, fs: &MemFs) {
+        let root = app.root().to_path_buf();
+        flow_for_event(app, AppEvent::GitRead(GitRead { root, repo }), fs);
+    }
 
-        assert_eq!(header(&mut app, 40), "agent-filetree git main");
+    #[test]
+    fn a_tree_that_starts_inside_the_project_shows_its_path_before_git_is_read() {
+        let mut app = started_in_core(&nested(test_fs::fixture_fs()));
+
+        assert_eq!(header(&mut app, 40), "agent-filetree");
         assert_eq!(hint(&mut app, 40).trim_end(), "crates/core");
+    }
+
+    #[test]
+    fn a_root_whose_repo_goes_away_is_its_own_project() {
+        let mut fs = nested(test_fs::fixture_fs());
+        let mut app = started_in_core(&fs);
+        read_git(&mut app, Some(on_branch_repo("main")), &fs);
+        assert_eq!(header(&mut app, 40), "agent-filetree git main");
+
+        for folder in Path::new(test_fs::ROOT).ancestors() {
+            fs.links.insert(folder.join(".git"), None);
+        }
+        read_git(&mut app, None, &fs);
+
+        assert_eq!(header(&mut app, 40), "core");
+        assert_eq!(hint(&mut app, 40).trim_end(), "");
+    }
+
+    #[test]
+    fn draws_a_tree_inside_the_project_under_its_path() {
+        let fs = nested(test_fs::fixture_fs());
+        let mut app = started_in_core(&fs);
+        read_git(&mut app, Some(on_branch_repo("main")), &fs);
+
+        insta::assert_snapshot!(render_sized(&mut app, 40, 24).backend());
     }
 
     #[test]
@@ -518,6 +552,34 @@ mod tests {
         let quiet = app.shades().ink(Ink::Quiet);
         assert_eq!([0, 6].map(colour_at), [Color::Reset; 2], "crates/");
         assert_eq!([7, 13].map(colour_at), [quiet; 2], "api/src");
+    }
+
+    #[test]
+    fn the_roots_path_keeps_its_colour_where_the_cursors_folder_is_cut_from_the_right() {
+        let long = "regenerated-snapshots-of-the-header";
+        let crates = Path::new("/w/crates");
+        let mut fs = deep_fs();
+        let files = fs.dirs[Path::new("/w/crates/api/src")].clone();
+        fs.dirs.insert(crates.into(), vec![test_fs::dir(long, 1)]);
+        fs.dirs.insert(crates.join(long), files);
+        for folder in [crates, &crates.join(long)] {
+            fs.links.insert(folder.join(".git"), None);
+        }
+        let tree = Tree::new(crates, SortOrder::default(), &fs).unwrap();
+        let mut app = app_with_config(tree, "");
+        app.note_project(&fs);
+        app.set_shades(&van_helsing_shades());
+        open_every_folder(&mut app, &fs);
+        render_sized(&mut app, 34, 24);
+        press(&mut app, "30j");
+
+        let terminal = render_sized(&mut app, 34, 24);
+
+        assert_eq!(row_text(&terminal, 1), "crates/regenerated-snapshots-of-t~");
+        let colour_at = |x: u16| terminal.backend().buffer()[(x, 1)].fg;
+        let quiet = app.shades().ink(Ink::Quiet);
+        assert_eq!([0, 6].map(colour_at), [Color::Reset; 2], "crates/");
+        assert_eq!([7, 33].map(colour_at), [quiet; 2], "the cut folder");
     }
 
     fn on_branch_repo(name: &str) -> Repo {

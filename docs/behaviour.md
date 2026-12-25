@@ -949,8 +949,8 @@ project:
   `crates/core`, in a pane of any height. Once the row of the cursor's folder scrolls off,
   the path goes on to that folder in a quieter colour.
 
-Paths start at the project's top and are cut from the left to fit. A click on the row does
-nothing.
+Paths start at the project's top and are cut from the left to fit. When not even the last
+name fits, the path is cut from the right instead. A click on the row does nothing.
 
 ## The footer
 

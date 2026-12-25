@@ -54,7 +54,8 @@ and draws each frame.
 - **Finding and naming the project may run on the loop.** `App::note_project` in
   `app/git.rs` looks for a `.git` in the root and each folder above it, then reads the
   project's `.git` file and a `commondir` file, on each re-root and when a read of git
-  first finds a repo. Both files are small.
+  finds that the root's repo has appeared or gone away. Both files are small. `main.rs`
+  also calls it once before the loop starts.
 - **Finding the companion's own checkout may run on the loop.** `checkout_of` in
   `app/rebuild.rs` tries to read one small manifest in each folder above the agent's
   directory, once per press of `R`.

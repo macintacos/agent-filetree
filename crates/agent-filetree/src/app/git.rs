@@ -1,5 +1,5 @@
-//! Git status reads landing in the tree and refreshing a shown diff. Also the `[branch_row]`
-//! section.
+//! Git status reads landing in the tree and refreshing a shown diff. Also finds and names the
+//! project that holds the root, and holds the `[branch_row]` section.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -53,8 +53,8 @@ impl App {
         self.main_checkout.as_deref()
     }
 
-    /// Finds the project that holds the root.
-    pub(super) fn note_project(&mut self, fs: &impl Fs) {
+    /// Finds the project that holds the root. Until its first call, the project is the root itself.
+    pub fn note_project(&mut self, fs: &impl Fs) {
         self.project = project_of(self.root(), fs).to_path_buf();
         self.main_checkout = main_checkout(&self.project, fs);
     }
@@ -91,9 +91,8 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     }
 
     let keep = app.cursor_node();
-    // A re-root has done this already, but not for the root at startup or one that became a repo
-    // since.
-    if app.repo.is_none() {
+    // The root may have become part of a repo since the project was found, or its repo gone away.
+    if app.repo.is_some() != repo.is_some() {
         app.note_project(fs);
     }
     app.repo = repo;

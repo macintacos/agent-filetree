@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use agent_filetree::theme::TREE_ARRIVES;
+use agent_filetree::theme::{Ground, TREE_ARRIVES};
 
 use super::App;
 
@@ -15,7 +15,7 @@ pub(super) struct Arrival {
 
 impl App {
     /// How long the tree has been coming up on a new root; `None` once it is up, and while motion
-    /// is off. The first frame that draws it starts its clock.
+    /// is off or the terminal's colours are unknown. The first frame that draws it starts its clock.
     pub fn time_arrival(&mut self, now: SystemTime) -> Option<Duration> {
         if let Some(arrival) = &mut self.arrival {
             arrival.drawn_at.get_or_insert(now);
@@ -35,6 +35,9 @@ impl App {
         // A clock set back must not leave it half up.
         let age = now.duration_since(drawn_at).ok()?;
 
-        (self.is_shimmer_on() && age < TREE_ARRIVES).then_some(age)
+        let can_fade =
+            self.is_shimmer_on() && self.shades().colour(Ground::Plain, Ground::Plain).is_some();
+
+        (can_fade && age < TREE_ARRIVES).then_some(age)
     }
 }

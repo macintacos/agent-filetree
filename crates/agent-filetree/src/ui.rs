@@ -57,11 +57,13 @@ const TALL: u16 = 24;
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
 /// - The header (the project and its branch, or the toggles under the pointer), the tree (with its
-///   git columns only in a repo and its badge column while a family shows), the activity feed while
-///   it is open, and the footer (the help key and the counts, a notice or the name search, then the
-///   corner). A pane of `TALL` rows sets the header and the feed apart with a blank row each.
-/// - The root's path in its project, on the row under the header, which a shorter pane has only while
-///   the root is not the project's top. The tree comes up a row at a time on each new root.
+///   git columns only in a repo and its badge column while a family shows, and each row a little
+///   after the one above on a new root), the activity feed while it is open, and the footer (the help
+///   key and the counts, a notice or the name search, then the corner). A pane of `TALL` rows sets
+///   the header and the feed apart with a blank row each.
+/// - The root's path in its project, and on to the cursor's folder once that folder's row has
+///   scrolled away, on the row under the header, which a shorter pane has only while the root is not
+///   the project's top.
 /// - A file's peek under its row.
 /// - A page, over everything but the footer, or in a frame beside or below the tree in a pane of
 ///   100 columns, a loaded picture drawn into its body.
@@ -310,7 +312,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
 }
 
 /// Takes the text of the tree in `area` back to where it is `age` after the tree began to come up on
-/// a new root. It stays at rest while the terminal's colours are unknown.
+/// a new root.
 fn raise(buf: &mut Buffer, shades: &Shades, area: Rect, age: Duration) {
     for (row, cells) in (0..).zip(area.rows()) {
         let percent = row_arrived(age, row, area.height);
@@ -320,7 +322,15 @@ fn raise(buf: &mut Buffer, shades: &Shades, area: Rect, age: Duration) {
 
         for at in cells.positions() {
             let cell = &mut buf[at];
-            cell.fg = shades.risen(cell.fg, cell.bg, percent).unwrap_or(cell.fg);
+            // A blank cell shows no text, but a new colour would send it to the terminal again.
+            if cell.symbol() == " " {
+                continue;
+            }
+
+            let Some(colour) = shades.risen(cell.fg, cell.bg, percent) else {
+                return;
+            };
+            cell.fg = colour;
         }
     }
 }
@@ -1924,13 +1934,37 @@ pub(crate) mod tests {
     #[test]
     fn a_new_root_asks_for_frames_only_while_its_tree_comes_up() {
         let after = |waited| test_fs::now() + waited;
-        for (config, animates) in [("", true), ("[shimmer]\nenabled = false", false)] {
+        let known = van_helsing_shades();
+        for (config, shades, animates) in [
+            ("", known, true),
+            ("[shimmer]\nenabled = false", known, false),
+            // The terminal's colours are unknown.
+            ("", Shades::default(), false),
+        ] {
             let mut app = on_a_new_root(config);
+            app.set_shades(&shades);
             render_sized(&mut app, 30, 12);
 
+            let case = format!("{config:?}, animates: {animates}");
             let half_way = theme::TREE_ARRIVES / 2;
-            assert_eq!(app.is_animating(after(half_way)), animates, "{config}");
-            assert!(!app.is_animating(after(theme::TREE_ARRIVES)), "{config}");
+            assert_eq!(app.is_animating(after(half_way)), animates, "{case}");
+            assert!(!app.is_animating(after(theme::TREE_ARRIVES)), "{case}");
+        }
+    }
+
+    /// Terminals are sent every cell that changes between frames.
+    #[test]
+    fn a_new_tree_leaves_its_blank_cells_as_they_are() {
+        let mut app = on_a_new_root("");
+
+        let first = render_after(&mut app, (30, 12), Duration::ZERO);
+        let at_rest = render_after(&mut app, (30, 12), theme::TREE_ARRIVES);
+
+        let cells = |terminal: &Terminal<TestBackend>| terminal.backend().buffer().content.clone();
+        for (first, at_rest) in cells(&first).iter().zip(&cells(&at_rest)) {
+            if at_rest.symbol() == " " {
+                assert_eq!(first, at_rest);
+            }
         }
     }
 

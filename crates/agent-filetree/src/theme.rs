@@ -1077,15 +1077,15 @@ pub fn badge_color(badge: Badge) -> Color {
 /// How long a menu takes to open out of its row.
 pub const MENU_OPENS: Duration = Duration::from_millis(180);
 
-/// How much of its way open a menu has come `age` after it began, in thousandths: fast, then slower,
-/// as `cubic-bezier(0.33, 1, 0.68, 1)` has it. A steeper curve is past half in one frame, which
-/// reads as a jump.
+/// How much of its way open a menu has come `age` after it began, in thousandths.
 #[must_use]
 pub fn menu_opened(age: Duration) -> u64 {
     ease_out(age, MENU_OPENS)
 }
 
-/// How much of its way a motion that takes `takes` has gone at `age`, in thousandths.
+/// How much of its way a motion that takes `takes` has gone at `age`, in thousandths: fast, then
+/// slower, as `cubic-bezier(0.33, 1, 0.68, 1)` has it. A steeper curve is past half in one frame,
+/// which reads as a jump.
 fn ease_out(age: Duration, takes: Duration) -> u64 {
     let spent = age.as_millis() * 1000 / takes.as_millis();
     let left = 1000 - u64::try_from(spent).unwrap_or(1000).min(1000);
@@ -1093,7 +1093,7 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
     1000 - left.pow(3) / 1000_u64.pow(2)
 }
 
-/// How long after the first row of a tree on a new root the last starts to come up.
+/// How long, at most, after the first row of a tree on a new root the last starts to come up.
 const ROWS_SPREAD: Duration = Duration::from_millis(200);
 
 /// How long each row of it takes.
@@ -1105,7 +1105,7 @@ pub const TREE_ARRIVES: Duration = ROWS_SPREAD.saturating_add(ROW_ARRIVES);
 /// How far up each row starts, in percent, so that no name is missing from the first frame.
 const ROW_ARRIVES_FROM: u16 = 25;
 
-/// How far up row `row` of the `rows` a new tree has room for has come at `age`, in percent. Each
+/// How far up row `row` has come `age` after a new tree of `rows` rows first drew, in percent. Each
 /// starts a little after the row above it.
 #[must_use]
 pub fn row_arrived(age: Duration, row: u16, rows: u16) -> u16 {

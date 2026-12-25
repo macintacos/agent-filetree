@@ -247,6 +247,8 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
         .transpose()?;
 
     let mut app = App::new(tree, glyphs, sections);
+    app.note_project(&RealFs);
+
     let result = run_tui(
         cli,
         &mut app,
