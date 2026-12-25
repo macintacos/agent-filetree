@@ -24,7 +24,6 @@ impl App {
         self.arrival_age(now)
     }
 
-    /// Whether the tree is still coming up on a new root.
     pub(super) fn is_arriving(&self, now: SystemTime) -> bool {
         self.arrival_age(now).is_some()
     }
