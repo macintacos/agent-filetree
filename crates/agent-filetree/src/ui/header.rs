@@ -177,16 +177,16 @@ pub(super) fn draw_place(frame: &mut Frame, app: &App, row: Rect) {
 
     let (room, ellipsis) = (usize::from(row.width), app.glyphs().ellipsis);
     let onward = printable(relative(folder, app.root()));
-    let (text, roots_part) = if let Some(text) = feed::fit_folder(&path, room, ellipsis) {
-        let roots_part = text.strip_suffix(&onward).map_or(0, str::len);
-        (text, roots_part)
+    let (text, roots_len) = if let Some(text) = feed::fit_folder(&path, room, ellipsis) {
+        let roots_len = text.strip_suffix(&onward).map_or(0, str::len);
+        (text, roots_len)
     } else {
         let text = cut_end(&path, room, ellipsis);
         let kept = text.len().saturating_sub(ellipsis.len());
         (text, kept.min(path.len() - onward.len()))
     };
 
-    let (roots_part, onward) = text.split_at(roots_part);
+    let (roots_part, onward) = text.split_at(roots_len);
     let quiet = Span::styled(onward, app.shades().ink(Ink::Quiet));
     frame.render_widget(Line::from(vec![Span::raw(roots_part), quiet]), row);
 }

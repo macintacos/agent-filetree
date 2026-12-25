@@ -1110,10 +1110,10 @@ const ROW_ARRIVES_FROM: u16 = 25;
 #[must_use]
 pub fn row_arrived(age: Duration, row: u16, rows: u16) -> u16 {
     let delay = ROWS_SPREAD * u32::from(row) / u32::from(rows.max(1));
-    let way = ease_out(age.saturating_sub(delay), ROW_ARRIVES);
-    let way = u16::try_from(way / 10).unwrap_or(100);
+    let way_in_thousandths = ease_out(age.saturating_sub(delay), ROW_ARRIVES);
+    let way_in_percent = u16::try_from(way_in_thousandths / 10).unwrap_or(100);
 
-    ROW_ARRIVES_FROM + (100 - ROW_ARRIVES_FROM) * way / 100
+    ROW_ARRIVES_FROM + (100 - ROW_ARRIVES_FROM) * way_in_percent / 100
 }
 
 /// The agent is working here now.
