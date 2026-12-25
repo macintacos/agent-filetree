@@ -75,9 +75,9 @@ band bold, and `ground::tint` leaves the weight of the text to the view, as the 
 needs. When the terminal reports no colours, the band is reverse video and a hover is an
 underline.
 
-`ground::draw_ends` runs each ground half a column into the pane's first and last column,
-so that no text touches its edge. The header, the footer, the feed and the lists line up
-with the rows.
+`ground::draw_ends` runs each ground three quarters of a column into the pane's first and
+last column, so that no text touches its edge. The header, the footer, the feed and the
+lists line up with the rows.
 
 A ground has slightly round corners where the terminal shows pictures (Kitty graphics),
 and square ones elsewhere. `corners.rs` lays a small picture over the cell of each. To
@@ -91,6 +91,14 @@ round a new ground:
 
 A diff's tinted lines, and the small controls in a header, a footer or a frame's title,
 stay square.
+
+Where its corners are round, a ground also has a little room above and below its text.
+`ground::spread` draws each ground in `App::rounded` that has `Sides::Out` on into the
+rows beside it, under their text. `ground::draw_ends` and `ground::round_card` set those
+sides, and a ground you pass to `App::round` yourself sets its own. One with
+`Sides::Flush`, such as a menu's picked item, stays in its own row. Two lit rows that
+touch have no room between them. An edge whose own row is not lit has none either, such as
+the top of a peek whose file the cursor has left.
 
 ## Touch motion
 
@@ -371,8 +379,8 @@ match is cyan and underlined.
 `ui/menu.rs` draws a row's actions with their keys, over the rows below its own, or above
 it where there is no room below. The row and the menu share one outline, so they read as
 one card. The row lies on `Open` and the items on the stronger `Menu`. The item `<CR>`
-runs is bold, on a pill of `Picked` half a cell in from each side. The menu grows out of
-its row, and closes at once.
+runs is bold, on a pill of `Picked` three quarters of a cell in from each side. The menu
+grows out of its row, and closes at once.
 
 `Glyphs::menu` is its button, at the right end of the row under the pointer. Lit, it lies
 on the menu's own ground. It takes its two cells from the row's facts, then from the

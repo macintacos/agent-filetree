@@ -469,6 +469,11 @@ impl App {
         &self.rounded
     }
 
+    /// As [`App::rounded`], for `ground::spread` to give each its room.
+    pub fn rounded_mut(&mut self) -> &mut [Rounded] {
+        &mut self.rounded
+    }
+
     /// Forgets the last frame's round grounds, for the next frame to record its own.
     pub fn clear_rounded(&mut self) {
         self.rounded.clear();

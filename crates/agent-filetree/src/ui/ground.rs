@@ -2,7 +2,7 @@
 
 use std::cmp;
 
-use agent_filetree::corners::Rounded;
+use agent_filetree::corners::{Rounded, Sides};
 use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -57,17 +57,46 @@ pub(super) fn round_card(app: &mut App, cells: Rect) {
     app.round(Rounded::rows(cells, Ground::Plain));
 }
 
+/// Runs each round ground on a little into the rows above and below it, for room around its text.
+/// Where a row there is lit too, the two meet instead. Call it once every view has drawn, because it
+/// reads what they drew.
+pub(super) fn spread(buf: &Buffer, app: &mut App) {
+    let shades = app.shades();
+    for ground in app.rounded_mut() {
+        if ground.sides == Sides::Flush || ground.cells.is_empty() {
+            continue;
+        }
+        let row = |y| Rect {
+            y,
+            height: 1,
+            ..ground.cells
+        };
+        let layers_into = |beside: u16, own: u16| {
+            let is_lit = |(step, _): (Ground, Ground)| step != Ground::Plain;
+            let is_free = buf.area.contains(row(beside).as_position())
+                && !layers_at_ends(buf, row(beside), &shades)
+                    .into_iter()
+                    .any(is_lit);
+            is_free
+                .then(|| layers_of_row(buf, row(own), &shades))
+                .filter(|&layers| is_lit(layers))
+        };
+
+        let (first, last) = (ground.cells.y, ground.cells.bottom() - 1);
+        let above = first
+            .checked_sub(1)
+            .and_then(|above| layers_into(above, first));
+        let below = layers_into(last + 1, last);
+        (ground.above, ground.below) = (above, below);
+    }
+}
+
 /// Each run of rows in `text` that are lit alike, over the page or a diff's tint.
 fn lit_runs(buf: &Buffer, text: Rect, shades: &Shades) -> Vec<Rounded> {
     let rows: Vec<(Rect, (Ground, Ground))> = text
         .rows()
         .filter(|row| !row.is_empty())
-        .map(|row| {
-            let [start, end] = layers_at_ends(buf, row, shades);
-            // A control pressed at one end is a step above its row.
-            let lower = cmp::min_by_key(start, end, |(step, tint)| (step.layers(), tint.layers()));
-            (row, lower)
-        })
+        .map(|row| (row, layers_of_row(buf, row, shades)))
         .collect();
 
     rows.chunk_by(|(_, layers), (_, next)| layers == next)
@@ -78,6 +107,13 @@ fn lit_runs(buf: &Buffer, text: Rect, shades: &Shades) -> Vec<Rounded> {
             Rounded::rows(Rect { height, ..first }, tint)
         })
         .collect()
+}
+
+/// The step and the tint that `row` lies on. A control pressed at one end is a step above it.
+fn layers_of_row(buf: &Buffer, row: Rect, shades: &Shades) -> (Ground, Ground) {
+    let [start, end] = layers_at_ends(buf, row, shades);
+
+    cmp::min_by_key(start, end, |(step, tint)| (step.layers(), tint.layers()))
 }
 
 /// The step and the tint that `row` lies on at each end, read past a light over its text.
@@ -91,15 +127,18 @@ fn layers_at_ends(buf: &Buffer, row: Rect, shades: &Shades) -> [(Ground, Ground)
     [start, end].map(Option::unwrap_or_default)
 }
 
-/// Ends the ground of each row in `text` in the blank cells beside it: half a cell past the text,
-/// or a whole one where `glyphs` has no half, so text at a row's edge never touches the ground's.
+/// Ends the ground of each row in `text` in the blank cells beside it: three quarters of a cell
+/// past the text, or a whole one where `glyphs` has no such block, so text at a row's edge never
+/// touches the ground's.
 fn end_rows(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &Glyphs) {
     for row in text.rows().filter(|row| !row.is_empty()) {
         let [start, end] = layers_at_ends(buf, row, shades);
         let last = row.right() - 1;
-        for (edge, margin, half, (step, tint)) in [
-            (row.x, row.x.checked_sub(1), glyphs.ground_start, start),
-            (last, last.checked_add(1), glyphs.ground_end, end),
+        let (before, after) = (row.x.checked_sub(1), last.checked_add(1));
+        let (blank, filled) = (Modifier::REVERSED, Modifier::empty());
+        for (edge, margin, (part, modifier), (step, tint)) in [
+            (row.x, before, (glyphs.ground_start, blank), start),
+            (last, after, (glyphs.ground_end, filled), end),
         ] {
             let reversed = buf[(edge, row.y)].modifier & Modifier::REVERSED;
             let Some(margin) = margin.and_then(|x| buf.cell_mut((x, row.y))) else {
@@ -109,11 +148,11 @@ fn end_rows(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &Glyphs) {
             match shades.colour(step, tint).map(Color::from) {
                 None => margin.modifier = reversed,
                 Some(_) if (step, tint) == (Ground::Plain, Ground::Plain) => {}
-                Some(ground) if half.is_empty() => {
+                Some(ground) if part.is_empty() => {
                     margin.set_bg(ground);
                 }
                 Some(ground) => {
-                    margin.set_symbol(half).set_fg(ground);
+                    margin.set_symbol(part).set_fg(ground).modifier = modifier;
                 }
             }
         }

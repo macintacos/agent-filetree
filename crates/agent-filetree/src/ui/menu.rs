@@ -88,9 +88,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
     if let Some(cells) = picked {
         ground::lay(frame.buffer_mut(), cells, &shades, Ground::Picked);
         app.round(Rounded {
-            cells,
             sides: Sides::Flush,
-            outside: Ground::Menu,
+            ..Rounded::rows(cells, Ground::Menu)
         });
     }
     app.cover_targets(area);
@@ -157,7 +156,8 @@ mod tests {
     use crate::test_fs;
     use crate::ui::tests::{
         app_with_config, app_with_glyphs, click_at, mouse_at, move_to, pill, press, render_after,
-        render_pane, render_pane_after, render_sized, round, row_text, typed, van_helsing_shades,
+        render_pane, render_pane_after, render_sized, round, row_text, shapes, typed,
+        van_helsing_shades,
     };
 
     /// Draws `app` with room for this much text once its menu is open.
@@ -325,11 +325,11 @@ mod tests {
         let right = buffer.area.right() - 1;
 
         let area = |y| {
-            let [start, end] = [(0, ends[0]), (right, ends[1])].map(|(x, half)| {
+            let [start, end] = [(0, ends[0]), (right, ends[1])].map(|(x, part)| {
                 let cell = &buffer[(x, y)];
-                if half.is_empty() {
+                if part.is_empty() {
                     cell.bg
-                } else if cell.symbol() == half {
+                } else if cell.symbol() == part {
                     cell.fg
                 } else {
                     Color::Reset
@@ -411,7 +411,7 @@ mod tests {
                 let mut expected = vec![round(first, first + saturate(rows.len()) - 1)];
                 let picked = rows.iter().position(|&area| area == Area::Picked);
                 expected.extend(picked.map(|row| pill(first + saturate(row))));
-                assert_eq!(app.rounded(), expected, "{keys} after {waited} ms");
+                assert_eq!(shapes(&app), expected, "{keys} after {waited} ms");
             }
         }
     }

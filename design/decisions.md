@@ -6,6 +6,25 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-25: More room around a lit row
+
+- **Asked:** on the ground of the hovered, highlighted or selected row, "increase padding
+  around the row very slightly so that has a tiny bit more room", and "if possible",
+  slightly more line height to make space for it.
+- **Compared:** a thin strip of the ground drawn into the rows beside it, as pictures
+  under their text; a blank row between all rows; and Rex's own line height. Then the
+  strip at two sizes in Rex: a tenth of a cell, and a sixth.
+- **Won:** the strip, a tenth of a cell high, which is 4 pixels where a cell is 38 pixels
+  high. The round corners move out with it. Rows keep their line height.
+- **Why:** a terminal gives every row one height, and a program in it can't change that.
+  Rex has a setting for it, but the setting applies to every pane, the agent's included. A
+  blank row between rows would show half as many files. The maintainer tried a sixth after
+  a tenth, then went back to a tenth. A sixth also reaches behind more of the letters in
+  the rows beside it.
+- **Sides:** three quarters of a column at each end, up from half, after the maintainer
+  asked for "a tiny more padding on the left and right". It leaves about as much room
+  beside the text as above and below it, and takes no more columns.
+
 ## 2026-12-23: A brighter tree, with coloured icons and no lines
 
 - **Asked:** after the overhaul, the maintainer found that "the colors look too dim". They
@@ -106,6 +125,7 @@ Add new entries at the top, dated.
   from samples in their own terminal.
 - **Why:** it costs 2 of 34 columns. Across this repository's 492 names, 9 more lose their
   counts at 34 columns, and no more names are cut.
+- **Superseded:** in its width, by "More room around a lit row", above.
 
 ## 2026-12-23: A faint line beside what each open folder holds
 

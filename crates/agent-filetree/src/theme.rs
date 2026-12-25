@@ -212,10 +212,11 @@ pub struct Glyphs {
     pub outside: &'static str,
     /// An agent that waits for the user.
     pub asks: &'static str,
-    /// The half of a cell that starts a row's ground left of its text; empty where no glyph fills
-    /// half a cell.
+    /// The part of a cell left blank where a row's ground starts, left of its text. Drawn in reverse
+    /// video, because few fonts have the block that fills the rest. Empty where no glyph fills one.
     pub ground_start: &'static str,
-    /// As `ground_start`, for the ground's end right of the text.
+    /// The part of a cell that ends a row's ground, right of its text; empty where no glyph fills
+    /// one.
     pub ground_end: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
     pub rail_start: &'static str,
@@ -377,8 +378,8 @@ static NERD: Glyphs = Glyphs {
     ignored: "",
     outside: "\u{f08e}",      // nf-fa-external_link
     asks: "\u{f0f3}",         // nf-fa-bell
-    ground_start: "\u{2590}", // right half block
-    ground_end: "\u{258c}",   // left half block
+    ground_start: "\u{258e}", // left one quarter block
+    ground_end: "\u{258a}",   // left three quarters block
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
     rail_through: "\u{2502}", // box drawings light vertical
@@ -482,8 +483,8 @@ static PLAIN: Glyphs = Glyphs {
     ignored: "",
     outside: "\u{2197}",      // north east arrow
     asks: "!",                // exclamation mark
-    ground_start: "\u{2590}", // right half block
-    ground_end: "\u{258c}",   // left half block
+    ground_start: "\u{258e}", // left one quarter block
+    ground_end: "\u{258a}",   // left three quarters block
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
     rail_through: "\u{2502}", // box drawings light vertical

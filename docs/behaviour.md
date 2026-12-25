@@ -885,15 +885,22 @@ What the pointer rests on has a faint background, and on the cursor's brighter b
 you press it. A dimmed name, such as an ignored file's, brightens, and a control is bold.
 It stays lit until the pointer moves, you press a key or the pane loses the focus.
 
-The first and the last column of the pane stay free of text. A row's background runs half
-a column into each, so it never ends right at a letter, and all the way in with
-[`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't report
-its colours. A click there counts as one on the row beside it.
+The first and the last column of the pane stay free of text. A row's background runs three
+quarters of a column into each, so it never ends right at a letter, and all the way in
+with [`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't
+report its colours. A click there counts as one on the row beside it.
 
 In a terminal that shows pictures through the Kitty graphics protocol, as Rex does, the
 corners of these backgrounds are slightly round. Marked rows that touch are one shape, and
-so are a row and the menu or the peek it opened. The menu's marked item is round too. The
-corners are square in tmux, and wherever the backgrounds end at a whole column.
+so are a row and the menu or the peek it opened. The menu's marked item is round too.
+
+In such a terminal, each background also reaches a tenth of a row past its own rows, above
+and below, behind the text of the rows beside it. It stops at its own rows where the next
+row has a background too. A peek has no room above it once the cursor has left its file's
+row, and the menu's marked item never reaches past its own row.
+
+In tmux, and wherever the backgrounds end at a whole column, the corners are square and no
+background reaches past its rows.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you
