@@ -91,6 +91,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
             cells,
             sides: Sides::Flush,
             outside: Ground::Menu,
+            above: None,
+            below: None,
         });
     }
     app.cover_targets(area);
@@ -157,7 +159,8 @@ mod tests {
     use crate::test_fs;
     use crate::ui::tests::{
         app_with_config, app_with_glyphs, click_at, mouse_at, move_to, pill, press, render_after,
-        render_pane, render_pane_after, render_sized, round, row_text, typed, van_helsing_shades,
+        render_pane, render_pane_after, render_sized, round, row_text, shapes, typed,
+        van_helsing_shades,
     };
 
     /// Draws `app` with room for this much text once its menu is open.
@@ -411,7 +414,7 @@ mod tests {
                 let mut expected = vec![round(first, first + saturate(rows.len()) - 1)];
                 let picked = rows.iter().position(|&area| area == Area::Picked);
                 expected.extend(picked.map(|row| pill(first + saturate(row))));
-                assert_eq!(app.rounded(), expected, "{keys} after {waited} ms");
+                assert_eq!(shapes(&app), expected, "{keys} after {waited} ms");
             }
         }
     }

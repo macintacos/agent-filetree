@@ -2,6 +2,12 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
+## Unreleased
+
+### Changed
+
+- Gives the background of a marked row, and of the row under the cursor or the pointer, a little more room around the text. The room above and below needs a terminal that shows pictures through the Kitty graphics protocol, such as Rex.
+
 ## 0.0.2
 
 agent-filetree 0.0.2 fixes the Claude Code plugin's hooks, so you can keep them working when the `agent-filetree` on your `PATH` can't run.

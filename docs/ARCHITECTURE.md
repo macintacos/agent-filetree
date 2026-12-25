@@ -490,25 +490,32 @@ alone. When the terminal doesn't report its colours, the cursor row is reverse v
 hovered row is underlined from its icon on. `ui::draw` keeps a margin of one cell,
 `MARGIN`, at each side of the pane and of a framed page's inside, and every view draws in
 what is left. Once a region has drawn its rows, `ground::draw_ends` ends each row's ground
-in the margins, with a half block, or a whole cell in a glyph set that has none.
+in the margins, with a three-quarter block, or a whole cell in a glyph set that has none.
 `Mouse::text_cell` gives a pointer in a margin the cell of text beside it. `draw_ends`
 also gives `App` each run of lit rows as a `Rounded`, and `ground::round_card` makes one
-of a row and what opened from it. After each frame, `event_loop::draw` asks
-`Corners::show`, in `src/corners.rs`, for the Kitty graphics commands that round them, and
-writes those in the frame's own synchronized update, so neither shows without the other.
-Each picture fills one cell and is clear except outside the corner. Its size is given in
-cells, because Rex tells the companion the cell size of one screen only, and another may
-show the same pane with cells of another size. `main.rs` leaves the corners square where
-the terminal takes no Kitty pictures, in tmux, and in a glyph set without half blocks.
-`Ground::Band` means the cursor or a press and `Ground::Hover` the pointer:
-`App::control_ground` picks one for a control, which `ground::lay_control` also makes
-bold. The cursor's ground is the fainter one while the pane is out of focus, and in the
-tree while another region or a palette has the keys (`App::tree_cursor_state`, whose
-`CursorState::ground` gives the ground). A row with its menu open lies on `Ground::Open`,
-the menu on `Ground::Menu` and the item under its cursor on `Ground::Picked`, each a step
-above the last. Their steps are smaller on a light background. The picked item is a
-`Rounded` too, inside the menu's. The tree view, `src/ui/tree_view.rs`, draws only the
-rows on screen, so a large tree scrolls at the same cost as a small one.
+of a row and what opened from it. Once every view has drawn, `ground::spread` gives each
+`Rounded` some room, which is its ground drawn on into the row above it and the row below
+it, unless that row is lit too. An edge whose own row is not lit gets none, such as the
+top of a peek whose file the cursor has left. It skips one with `Sides::Flush`, the menu's
+picked item. After each frame, `event_loop::draw` asks `Corners::show`, in
+`src/corners.rs`, for the Kitty graphics commands that draw the corners and the room, and
+writes those in the frame's own synchronized update, so neither shows without the other. A
+corner's picture fills one cell and is clear except outside the corner. The room is a
+strip along the near edge of the next row, drawn under that row's text. The picture that
+rounds each end of the strip lies over a margin, which holds no text. A picture's size is
+given in cells, because Rex tells the companion the cell size of one screen only, and
+another may show the same pane with cells of another size. `main.rs` makes no `Corners`
+where the terminal takes no Kitty pictures, in tmux, or in a glyph set without half
+blocks, so there the corners are square and a ground ends with its rows. `Ground::Band`
+means the cursor or a press and `Ground::Hover` the pointer: `App::control_ground` picks
+one for a control, which `ground::lay_control` also makes bold. The cursor's ground is the
+fainter one while the pane is out of focus, and in the tree while another region or a
+palette has the keys (`App::tree_cursor_state`, whose `CursorState::ground` gives the
+ground). A row with its menu open lies on `Ground::Open`, the menu on `Ground::Menu` and
+the item under its cursor on `Ground::Picked`, each a step above the last. Their steps are
+smaller on a light background. The picked item is a `Rounded` too, inside the menu's. The
+tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls
+at the same cost as a small one.
 
 The tree view gives a name or a badge a hue only for what the agent did, and an icon the
 colour of what the row is. For each row on screen it gathers a `Subject`, the row with its

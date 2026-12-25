@@ -892,8 +892,15 @@ its colours. A click there counts as one on the row beside it.
 
 In a terminal that shows pictures through the Kitty graphics protocol, as Rex does, the
 corners of these backgrounds are slightly round. Marked rows that touch are one shape, and
-so are a row and the menu or the peek it opened. The menu's marked item is round too. The
-corners are square in tmux, and wherever the backgrounds end at a whole column.
+so are a row and the menu or the peek it opened. The menu's marked item is round too.
+
+In such a terminal, each background also reaches a tenth of a row past its own rows, above
+and below, behind the text of the rows beside it. It stops at its own rows where the next
+row is under the cursor or the pointer, is marked, or is part of an open menu or peek. The
+menu's marked item never reaches past its own row.
+
+In tmux, and wherever the backgrounds end at a whole column, the corners are square and no
+background reaches past its rows.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you

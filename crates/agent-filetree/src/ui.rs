@@ -163,6 +163,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         header::draw_hint(frame, app, below, now);
     }
 
+    ground::spread(frame.buffer_mut(), app);
     match app.colour_output() {
         ColourOutput::Colours => override_slots(frame.buffer_mut(), app.slot_overrides()),
         ColourOutput::None => drop_colours(frame.buffer_mut()),
@@ -1338,9 +1339,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_ground_ends_half_a_cell_past_the_text_at_each_side() {
-        let half = |symbol: &str, colour| (symbol.to_owned(), colour, Color::Reset, false);
-        let blank = half(" ", Color::Reset);
+    fn a_ground_ends_three_quarters_of_a_cell_past_the_text_at_each_side() {
+        let part = |symbol: &str, colour| (symbol.to_owned(), colour, Color::Reset, false);
+        let blank = part(" ", Color::Reset);
         let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         for glyphs in [GlyphSet::Nerd, GlyphSet::Plain] {
             let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
@@ -1350,14 +1351,14 @@ pub(crate) mod tests {
 
             let terminal = render_pane(&mut app, 34, 12);
 
-            assert_eq!(margins(&terminal, 1), [half("▐", band), half("▌", band)]);
+            assert_eq!(margins(&terminal, 1), [part("🮊", band), part("▊", band)]);
             assert_eq!(margins(&terminal, 2), [blank.clone(), blank.clone()]);
-            assert_eq!(margins(&terminal, 3), [half("▐", hover), half("▌", hover)]);
+            assert_eq!(margins(&terminal, 3), [part("🮊", hover), part("▊", hover)]);
         }
     }
 
     #[test]
-    fn a_ground_fills_the_whole_margins_where_no_glyph_is_half_a_cell() {
+    fn a_ground_fills_the_whole_margins_where_no_glyph_fills_a_part_of_one() {
         let mut app = typed("");
         let whole = |colour, is_reversed| (" ".to_owned(), Color::Reset, colour, is_reversed);
 
@@ -1392,9 +1393,9 @@ pub(crate) mod tests {
             pane_mouse_at(&mut app, MouseEventKind::Moved, 33, row);
             let terminal = render_pane(&mut app, 34, 12);
 
-            let edge = ("▌".to_owned(), menu, Color::Reset, false);
+            let edge = ("▊".to_owned(), menu, Color::Reset, false);
             assert_eq!(margins(&terminal, row)[1], edge, "{keys}");
-            assert_eq!(app.rounded().contains(&round(row, row)), is_row_lit);
+            assert_eq!(shapes(&app).contains(&round(row, row)), is_row_lit);
         }
     }
 
@@ -1420,9 +1421,9 @@ pub(crate) mod tests {
         let terminal = render_pane(&mut app, 100, 12);
 
         let buffer = terminal.backend().buffer();
-        let cursor = (0..12).find(|&y| buffer[(0, y)].symbol() == "▐");
+        let cursor = (0..12).find(|&y| buffer[(0, y)].symbol() == "🮊");
         let y = cursor.expect("the cursor's row");
-        assert_eq!(buffer[(39, y)].symbol(), "▌");
+        assert_eq!(buffer[(39, y)].symbol(), "▊");
         assert_eq!(buffer[(40, y)].symbol(), app.glyphs().border.vertical_left);
 
         pane_mouse_at(&mut app, MouseEventKind::Moved, 39, y);
@@ -1442,10 +1443,29 @@ pub(crate) mod tests {
     /// The round ground of a menu's picked item on row `y` of the same pane.
     pub(super) fn pill(y: u16) -> Rounded {
         Rounded {
-            cells: Rect::new(1, y, 32, 1),
             sides: Sides::Flush,
-            outside: Ground::Menu,
+            ..Rounded::rows(Rect::new(1, y, 32, 1), Ground::Menu)
         }
+    }
+
+    /// The round grounds of the last frame, without their room in the rows beside them.
+    pub(super) fn shapes(app: &App) -> Vec<Rounded> {
+        let bare = |ground: &Rounded| Rounded {
+            above: None,
+            below: None,
+            ..*ground
+        };
+        app.rounded().iter().map(bare).collect()
+    }
+
+    /// What each round ground of the last frame draws in above it and below it.
+    fn room(app: &App) -> Vec<[Option<theme::Rgb>; 2]> {
+        let shades = app.shades();
+        let colour = |(step, tint)| shades.colour(step, tint).expect("known colours");
+        app.rounded()
+            .iter()
+            .map(|ground| [ground.above, ground.below].map(|layers| layers.map(colour)))
+            .collect()
     }
 
     /// The fixture app in a pane 34 columns wide, drawn before `keys` and after.
@@ -1461,12 +1481,43 @@ pub(crate) mod tests {
     #[test]
     fn the_cursors_row_and_the_pointers_beside_it_are_round_each_on_its_own() {
         let mut app = drawn("");
-        assert_eq!(app.rounded(), [round(1, 1)]);
+        assert_eq!(shapes(&app), [round(1, 1)]);
 
         pane_mouse_at(&mut app, MouseEventKind::Moved, 20, 2);
         render_pane(&mut app, 34, 16);
 
-        assert_eq!(app.rounded(), [round(1, 1), round(2, 2)]);
+        assert_eq!(shapes(&app), [round(1, 1), round(2, 2)]);
+    }
+
+    #[test]
+    fn a_lit_row_has_room_above_and_below_unless_another_lit_row_is_there() {
+        let mut app = drawn("");
+        let [band, hover] =
+            [Ground::Band, Ground::Hover].map(|ground| app.shades().colour(Ground::Plain, ground));
+        assert_eq!(room(&app), [[band, band]]);
+
+        for (pointed, expected) in [
+            (2, [[band, None], [None, hover]]),
+            (3, [[band, band], [hover, hover]]),
+        ] {
+            pane_mouse_at(&mut app, MouseEventKind::Moved, 20, pointed);
+            render_pane(&mut app, 34, 16);
+            assert_eq!(room(&app), expected, "the pointer on row {pointed}");
+        }
+    }
+
+    #[test]
+    fn an_open_menu_and_its_row_each_have_room_in_their_own_ground() {
+        let mut app = drawn("m");
+        render_pane_after(&mut app, (34, 16), Duration::from_secs(1));
+
+        let [open, menu] =
+            [Ground::Open, Ground::Menu].map(|ground| app.shades().colour(Ground::Plain, ground));
+        assert_eq!(
+            room(&app),
+            [[open, menu], [None, None]],
+            "the card, then the pill"
+        );
     }
 
     #[test]
@@ -1481,7 +1532,7 @@ pub(crate) mod tests {
             })
         {
             let ground = Color::from(shades.colour(Ground::Plain, ground).unwrap());
-            let ends = ["▐", "▌"].map(|half| (half.to_owned(), ground, Color::Reset, false));
+            let ends = ["🮊", "▊"].map(|part| (part.to_owned(), ground, Color::Reset, false));
             let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
             app.set_shades(&shades);
             let touch = Followed::Activity(vec![Activity {
@@ -1516,14 +1567,14 @@ pub(crate) mod tests {
     fn marks_in_a_row_are_one_ground() {
         let app = drawn("vjvjvj");
 
-        assert_eq!(app.rounded(), [round(1, 3), round(4, 4)]);
+        assert_eq!(shapes(&app), [round(1, 3), round(4, 4)]);
     }
 
     #[test]
     fn a_menu_over_marks_leaves_what_shows_of_them_round() {
         let app = drawn("vjvjvj2km");
 
-        assert_eq!(app.rounded(), [round(1, 1), round(2, 3), pill(3)]);
+        assert_eq!(shapes(&app), [round(1, 1), round(2, 3), pill(3)]);
     }
 
     #[test]
@@ -1542,7 +1593,15 @@ pub(crate) mod tests {
 
         render_pane(&mut app, 34, 16);
 
-        assert_eq!(app.rounded(), [round(8, 10)]);
+        assert_eq!(shapes(&app), [round(8, 10)]);
+
+        // Off the file's row, only the peek below it is lit.
+        press(&mut app, "gg");
+        render_pane(&mut app, 34, 16);
+
+        let hover = app.shades().colour(Ground::Plain, Ground::Hover);
+        let card = shapes(&app).iter().position(|shape| *shape == round(8, 10));
+        assert_eq!(room(&app)[card.expect("the card")], [None, hover]);
     }
 
     #[test]
@@ -1563,7 +1622,7 @@ pub(crate) mod tests {
             for cells in app.rounded().iter().map(|ground| ground.cells) {
                 for y in [cells.y, cells.bottom() - 1] {
                     let ends = [cells.x - 1, cells.right()].map(|x| buffer[(x, y)].symbol());
-                    assert_eq!(ends, ["▐", "▌"], "{keys} at {width}: {cells:?}");
+                    assert_eq!(ends, ["🮊", "▊"], "{keys} at {width}: {cells:?}");
                 }
             }
         }
@@ -1583,13 +1642,15 @@ pub(crate) mod tests {
             panic!("{:?}", app.rounded())
         };
         assert_eq!((cursor.cells.height, cursor.outside), (1, Ground::Added));
+        let layers = Some((Ground::Band, Ground::Added));
+        assert_eq!([cursor.above, cursor.below], [layers; 2]);
     }
 
     #[test]
     fn a_palette_covers_the_round_grounds_under_it() {
         let app = drawn("?");
 
-        assert_eq!(app.rounded(), [round(2, 2)], "the sheet's own cursor");
+        assert_eq!(shapes(&app), [round(2, 2)], "the sheet's own cursor");
     }
 
     /// The app on `config` with the `g/` palette full of hits.

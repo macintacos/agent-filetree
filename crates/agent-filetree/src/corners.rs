@@ -1,10 +1,12 @@
-//! Rounds the corners of the grounds the UI draws, where the terminal shows Kitty graphics.
+//! Rounds the corners of the grounds the UI draws, and gives them a little room above and below
+//! their text, where the terminal shows Kitty graphics.
 //!
 //! No glyph has a slightly cut corner, so a picture lies over each cell that holds one: in the
-//! colour that shows outside the corner, and clear everywhere else. It takes no cell and covers no
-//! text.
+//! colour that shows outside the corner, and clear everywhere else. A row is as high as its cells,
+//! so a ground's room is a strip of pictures along the edge of the row beside it, under that row's
+//! text. They take no cell and cover no text.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use base64::Engine;
@@ -17,8 +19,11 @@ use crate::theme::{Ground, Rgb, Shades};
 /// The most bytes of a picture that go in one command, which holds 4096 of base64.
 const CHUNK: usize = 3072;
 
+/// The id of the first picture, well past the small ones other programs pick.
+const FIRST_ID: u32 = 1 << 29;
+
 /// A corner of a ground.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Corner {
     TopLeft,
     TopRight,
@@ -38,9 +43,24 @@ impl Corner {
         matches!(self, Self::TopLeft | Self::BottomLeft)
     }
 
-    const fn is_top(self) -> bool {
-        matches!(self, Self::TopLeft | Self::TopRight)
+    /// Its place in a set of corners.
+    const fn bit(self) -> u8 {
+        1 << self as u8
     }
+
+    const fn edge(self) -> Edge {
+        match self {
+            Self::TopLeft | Self::TopRight => Edge::Top,
+            Self::BottomLeft | Self::BottomRight => Edge::Bottom,
+        }
+    }
+}
+
+/// An edge of a ground along its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Edge {
+    Top,
+    Bottom,
 }
 
 /// Where the left and the right side of a ground lie.
@@ -48,8 +68,8 @@ impl Corner {
 pub enum Sides {
     /// At the edges of its cells.
     Flush,
-    /// Half a cell past them.
-    HalfOut,
+    /// Three quarters of a cell past them.
+    Out,
 }
 
 /// One ground, round at its four corners.
@@ -60,6 +80,10 @@ pub struct Rounded {
     pub sides: Sides,
     /// What it lies on, which shows outside its corners.
     pub outside: Ground,
+    /// The step and the tint it runs on in into the row above; `None` where it ends with its cells.
+    pub above: Option<(Ground, Ground)>,
+    /// As `above`, into the row below.
+    pub below: Option<(Ground, Ground)>,
 }
 
 impl Rounded {
@@ -68,26 +92,44 @@ impl Rounded {
     pub fn rows(cells: Rect, outside: Ground) -> Self {
         Self {
             cells,
-            sides: Sides::HalfOut,
+            sides: Sides::Out,
             outside,
+            above: None,
+            below: None,
         }
     }
 
     /// The column and the row of the cell that `corner` lies in.
     fn cell_of(&self, corner: Corner) -> (u16, u16) {
-        let out = u16::from(self.sides == Sides::HalfOut);
+        let out = u16::from(self.sides == Sides::Out);
         let column = if corner.is_left() {
             self.cells.x.saturating_sub(out)
         } else {
             (self.cells.right() + out).saturating_sub(1)
         };
-        let row = if corner.is_top() {
-            self.cells.y
-        } else {
-            self.cells.bottom().saturating_sub(1)
+        let row = match corner.edge() {
+            Edge::Top => self.cells.y,
+            Edge::Bottom => self.cells.bottom().saturating_sub(1),
         };
 
         (column, row)
+    }
+
+    /// What it runs on in past `edge`, and the cells of the row there.
+    fn room(&self, edge: Edge) -> Option<((Ground, Ground), Rect)> {
+        let (layers, y) = match edge {
+            Edge::Top => (self.above?, self.cells.y.checked_sub(1)?),
+            Edge::Bottom => (self.below?, self.cells.bottom()),
+        };
+
+        Some((
+            layers,
+            Rect {
+                y,
+                height: 1,
+                ..self.cells
+            },
+        ))
     }
 }
 
@@ -96,21 +138,40 @@ impl Rounded {
 pub struct Corners {
     /// The columns, rows, width and height of the window they were sent to.
     window: [u16; 4],
-    sent: BTreeSet<Picture>,
+    /// Each picture's id.
+    sent: BTreeMap<Picture, u32>,
     placed: Placements,
 }
 
-/// The column and the row of the cell that each picture's first placement lies over, and its
-/// second, and on.
-type Placements = BTreeMap<(Picture, u32), (u16, u16)>;
+/// The cells of the row that each picture's first placement lies over, and its second, and on.
+type Placements = BTreeMap<(Picture, u32), Rect>;
 
-/// What covers the corners in one cell.
+/// A picture as high as a cell, in one colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Picture {
-    outside: Rgb,
+    colour: Rgb,
+    shape: Shape,
+}
+
+/// What a picture draws, clear everywhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shape {
+    /// What shows outside the corners in one cell of a ground.
+    Cut(Cut),
+    /// A ground's room between two corners, one pixel wide to stretch over the text there.
+    Strip(Edge),
+    /// The end of that room, round at its corner.
+    End(Corner),
+}
+
+/// The corners in one cell of a ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Cut {
     sides: Sides,
     /// A bit for each [`Corner`] in the cell.
     corners: u8,
+    /// A bit for each of those whose ground has room past it, so that it starts in the next row.
+    roomy: u8,
 }
 
 /// The width and height of a cell in pixels.
@@ -132,16 +193,19 @@ impl Corners {
         };
 
         let wanted = place(rounded, shades);
-        for (&(picture, nth), &spot) in &wanted {
-            if self.sent.insert(picture) {
-                picture.send(cell, &mut out);
-            }
-            if self.placed.get(&(picture, nth)) != Some(&spot) {
-                picture.show(nth, spot, &mut out);
+        for (&(picture, nth), &cells) in &wanted {
+            let next = self.sent.values().max().map_or(FIRST_ID, |last| last + 1);
+            let id = *self.sent.entry(picture).or_insert_with(|| {
+                picture.send(next, cell, &mut out);
+                next
+            });
+            if self.placed.get(&(picture, nth)) != Some(&cells) {
+                picture.show((id, nth), cells, &mut out);
             }
         }
         for (picture, nth) in self.placed.keys().filter(|key| !wanted.contains_key(key)) {
-            let _ = write!(out, "\x1b_Ga=d,d=i,q=2,i={},p={nth}\x1b\\", picture.id());
+            let id = self.sent[picture];
+            let _ = write!(out, "\x1b_Ga=d,d=i,q=2,i={id},p={nth}\x1b\\");
         }
         self.placed = wanted;
 
@@ -155,8 +219,8 @@ impl Corners {
     /// What to write to take every picture back.
     pub fn clear(&mut self) -> String {
         let mut out = String::new();
-        for picture in std::mem::take(&mut self.sent) {
-            let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={}\x1b\\", picture.id());
+        for id in std::mem::take(&mut self.sent).into_values() {
+            let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={id}\x1b\\");
         }
         self.placed.clear();
 
@@ -174,52 +238,85 @@ fn cell_size(window: &WindowSize) -> Option<CellSize> {
     ))
 }
 
-/// Which pictures cut the corners of `rounded`, and where.
+/// Which pictures cut the corners of `rounded` and draw their room, and where.
 fn place(rounded: &[Rounded], shades: &Shades) -> Placements {
-    let mut cells = BTreeMap::new();
+    let mut cuts = BTreeMap::new();
+    let mut pictures = Vec::new();
     for ground in rounded {
         let Some(outside) = shades.colour(Ground::Plain, ground.outside) else {
             continue;
         };
         for corner in Corner::ALL {
-            let picture = cells.entry(ground.cell_of(corner)).or_insert(Picture {
+            let (_, cut) = cuts.entry(ground.cell_of(corner)).or_insert((
                 outside,
-                sides: ground.sides,
-                corners: 0,
-            });
-            picture.corners |= 1 << corner as u8;
+                Cut {
+                    sides: ground.sides,
+                    corners: 0,
+                    roomy: 0,
+                },
+            ));
+            cut.corners |= corner.bit();
+            if ground.room(corner.edge()).is_some() {
+                cut.roomy |= corner.bit();
+            }
+        }
+        pictures.extend(place_room(ground, shades));
+    }
+    let cut = |((column, row), (colour, cut))| {
+        let shape = Shape::Cut(cut);
+        (Picture { colour, shape }, Rect::new(column, row, 1, 1))
+    };
+    pictures.extend(cuts.into_iter().map(cut));
+
+    let mut count = BTreeMap::new();
+    let number = |(picture, cells)| {
+        let nth = count.entry(picture).or_insert(0);
+        *nth += 1;
+        ((picture, *nth), cells)
+    };
+
+    pictures.into_iter().map(number).collect()
+}
+
+/// The pictures of the room `ground` has above it and below, and where they lie.
+fn place_room(ground: &Rounded, shades: &Shades) -> Vec<(Picture, Rect)> {
+    let mut pictures = Vec::new();
+    for edge in [Edge::Top, Edge::Bottom] {
+        let Some(((step, tint), cells)) = ground.room(edge) else {
+            continue;
+        };
+        let Some(colour) = shades.colour(step, tint) else {
+            continue;
+        };
+
+        let shape = Shape::Strip(edge);
+        pictures.push((Picture { colour, shape }, cells));
+        for corner in Corner::ALL.into_iter().filter(|it| it.edge() == edge) {
+            let (column, _) = ground.cell_of(corner);
+            let shape = Shape::End(corner);
+            let cell = Rect::new(column, cells.y, 1, 1);
+            pictures.push((Picture { colour, shape }, cell));
         }
     }
 
-    let mut count = BTreeMap::new();
-    let number = |(cell, picture)| {
-        let nth = count.entry(picture).or_insert(0);
-        *nth += 1;
-        ((picture, *nth), cell)
-    };
-
-    cells.into_iter().map(number).collect()
+    pictures
 }
 
 impl Picture {
-    /// Says what the picture is, so no two share one, with a bit set that keeps it off small ids.
-    fn id(self) -> u32 {
-        let [red, green, blue] = self.outside;
-        let outside = u32::from_be_bytes([0, red, green, blue]);
-
-        1 << 29 | outside << 5 | (self.sides as u32) << 4 | u32::from(self.corners)
-    }
-
-    /// Sends a picture the size of `cell`, in RGBA.
-    fn send(self, cell: CellSize, out: &mut String) {
-        let (width, height) = cell;
-        let [red, green, blue] = self.outside;
+    /// Sends the picture as `id`, for a cell of this size, in RGBA.
+    fn send(self, id: u32, cell: CellSize, out: &mut String) {
+        let (cell_width, height) = cell;
+        let width = match self.shape {
+            Shape::Strip(_) => 1,
+            Shape::Cut(_) | Shape::End(_) => cell_width,
+        };
+        let [red, green, blue] = self.colour;
         let pixels: Vec<u8> = (0..width * height)
             .map(|index| self.coverage((index % width, index / width), cell))
             .flat_map(|coverage| [red, green, blue, coverage])
             .collect();
 
-        let mut keys = format!("a=t,q=2,f=32,s={width},v={height},i={}", self.id());
+        let mut keys = format!("a=t,q=2,f=32,s={width},v={height},i={id}");
         let mut chunks = pixels.chunks(CHUNK).peekable();
         while let Some(chunk) = chunks.next() {
             let more = u8::from(chunks.peek().is_some());
@@ -229,35 +326,45 @@ impl Picture {
         }
     }
 
-    /// Shows the picture over the text of the cell at `column` and `row`, moving its `nth`
-    /// placement if it has one. Stretched over the cell, it stays in place on any other screen that
-    /// shows the same terminal with cells of another size, which the companion is never told.
-    fn show(self, nth: u32, (column, row): (u16, u16), out: &mut String) {
-        let (row, column, id) = (row + 1, column + 1, self.id());
+    /// Shows the picture sent as `id` over `cells` of one row, moving its `nth` placement if it has
+    /// one: under the text where there may be some, and over the block that ends a ground.
+    /// Stretched over the cells, it stays in place on any other screen that shows the same terminal
+    /// with cells of another size, which the companion is never told.
+    fn show(self, (id, nth): (u32, u32), cells: Rect, out: &mut String) {
+        let (row, column, columns) = (cells.y + 1, cells.x + 1, cells.width);
+        let z = match self.shape {
+            Shape::Strip(_) => -1,
+            Shape::Cut(_) | Shape::End(_) => 1,
+        };
         let _ = write!(
             out,
-            "\x1b[{row};{column}H\x1b_Ga=p,q=2,i={id},p={nth},z=1,C=1,c=1,r=1\x1b\\"
+            "\x1b[{row};{column}H\x1b_Ga=p,q=2,i={id},p={nth},z={z},C=1,c={columns},r=1\x1b\\"
         );
     }
 
-    /// How much of the pixel at `x` and `y` in a cell of `width` by `height` lies outside a corner,
-    /// from 0 to 255. A corner's radius is a quarter of the cell's height, so the end of a row stays
-    /// straight between its two, and at most the half cell a ground may have.
+    /// How opaque the pixel at `x` and `y` is in a cell of `width` by `height`, from 0 to 255. A
+    /// corner's radius is a quarter of the cell's height, so the end of a row stays straight between
+    /// its two, and at most half the cell's width.
     fn coverage(self, (x, y): (u32, u32), (width, height): CellSize) -> u8 {
         let half = width.div_ceil(2);
         let radius = ((height + 2) / 4).min(half);
-        let room = match self.sides {
-            Sides::Flush => width,
-            Sides::HalfOut => half,
-        };
+        let room = room(height);
 
-        let cut = |corner: Corner| {
-            let across = if corner.is_left() {
-                (x + room).checked_sub(width)?
-            } else {
-                room.checked_sub(x + 1)?
+        // How far the pixel lies in from a ground's side and from the edge of its cell.
+        let across = |corner: Corner, sides: Sides| {
+            let from_side = if corner.is_left() { x } else { width - 1 - x };
+            let covered = match sides {
+                Sides::Flush => width,
+                Sides::Out => (3 * width + 2) / 4,
             };
-            let down = if corner.is_top() { y } else { height - 1 - y };
+            (from_side + covered).checked_sub(width)
+        };
+        let from_edge = |edge: Edge| match edge {
+            Edge::Top => y,
+            Edge::Bottom => height - 1 - y,
+        };
+        let into_room = |edge: Edge| (from_edge(edge) + room).checked_sub(height);
+        let outside = |across: u32, down: u32| {
             Some(outside_disc(
                 (radius - 1).checked_sub(across)?,
                 (radius - 1).checked_sub(down)?,
@@ -265,13 +372,29 @@ impl Picture {
             ))
         };
 
-        Corner::ALL
-            .into_iter()
-            .filter(|&corner| self.corners & 1 << corner as u8 != 0)
-            .filter_map(cut)
-            .max()
-            .unwrap_or_default()
+        let coverage = match self.shape {
+            Shape::Cut(cut) => Corner::ALL
+                .into_iter()
+                .filter(|corner| cut.corners & corner.bit() != 0)
+                .filter_map(|corner| {
+                    let is_roomy = cut.roomy & corner.bit() != 0;
+                    let past = if is_roomy { room } else { 0 };
+                    outside(across(corner, cut.sides)?, from_edge(corner.edge()) + past)
+                })
+                .max(),
+            Shape::Strip(edge) => into_room(edge).map(|_| u8::MAX),
+            Shape::End(corner) => across(corner, Sides::Out)
+                .zip(into_room(corner.edge()))
+                .map(|(across, down)| u8::MAX - outside(across, down).unwrap_or_default()),
+        };
+        coverage.unwrap_or_default()
     }
+}
+
+/// How much room a ground has past its rows, in pixels, where a cell is `height` high: enough to
+/// set it off its text, and little enough to clear most of the letters beside it.
+const fn room(height: u32) -> u32 {
+    (height + 5) / 10
 }
 
 /// How much of the pixel `x` and `y` from a disc's centre lies outside its `radius`, from 0 to
@@ -305,13 +428,30 @@ mod tests {
         pictures: BTreeMap<u32, (u32, Vec<[u8; 4]>)>,
         /// The id of the picture whose next chunk comes.
         open: Option<u32>,
-        /// The cell each placement of a picture lies over, by the two's ids.
-        placements: BTreeMap<(u32, u32), (u16, u16)>,
+        /// How many pixels wide a cell is.
+        cell_width: u32,
+        /// Where each placement of a picture lies, by the two's ids.
+        placements: BTreeMap<(u32, u32), Placed>,
+    }
+
+    /// The first cell of a placement, how many it is stretched over, and whether text covers it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Placed {
+        cell: (u16, u16),
+        columns: u32,
+        is_under_text: bool,
     }
 
     impl Screen {
-        fn after(written: &str) -> Self {
-            let mut screen = Self::default();
+        fn new(cell: (u16, u16)) -> Self {
+            Self {
+                cell_width: cell.0.into(),
+                ..Self::default()
+            }
+        }
+
+        fn after(written: &str, cell: (u16, u16)) -> Self {
+            let mut screen = Self::new(cell);
             screen.read(written);
             screen
         }
@@ -360,9 +500,13 @@ mod tests {
                 (None, None) => self.add(self.open.unwrap(), payload, number("m")),
                 (Some("p"), None) => {
                     assert!(self.pictures.contains_key(&picture), "{picture} not sent");
-                    assert_eq!((keys["C"], keys["z"]), ("1", "1"));
-                    assert_eq!((keys["c"], keys["r"]), ("1", "1"), "it fills a cell");
-                    self.placements.insert((picture, placement), cursor);
+                    assert_eq!((keys["C"], keys["r"]), ("1", "1"), "it fills a row");
+                    let placed = Placed {
+                        cell: cursor,
+                        columns: number("c"),
+                        is_under_text: keys["z"] == "-1",
+                    };
+                    self.placements.insert((picture, placement), placed);
                 }
                 (Some("d"), Some("i")) => {
                     self.placements.remove(&(picture, placement)).unwrap();
@@ -388,13 +532,22 @@ mod tests {
         /// Every pixel of the window that a picture covers, with its colour and opacity.
         fn covered(&self) -> BTreeMap<(u32, u32), [u8; 4]> {
             let mut covered = BTreeMap::new();
-            for ((picture, _), &(column, row)) in &self.placements {
+            for ((picture, _), placed) in &self.placements {
                 let (width, pixels) = &self.pictures[picture];
                 let height = u32::try_from(pixels.len()).unwrap() / width;
-                for (index, &pixel) in (0..).zip(pixels).filter(|(_, pixel)| pixel[3] > 0) {
-                    let x = u32::from(column) * width + index % width;
-                    let y = u32::from(row) * height + index / width;
-                    covered.insert((x, y), pixel);
+                // A picture one pixel wide is stretched, and any other is as wide as its cell.
+                let (cell, shown) = if *width == 1 {
+                    (self.cell_width, placed.columns * self.cell_width)
+                } else {
+                    (*width, *width)
+                };
+                for (y, x) in (0..height).flat_map(|y| (0..shown).map(move |x| (y, x))) {
+                    let pixel = pixels[(y * width + x % width) as usize];
+                    if pixel[3] > 0 {
+                        let (column, row) = placed.cell;
+                        let at = (u32::from(column) * cell + x, u32::from(row) * height + y);
+                        covered.insert(at, pixel);
+                    }
                 }
             }
             covered
@@ -431,10 +584,23 @@ mod tests {
         Rounded::rows(Rect::new(1, y, 32, 1), Ground::Plain)
     }
 
+    /// The band on row `y`, run on into the rows beside it.
+    fn roomy(y: u16) -> Rounded {
+        let band = Some((Ground::Band, Ground::Plain));
+        Rounded {
+            above: band,
+            below: band,
+            ..row(y)
+        }
+    }
+
     /// What a new window of 34 columns shows of `rounded`.
     fn shown(rounded: &[Rounded], background: Rgb, cell: (u16, u16)) -> Screen {
         let window = window(34, cell);
-        Screen::after(&Corners::default().show(rounded, &shades(background), &window))
+        Screen::after(
+            &Corners::default().show(rounded, &shades(background), &window),
+            cell,
+        )
     }
 
     /// Four corner pixels, given the ground's first and last pixel each way.
@@ -467,14 +633,14 @@ mod tests {
     }
 
     #[test]
-    fn a_rows_ends_are_cut_by_a_quarter_disc_half_a_cell_past_its_text() {
-        // The radius is a quarter of the cell's height, and never more than the half cell.
-        for (cell, half, radius) in [(CELL, 10, 10.0), ((8, 16), 4, 4.0), ((14, 60), 7, 7.0)] {
+    fn a_rows_ends_are_cut_by_a_quarter_disc_three_quarters_of_a_cell_past_its_text() {
+        // The radius is a quarter of the cell's height, and never more than half its width.
+        for (cell, reach, radius) in [(CELL, 14, 10.0), ((8, 16), 6, 4.0), ((14, 60), 11, 7.0)] {
             let screen = shown(&[row(5)], DARK, cell);
 
             let (width, height) = (u32::from(cell.0), u32::from(cell.1));
             let tips = tips(
-                (width - half, 33 * width + half - 1),
+                (width - reach, 33 * width + reach - 1),
                 (5 * height, 6 * height - 1),
             );
             assert_round(&screen, &tips, tips, radius);
@@ -503,9 +669,8 @@ mod tests {
         for cell in [CELL, (8, 16)] {
             let card = Rounded::rows(Rect::new(1, 5, 32, 3), Ground::Plain);
             let pill = Rounded {
-                cells: Rect::new(1, 7, 32, 1),
                 sides: Sides::Flush,
-                outside: Ground::Menu,
+                ..Rounded::rows(Rect::new(1, 7, 32, 1), Ground::Menu)
             };
 
             let [card_alone, pill_alone] =
@@ -518,6 +683,56 @@ mod tests {
     }
 
     #[test]
+    fn a_ground_runs_a_tenth_of_a_row_past_its_own_and_is_round_there() {
+        for (cell, reach, radius, room) in [
+            (CELL, 14, 10.0, 4),
+            ((8, 16), 6, 4.0, 2),
+            ((14, 60), 11, 7.0, 6),
+        ] {
+            let covered = shown(&[roomy(5)], DARK, cell).covered();
+
+            let (width, height) = (u32::from(cell.0), u32::from(cell.1));
+            let (left, right) = (width - reach, 33 * width + reach);
+            let (top, bottom) = (5 * height - room, 6 * height + room);
+            let band = shades(DARK).colour(Ground::Plain, Ground::Band).unwrap();
+            // How much of a pixel the ground fills: its own row, less what is cut from it, and what
+            // is drawn of it past that.
+            let filled = |x: u32, y: u32| {
+                let is_own = (5 * height..6 * height).contains(&y) && (left..right).contains(&x);
+                match covered.get(&(x, y)) {
+                    Some([r, g, b, alpha]) if [*r, *g, *b] == band => f64::from(*alpha) / 255.0,
+                    Some([r, g, b, alpha]) => {
+                        assert_eq!([*r, *g, *b], DARK);
+                        1.0 - f64::from(*alpha) / 255.0
+                    }
+                    None => f64::from(u8::from(is_own)),
+                }
+            };
+
+            for (x, y) in tips((left, right - 1), (top, bottom - 1)) {
+                assert!(filled(x, y) < 0.01, "{x}, {y} of {cell:?}");
+            }
+            let middle = 17 * width;
+            assert_eq!([top - 1, top].map(|y| filled(middle, y)), [0.0, 1.0]);
+            assert_eq!([bottom - 1, bottom].map(|y| filled(middle, y)), [1.0, 0.0]);
+            let area: f64 = (4 * height..7 * height)
+                .flat_map(|y| (0..34 * width).map(move |x| (x, y)))
+                .map(|(x, y)| filled(x, y))
+                .sum();
+            let whole = f64::from((right - left) * (bottom - top));
+            assert!((whole - cut(4.0, radius) - area).abs() < 4.0, "{area}");
+        }
+    }
+
+    #[test]
+    fn a_picture_among_the_names_lies_under_them() {
+        for placed in shown(&[roomy(5)], DARK, CELL).placements.values() {
+            let is_margin = placed.columns == 1 && [0, 33].contains(&placed.cell.0);
+            assert_eq!(placed.is_under_text, !is_margin, "{placed:?}");
+        }
+    }
+
+    #[test]
     fn nothing_is_written_while_the_corners_stay() {
         let mut corners = Corners::default();
         let window = window(34, CELL);
@@ -526,24 +741,26 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_ground_takes_its_corners_along() {
-        let (mut corners, mut screen) = (Corners::default(), Screen::default());
-        let window = window(34, CELL);
-        screen.read(&corners.show(&[row(5), row(9)], &shades(DARK), &window));
+    fn a_moved_ground_takes_its_corners_and_its_room_along() {
+        for row in [row, roomy] {
+            let (mut corners, mut screen) = (Corners::default(), Screen::new(CELL));
+            let window = window(34, CELL);
+            screen.read(&corners.show(&[row(5), row(9)], &shades(DARK), &window));
 
-        let moved = corners.show(&[row(6), row(9)], &shades(DARK), &window);
-        assert!(!moved.contains("a=t"), "the pictures are there: {moved:?}");
-        screen.read(&moved);
+            let moved = corners.show(&[row(6), row(9)], &shades(DARK), &window);
+            assert!(!moved.contains("a=t"), "the pictures are there: {moved:?}");
+            screen.read(&moved);
 
-        let expected = shown(&[row(6), row(9)], DARK, CELL);
-        assert_eq!(screen.covered(), expected.covered());
+            let expected = shown(&[row(6), row(9)], DARK, CELL);
+            assert_eq!(screen.covered(), expected.covered());
+        }
     }
 
     #[test]
     fn a_ground_that_goes_leaves_no_corner_behind() {
-        let (mut corners, mut screen) = (Corners::default(), Screen::default());
+        let (mut corners, mut screen) = (Corners::default(), Screen::new(CELL));
         let window = window(34, CELL);
-        screen.read(&corners.show(&[row(5), row(9)], &shades(DARK), &window));
+        screen.read(&corners.show(&[roomy(5), row(9)], &shades(DARK), &window));
 
         screen.read(&corners.show(&[row(9)], &shades(DARK), &window));
         assert_eq!(screen.covered(), shown(&[row(9)], DARK, CELL).covered());
@@ -554,7 +771,7 @@ mod tests {
 
     #[test]
     fn a_switched_theme_shows_at_once() {
-        let (mut corners, mut screen) = (Corners::default(), Screen::default());
+        let (mut corners, mut screen) = (Corners::default(), Screen::new(CELL));
         let window = window(34, CELL);
         screen.read(&corners.show(&[row(5)], &shades(DARK), &window));
 
@@ -575,7 +792,7 @@ mod tests {
             let (deletes, sends) = written.split_at(written.find("\x1b_Ga=t").unwrap());
             assert_eq!(deletes.matches("d=I").count(), 2, "{deletes:?}");
 
-            let screen = Screen::after(sends);
+            let screen = Screen::after(sends, CELL);
             assert_eq!(screen.covered(), shown(&[row(5)], DARK, CELL).covered());
         }
     }
