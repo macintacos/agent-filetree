@@ -6,9 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook",
-            "onFailure": "block",
-            "timeout": 5
+            "command": "\"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}\" hook || exit 1",
+            "async": true
           }
         ]
       }

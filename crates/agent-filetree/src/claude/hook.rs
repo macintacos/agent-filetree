@@ -1,10 +1,9 @@
-//! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
-//! its gates for a permission decision, and appends the Activity, the turn end a `Stop` or
-//! `UserPromptSubmit` marks, and the files a prompt or the lines a final message names to the
-//! session's file as session lines. `turn` and `text` are the event modules outside the
-//! `MODULES` and `GATES` tables, because a turn end, a prompt and a reply are not Activity.
+//! Maps one Claude Code hook payload to Activity through each event module's handlers, and
+//! appends the Activity, the turn end a `Stop` or `UserPromptSubmit` marks, and the files a
+//! prompt or the lines a final message names to the session's file as session lines. `turn` and
+//! `text` are the event modules outside the `MODULES` table, because a turn end, a prompt and a
+//! reply are not Activity.
 
-mod guard;
 mod text;
 mod tool;
 mod turn;
@@ -15,11 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use agent_filetree_core::{Activity, SessionLine};
 use anyhow::Context;
 use serde::{Deserialize, Deserializer};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Opened, SessionId};
-use crate::git_status::GitRunner;
-use crate::guards::decide::{Decision, Effect};
 use crate::mentions::Unlogged;
 
 /// The fields of a Claude Code hook payload the handlers read; the rest are ignored.
@@ -85,104 +82,36 @@ pub fn activities(payload: &Payload, at: u64) -> Vec<Activity> {
         .collect()
 }
 
-/// What `handle` takes from the world: where to record, `$HOME`, the project directory, the
-/// clock and git.
+/// What `handle` takes from the world: where to record, the project directory and the clock.
 #[derive(Debug, Clone, Copy)]
 pub struct Env<'a> {
     pub state_home: Option<&'a Path>,
-    /// `$HOME`, absolute; expands a Bash word's leading `~/`.
-    pub home: Option<&'a Path>,
-    /// `$CLAUDE_PROJECT_DIR`, absolute; roots the guards in place of the call's `cwd`, which a
-    /// Bash `cd` moves; a prompt's or a reply's relative paths are looked up here after `cwd`.
+    /// `$CLAUDE_PROJECT_DIR`, absolute; a prompt's or a reply's relative paths are looked up
+    /// here after `cwd`.
     pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
-    pub git: GitRunner,
 }
 
-/// One event's gate, registered by the module that owns it: decides a call before it runs.
-/// It may read the file system; its clock, state home, `$HOME`, project directory and git
-/// runner come from [`Env`].
-#[derive(Debug)]
-struct Gate {
-    event: &'static str,
-    decide: fn(&Payload, &Env, u64) -> Option<Verdict>,
-}
-
-/// A gate's decision, and the Activity it adds (a `denied` line on deny).
-#[derive(Debug)]
-struct Verdict {
-    decision: Decision,
-    activities: Vec<Activity>,
-}
-
-/// What `agent-filetree hook` prints on stdout, and the error it reports on stderr.
-#[derive(Debug)]
-pub struct Handled {
-    pub stdout: Option<String>,
-    pub error: Option<anyhow::Error>,
-}
-
-/// Every event module's gates; a module registers by adding its slice here.
-const GATES: &[&[Gate]] = &[guard::GATES];
-
-/// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
-/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks, then the
-/// files a prompt or the lines a final message names) to its session's file under
-/// `env.state_home`, pruning stale files on creating one. The decision is returned even when the
-/// append fails.
-#[must_use]
-pub fn handle(input: &[u8], env: &Env) -> Handled {
-    let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {
-        Ok(payload) => payload,
-        Err(error) => {
-            return Handled {
-                stdout: None,
-                error: Some(error),
-            };
-        }
-    };
+/// Parses `input` as a hook payload and appends its Activity (then the turn end a `Stop` or
+/// `UserPromptSubmit` marks, then the files a prompt or the lines a final message names) to its
+/// session's file under `env.state_home`, pruning stale files on creating one.
+///
+/// # Errors
+///
+/// Fails when `input` is not a hook payload, or its lines cannot be appended or stale files
+/// pruned.
+pub fn handle(input: &[u8], env: &Env) -> anyhow::Result<()> {
+    let payload: Payload = serde_json::from_slice(input).context("reading the hook payload")?;
     let at = epoch_ms(env.now);
 
-    let verdict = GATES
-        .iter()
-        .flat_map(|gates| gates.iter())
-        .filter(|gate| gate.event == payload.hook_event_name)
-        .find_map(|gate| (gate.decide)(&payload, env, at));
-
-    let mut activities = activities(&payload, at);
-    let stdout = verdict.map(|verdict| {
-        activities.extend(verdict.activities);
-        render(&payload.hook_event_name, &verdict.decision)
-    });
-
-    let lines: Vec<SessionLine> = activities
+    let lines: Vec<SessionLine> = activities(&payload, at)
         .into_iter()
         .map(SessionLine::from)
         .chain(turn::line(&payload, at))
         .chain(text::line(&payload, env, at))
         .collect();
 
-    Handled {
-        stdout,
-        error: record(&payload, &lines, env).err(),
-    }
-}
-
-/// Claude Code's `hookSpecificOutput` for `decision`.
-fn render(event: &str, decision: &Decision) -> String {
-    let effect = match decision.effect {
-        Effect::Deny => "deny",
-        Effect::Ask => "ask",
-    };
-
-    json!({
-        "hookSpecificOutput": {
-            "hookEventName": event,
-            "permissionDecision": effect,
-            "permissionDecisionReason": decision.message,
-        }
-    })
-    .to_string()
+    record(&payload, &lines, env)
 }
 
 /// Appends `lines` to the payload's session file; no line writes nothing and needs no state
