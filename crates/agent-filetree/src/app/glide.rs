@@ -21,7 +21,7 @@ pub(super) struct Glide {
     from: Gap,
     clock: FrameClock,
     /// How far from its rest the frame being drawn shows it.
-    left: Gap,
+    to_go: Gap,
 }
 
 /// The rows a view rests on, by node, because rows can come and go above them.
@@ -60,7 +60,7 @@ impl Gap {
 }
 
 impl Glide {
-    fn left_at(&self, now: SystemTime) -> Gap {
+    fn to_go_at(&self, now: SystemTime) -> Gap {
         self.clock
             .age(now, GLIDES)
             .map_or(Gap::default(), |age| self.from.after(theme::glided(age)))
@@ -71,25 +71,25 @@ impl App {
     /// Takes the glide up to `now`, from where the last frame showed the tree when something other
     /// than the wheel has moved it since.
     pub(super) fn glide(&mut self, now: SystemTime) {
-        let left = self.glide.left_at(now);
+        let to_go = self.glide.to_go_at(now);
         if let Some(moved) = self.gap_since_last_frame() {
             let height = self.view.height().get().cast_signed();
             let mut clock = FrameClock::default();
             clock.start(now - HEAD_START);
             self.glide.clock = clock;
             self.glide.from = Gap {
-                scroll: (left.scroll + moved.scroll).clamp(-height, height),
-                cursor: (left.cursor + moved.cursor).clamp(-height, height),
+                scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
+                cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
             };
         }
 
-        self.glide.left = self.glide.left_at(now);
+        self.glide.to_go = self.glide.to_go_at(now);
         self.glide.rest = self.rest();
     }
 
     /// Whether the last frame drew the tree short of its rest, which is what arms the glide tick.
     pub fn is_gliding(&self) -> bool {
-        self.glide.left != Gap::default()
+        self.glide.to_go != Gap::default()
     }
 
     /// Whether something has moved the view since the last frame in a way that glides.
@@ -115,19 +115,19 @@ impl App {
 
     /// The first line the frame being drawn shows.
     pub fn drawn_offset(&self) -> usize {
-        self.offset().saturating_add_signed(self.glide.left.scroll)
+        self.offset().saturating_add_signed(self.glide.to_go.scroll)
     }
 
     /// The row the frame being drawn has the cursor on.
     pub fn drawn_cursor(&self) -> usize {
         let cursor = self.shown_cursor();
-        if self.glide.left == Gap::default() {
+        if self.glide.to_go == Gap::default() {
             return cursor;
         }
 
         let lines = self.tree_lines();
         let line = (lines.line_of(cursor))
-            .saturating_add_signed(self.glide.left.scroll + self.glide.left.cursor);
+            .saturating_add_signed(self.glide.to_go.scroll + self.glide.to_go.cursor);
         lines.row_to(line)
     }
 
@@ -142,24 +142,24 @@ impl App {
         let lines = self.tree_lines();
         let height = self.view.height().get();
 
-        let offset = lines.line_of(self.row_with(rest.top)?) + rest.past_top;
+        let old_offset = lines.line_of(self.row_with(rest.top)?) + rest.past_top;
         let old_cursor = self.row_with(rest.cursor)?;
         let old_line = lines.line_of(old_cursor);
-        let was_on_screen = (offset..offset + height).contains(&old_line);
+        let was_on_screen = (old_offset..old_offset + height).contains(&old_line);
         // Counted in rows, because a peek's lines can lie between the two.
         if was_on_screen && old_cursor.abs_diff(self.shown_cursor()) == 1 {
             return None;
         }
 
-        let was_at = old_line.saturating_sub(offset).min(height - 1);
-        let is_at = line_on_screen(lines, self.shown_cursor(), self.offset());
+        let old_screen_line = old_line.saturating_sub(old_offset).min(height - 1);
+        let new_screen_line = line_on_screen(lines, self.shown_cursor(), self.offset());
         let gap = Gap {
-            scroll: offset.cast_signed() - self.offset().cast_signed(),
+            scroll: old_offset.cast_signed() - self.offset().cast_signed(),
             // An open menu lies beside its row from its first frame.
             cursor: if self.menu.is_some() {
                 0
             } else {
-                was_at.cast_signed() - is_at.cast_signed()
+                old_screen_line.cast_signed() - new_screen_line.cast_signed()
             },
         };
 

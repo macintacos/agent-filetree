@@ -305,12 +305,12 @@ fn flow_for_terminal(app: &mut App, input: Event) -> Flow {
     iter::once(input)
         .chain(click.into_iter().flatten().map(Event::Mouse))
         .fold(Flow::Continue, |flow, input| {
-            flow.max(flow_for_noted(app, input, now))
+            flow.max(flow_after_noting(app, input, now))
         })
 }
 
 /// Notes `input`, then does what it asks.
-fn flow_for_noted(app: &mut App, input: Event, now: SystemTime) -> Flow {
+fn flow_after_noting(app: &mut App, input: Event, now: SystemTime) -> Flow {
     let noted = app.note_input(&input, now);
     let flow = match input {
         Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),

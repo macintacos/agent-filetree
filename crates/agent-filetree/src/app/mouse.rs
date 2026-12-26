@@ -496,12 +496,12 @@ impl App {
     /// The index of the row whose menu a button opens, if any: the one under the pointer, or after
     /// a finger, which rests on none, the cursor's.
     pub(super) fn menu_button_row(&self) -> Option<usize> {
-        let cursor = || {
+        let cursor_after_finger = || {
             let is_offered = self.is_by_finger() && !self.is_palette_open();
             (is_offered && !self.rows.is_empty()).then(|| self.cursor())
         };
 
-        self.hovered_row().or_else(cursor)
+        self.hovered_row().or_else(cursor_after_finger)
     }
 
     /// Whether the last press, turn of the wheel or move was a finger's.
@@ -1008,8 +1008,8 @@ impl App {
     /// Whether a tap on the menu button is the second of a pair, whose first landed at the row's
     /// end and put the button there.
     fn is_mid_double_tap(&self, now: SystemTime) -> bool {
-        let button = self.mouse.pointer.and_then(|at| self.mouse.target_at(at));
-        let (Some(last), Some((_, button))) = (&self.mouse.last_click, button) else {
+        let tapped = self.mouse.pointer.and_then(|at| self.mouse.target_at(at));
+        let (Some(last), Some((_, button))) = (&self.mouse.last_click, tapped) else {
             return false;
         };
         let is_at_button = (button.left()..button.right()).contains(&last.cell.x);
