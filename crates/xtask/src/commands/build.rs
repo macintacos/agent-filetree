@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use crate::step::{self, Step};
 
-/// Each plugin's directory under `root` and the config it belongs in.
+/// The reporter's directory under `root` and the config it belongs in.
 #[must_use]
 fn plugin_directories(root: &Path) -> String {
     let root = root.display();

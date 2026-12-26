@@ -82,7 +82,7 @@ pub fn activities(payload: &Payload, at: u64) -> Vec<Activity> {
         .collect()
 }
 
-/// What `handle` takes from the world: where to record, the project directory and the clock.
+/// What `handle` takes from the world.
 #[derive(Debug, Clone, Copy)]
 pub struct Env<'a> {
     pub state_home: Option<&'a Path>,

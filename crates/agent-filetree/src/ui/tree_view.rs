@@ -92,7 +92,7 @@ pub struct TreeView<'a> {
     /// The shown family's touches by absolute path, less those of calls `[activity] kinds` hides;
     /// `None` while no family shows.
     pub touches: Option<ShownTouches<'a>>,
-    /// Whether a touched row shimmers. Without it nothing moves.
+    /// Whether a touched row shimmers.
     pub shimmers: bool,
     /// How long each row of a commit waits for its light.
     pub cascades: &'a Cascades,
