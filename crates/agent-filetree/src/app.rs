@@ -13,7 +13,6 @@ mod folds;
 mod follow;
 mod git;
 mod grep;
-mod guard;
 pub(crate) mod hands;
 mod help;
 mod hidden;
@@ -87,7 +86,6 @@ use agent_filetree::corners::Rounded;
 use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
-use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::launch::{Launch, Os};
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
@@ -206,10 +204,6 @@ pub struct App {
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
-    guards: Result<Guards, GuardError>,
-    /// The tree root to open guards for next.
-    guards_request: Option<PathBuf>,
-    guard_toggle: Option<GuardToggle>,
     // ponytail: the count is what this companion attached; an entry from an earlier run or
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
@@ -325,7 +319,6 @@ impl App {
         let width = Arc::default();
         Self {
             rows: tree.visible_rows(),
-            guards_request: Some(tree.root().to_path_buf()),
             project: tree.root().to_path_buf(),
             tree,
             view: view::View::new(),
@@ -375,8 +368,6 @@ impl App {
             arrival: None,
             context_job: None,
             paste: None,
-            guards: Err(GuardError::Unavailable),
-            guard_toggle: None,
             attached_by_session: HashMap::new(),
             details_shown: false,
             quit_by_user: false,
@@ -737,7 +728,6 @@ impl App {
             .or_else(|| feed::perform(self, action, count))
             .or_else(|| context::perform(self, action))
             .or_else(|| insert_path::perform(self, action))
-            .or_else(|| guard::perform(self, action))
             .or_else(|| rebuild::perform(self, action, fs))
             .unwrap_or(Flow::Continue)
     }
@@ -902,14 +892,8 @@ pub enum Notice {
     ContextFailed(ContextError),
     /// A path was not added to the agent's prompt.
     PasteFailed(PasteError),
-    /// A toggle guarded or unguarded paths.
-    GuardsChanged(Change),
     /// The agent touched no file the tree has a row for.
     NoAgentFile,
-    /// Nothing picked maps to a guard entry.
-    NothingToGuard,
-    /// Guards could not be changed.
-    GuardFailed(GuardError),
     /// Auto-collapse was turned on (`true`) or off.
     AutoCollapse(bool),
     /// The tree started following the agent's directory (`true`) or stopped.
@@ -1122,7 +1106,6 @@ pub fn actions() -> Vec<&'static Action> {
         feed::ACTIONS,
         context::ACTIONS,
         insert_path::ACTIONS,
-        guard::ACTIONS,
         rebuild::ACTIONS,
         ACTIONS,
     ]
@@ -1964,12 +1947,6 @@ mod tests {
             r#"Redraw agent-filetree cursor=0 .git offset=0 rows=17 paste="\u{1b}[200~ @/work/agent-filetree/.git \u{1b}[201~""#,
         ),
         (
-            "toggle_guard",
-            "",
-            "x",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=GuardFailed(Unavailable)",
-        ),
-        (
             "rebuild",
             "",
             "R",
@@ -2151,7 +2128,7 @@ mod tests {
 
     #[test]
     fn a_remapped_quit_key_quits_and_the_old_one_does_not() {
-        let mut app = app_with_config("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
+        let mut app = app_with_config("[keymap]\nquit = [\"x\"]\n");
 
         assert_eq!(
             flow_for_input(

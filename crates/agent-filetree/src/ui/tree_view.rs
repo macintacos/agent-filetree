@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::git_status::LineCounts;
-use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use agent_filetree::tree::{
@@ -90,8 +89,6 @@ pub struct TreeView<'a> {
     pub says_age: bool,
     /// Flags the line count of a file with more lines; `None` flags none.
     pub long_file_lines: Option<NonZeroU64>,
-    /// Locks the guarded rows; `None` draws no locks.
-    pub guards: Option<&'a Guards>,
     /// The shown family's touches by absolute path, less those of calls `[activity] kinds` hides;
     /// `None` while no family shows.
     pub touches: Option<ShownTouches<'a>>,
@@ -200,7 +197,6 @@ struct Subject<'a> {
     menu_button: Option<MenuButton>,
     is_marked: bool,
     file: Option<FileBadge>,
-    coverage: Coverage,
 }
 
 /// Whether the user is on a row, and how.
@@ -285,9 +281,6 @@ impl<'a> TreeView<'a> {
         } else {
             Pointed::No
         };
-        let coverage = self
-            .guards
-            .map_or(Coverage::Unguarded, |guards| guards.coverage(&path));
 
         Subject {
             row,
@@ -298,7 +291,6 @@ impl<'a> TreeView<'a> {
                 .and_then(|(row, button)| (row == index).then_some(button)),
             is_marked: self.marks.contains(&path),
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
-            coverage,
             path,
         }
     }
@@ -515,7 +507,6 @@ impl<'a> TreeView<'a> {
             subject
                 .is_marked
                 .then(|| Span::styled(self.glyphs.check, Color::Reset)),
-            self.lock(subject),
             self.folder_badge(subject)
                 .map(|badge| Span::styled(self.glyphs.badge(badge), theme::badge_color(badge))),
         ]
@@ -551,19 +542,6 @@ impl<'a> TreeView<'a> {
         };
 
         Style::new().fg(self.shades.ink(ink))
-    }
-
-    /// The lock of a row that carries a guard, and of one a folder's guard covers while it is
-    /// pointed at.
-    fn lock(&self, subject: &Subject<'_>) -> Option<Span<'static>> {
-        let colour = match subject.coverage {
-            Coverage::Unguarded => return None,
-            Coverage::Own => Color::Reset,
-            Coverage::Inherited if subject.pointed == Pointed::No => return None,
-            Coverage::Inherited => self.shades.ink(Ink::Quiet),
-        };
-
-        Some(Span::styled(self.glyphs.lock, colour))
     }
 
     /// A folder's own badge, else what the agent did inside it while it is closed.
@@ -835,11 +813,10 @@ mod tests {
     use std::collections::{HashMap, VecDeque};
 
     use agent_filetree::git_status::{Branch, Head};
-    use agent_filetree::guards::paths::PathCase;
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{ScanDone, SortOrder};
-    use agent_filetree_core::{Activity, FeedLine, GuardPath, Kind as ActivityKind, Phase, Store};
+    use agent_filetree_core::{Activity, FeedLine, Kind as ActivityKind, Phase, Store};
     use agent_filetree_core::{GitAction, WriteKind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::buffer::Cell;
@@ -913,7 +890,6 @@ mod tests {
         touches: BTreeMap<PathBuf, Vec<Touch>>,
         feed: VecDeque<FeedLine>,
         repo: RepoView,
-        guards: Guards,
         marks: Marks,
         cascades: Cascades,
     }
@@ -947,13 +923,6 @@ mod tests {
                 touches: BTreeMap::new(),
                 feed: VecDeque::new(),
                 repo: RepoView::new(branch, HashMap::new()),
-                guards: Guards {
-                    dir: ROOT.into(),
-                    prefix: PathBuf::new(),
-                    file: "/state/g.json".into(),
-                    paths: [].into(),
-                    case: PathCase::Sensitive,
-                },
                 marks: Marks::default(),
                 cascades: Cascades::default(),
                 tree,
@@ -1006,13 +975,6 @@ mod tests {
             self
         }
 
-        fn guarded(mut self, path: &str) -> Self {
-            self.guards
-                .paths
-                .insert(GuardPath::try_from(path.to_owned()).unwrap());
-            self
-        }
-
         /// The scene once `records` have folded into its session.
         fn after(mut self, records: &[Activity]) -> Self {
             let mut store = Store::default();
@@ -1053,7 +1015,6 @@ mod tests {
                 columns: vec![ColumnChoice::Git],
                 says_age: true,
                 long_file_lines: None,
-                guards: Some(&self.guards),
                 touches: Some(ShownTouches {
                     rows: &self.touches,
                     feed: &self.feed,
@@ -1198,8 +1159,7 @@ mod tests {
             .counted("src/auth/session.rs", counts(4, 9))
             .counted("src/auth/token.rs", counts(0, 96))
             .counted("docs", counts(72, 0))
-            .counted("src/main.rs", counts(6, 1))
-            .guarded("Cargo.lock");
+            .counted("src/main.rs", counts(6, 1));
         scene.set_git(&[
             ("target", GitStatus::Ignored),
             (".env", GitStatus::Ignored),
@@ -1538,44 +1498,6 @@ mod tests {
     }
 
     #[test]
-    fn a_guard_locks_the_row_that_carries_it() {
-        let scene = Scene::new().guarded("src").guarded("src/main.rs");
-
-        let drawn = scene.draw(20, |view| view);
-
-        for (path, text) in [
-            ("src", "- src              #"),
-            ("src/main.rs", " . main.rs         #"),
-            ("src/auth/mod.rs", "  . mod.rs"),
-        ] {
-            assert_eq!(drawn.text(path), text);
-        }
-    }
-
-    #[test]
-    fn a_row_a_folders_guard_covers_shows_the_lock_while_pointed_at() {
-        let scene = Scene::new().guarded("src");
-        let row = scene.index("src/auth/mod.rs");
-
-        let hovered = scene.draw(20, |view| TreeView {
-            hovered: Some(row),
-            ..view
-        });
-        let under_cursor = scene.draw(20, |view| TreeView {
-            cursor: row,
-            ..view
-        });
-
-        for drawn in [hovered, under_cursor] {
-            assert_eq!(
-                drawn.text("src/auth/mod.rs"),
-                format!("{:19}#", "  . mod.rs")
-            );
-            assert_eq!(drawn.colour("src/auth/mod.rs", "#"), Color::DarkGray);
-        }
-    }
-
-    #[test]
     fn the_row_pointed_at_says_one_quiet_fact() {
         let mut scene = Scene::new()
             .read("AGENTS.md", THIS_TURN)
@@ -1629,13 +1551,11 @@ mod tests {
     fn a_rows_facts_step_aside_for_its_menus_button() {
         let scene = Scene::new()
             .changed("src/main.rs", Badge::Edited, THIS_TURN)
-            .counted("src/main.rs", counts(6, 1))
-            .guarded("Cargo.lock");
+            .counted("src/main.rs", counts(6, 1));
 
         for (path, text) in [
             ("docs", "+ docs            6d :"),
             ("src/main.rs", " E main.rs     +6 -1 :"),
-            ("Cargo.lock", ". Cargo.lock       # :"),
             (".env", ". .env       ignored :"),
         ] {
             assert_eq!(with_button(&scene, path, 22, MenuButton::Resting), text);
@@ -1644,10 +1564,11 @@ mod tests {
 
     #[test]
     fn a_name_loses_its_middle_to_the_button_once_no_fact_can_give_way() {
-        let scene = Scene::new().guarded("Cargo.lock");
+        let mut scene = Scene::new();
+        scene.set_git(&[("Cargo.lock", GitStatus::Modified)]);
 
         for (path, width, expected) in [
-            ("Cargo.lock", 16, ". Cargo.lock # :"),
+            ("Cargo.lock", 16, ". Cargo.lock M :"),
             ("Cargo.lock", 15, ". Cargo.lock  :"),
             ("Cargo.lock", 14, ". Cargo.lock :"),
             ("Cargo.lock", 13, ". Carg~lock :"),
@@ -1662,7 +1583,7 @@ mod tests {
         }
 
         let at_rest = scene.draw(12, |view| view).text("Cargo.lock");
-        assert_eq!(at_rest, ". Carg~ock #", "a lone fact stays");
+        assert_eq!(at_rest, ". Carg~ock M", "a lone fact stays");
     }
 
     #[test]

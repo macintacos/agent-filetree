@@ -141,7 +141,6 @@ More: [Name search](behaviour.md#name-search) and
 | `a` | send to the agent as context | `send_context` |
 | `gc` | clear the agent's context | `clear_context` |
 | `@` | add the path to the prompt | `insert_path` |
-| `x` | guard or unguard from edits | `toggle_guard` |
 
 Each acts on the marked rows, or on the cursor's row when nothing is marked. More:
 [Marks and what they do](behaviour.md#marks-and-what-they-do).

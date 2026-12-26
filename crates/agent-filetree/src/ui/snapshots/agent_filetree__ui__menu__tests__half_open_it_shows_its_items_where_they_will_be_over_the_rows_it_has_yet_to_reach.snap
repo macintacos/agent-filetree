@@ -12,7 +12,7 @@ expression: terminal.backend()
 "  edit                         e  "
 "  the whole window         space  "
 "  Quick Look                  gq  "
-"  give to the agent            a  "
+"* AGENTS.md                       "
 ". CLAUDE.md                       "
 ". ignored.log                    !"
 ". image.png                       "

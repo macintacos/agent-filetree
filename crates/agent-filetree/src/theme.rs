@@ -200,8 +200,6 @@ pub struct Glyphs {
     pub link_arrow: &'static str,
     /// Marks an instruction file the agent loads.
     pub instruction: &'static str,
-    /// Marks a path guarded from agent edits.
-    pub lock: &'static str,
     /// A row the user marked.
     pub check: &'static str,
     /// Leads a count of deleted lines.
@@ -372,7 +370,6 @@ static NERD: Glyphs = Glyphs {
     symlink: "\u{eaee}",       // nf-cod-file_symlink_file
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{f09d1}",  // nf-md-brain
-    lock: "\u{f023}",          // nf-fa-lock
     check: "\u{f00c}",         // nf-fa-check
     minus: "\u{2212}",         // minus sign
     ignored: "",
@@ -477,7 +474,6 @@ static PLAIN: Glyphs = Glyphs {
     symlink: "\u{21aa}",       // rightwards arrow with hook
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{2726}",   // black four pointed star
-    lock: "\u{26bf}",          // squared key
     check: "\u{2713}",         // check mark
     minus: "\u{2212}",         // minus sign
     ignored: "",
@@ -557,7 +553,6 @@ static TEXT: Glyphs = Glyphs {
     symlink: "@",
     link_arrow: "->",
     instruction: "*",
-    lock: "#",
     check: "*",
     minus: "-",
     ignored: "!",
@@ -1245,7 +1240,6 @@ mod tests {
                 glyphs.folder_open,
                 glyphs.menu,
                 glyphs.check,
-                glyphs.lock,
                 glyphs.minus,
                 glyphs.ellipsis,
             ] {
@@ -1501,7 +1495,6 @@ mod tests {
             glyphs.symlink,
             glyphs.link_arrow,
             glyphs.instruction,
-            glyphs.lock,
             glyphs.outside,
             glyphs.menu,
             glyphs.expand,

@@ -235,9 +235,9 @@ it matches. It gates:
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,
   `crates/agent-filetree/src/launch.rs`, `crates/agent-filetree/src/preview.rs`,
   `crates/agent-filetree/src/tree/filter.rs`. Described in `docs/config.md`
-- the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
-  format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`. Described in
-  `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`, `docs/install.md`
+- the OpenCode plugins, `/filetree`, its keybind and plugin options:
+  `plugins/opencode/*/*.ts`. Described in `docs/reference.md`, `docs/behaviour.md`,
+  `docs/config.md`, `docs/install.md`
 - the Claude Code plugin, `/filetree`, its options, its hooks, its Focus mod and its
   marketplace entry: `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
   `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`.

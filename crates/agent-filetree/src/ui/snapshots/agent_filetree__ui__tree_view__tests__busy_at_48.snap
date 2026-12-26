@@ -12,6 +12,6 @@ expression: screen(&drawn)
 + target                                       !|
 . .env                                         !|
 R AGENTS.md                                     |
-. Cargo.lock                                   #|
+. Cargo.lock                                    |
 C LICENSE                                       |
 @ link -> docs/guide.md                         |

@@ -3,9 +3,9 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use agent_filetree::guards::paths::realpath_deep;
 use agent_filetree::shell::normalize;
 use agent_filetree::tree::Fs;
 use agent_filetree::watch::{common_dir, git_dir};
@@ -215,8 +215,8 @@ impl OutsideWrites {
 }
 
 /// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
-/// can be a file, so any `.git` that resolves marks one. `guards::paths::worktree_root` runs git,
-/// which would block the UI loop this runs on.
+/// can be a file, so any `.git` that resolves marks one. Never asks git, which would block the UI
+/// loop this runs on.
 pub(super) fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
     directory
         .ancestors()
@@ -233,6 +233,18 @@ fn repository_of(directory: &Path, fs: &impl Fs) -> Option<PathBuf> {
 /// The realpath of a path an edit named, its `..`s folded first.
 fn realpath(path: &Path, fs: &impl Fs) -> PathBuf {
     realpath_deep(&normalize(path), |path| fs.canonicalize(path))
+}
+
+/// The realpath of `path`'s deepest existing ancestor, with the missing rest rejoined.
+fn realpath_deep(path: &Path, realpath: impl Fn(&Path) -> io::Result<PathBuf> + Copy) -> PathBuf {
+    if let Ok(real) = realpath(path) {
+        return real;
+    }
+    // ponytail: a dangling symlink is not followed; resolve its target via readlink if that matters.
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => realpath_deep(parent, realpath).join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 impl App {
@@ -258,6 +270,9 @@ impl App {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
     use agent_filetree::follow::Followed;
     use agent_filetree_core::WriteKind;
 
@@ -762,6 +777,66 @@ pub(super) mod tests {
         assert_eq!(
             outside.written("ses_a"),
             ["/elsewhere/c", "/elsewhere/a", "/elsewhere/b"].map(Path::new)
+        );
+    }
+
+    fn tempdir() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = fs::canonicalize(temp.path()).unwrap();
+        (temp, dir)
+    }
+
+    #[test]
+    fn realpath_deep_gives_an_existing_paths_realpath() {
+        let (_temp, dir) = tempdir();
+        fs::create_dir(dir.join("src")).unwrap();
+        assert_eq!(
+            realpath_deep(&dir.join("src"), |path| fs::canonicalize(path)),
+            dir.join("src")
+        );
+    }
+
+    #[test]
+    fn realpath_deep_keeps_a_new_file_under_its_real_parent() {
+        let (_temp, dir) = tempdir();
+        fs::create_dir(dir.join("src")).unwrap();
+        assert_eq!(
+            realpath_deep(&dir.join("src/new.txt"), |path| fs::canonicalize(path)),
+            dir.join("src/new.txt")
+        );
+    }
+
+    #[test]
+    fn realpath_deep_keeps_new_nested_directories() {
+        let (_temp, dir) = tempdir();
+        fs::create_dir(dir.join("src")).unwrap();
+        assert_eq!(
+            realpath_deep(&dir.join("src/a/b/c.txt"), |path| fs::canonicalize(path)),
+            dir.join("src/a/b/c.txt")
+        );
+    }
+
+    #[test]
+    fn realpath_deep_follows_a_symlinked_ancestor_of_a_new_file() {
+        let (_temp, dir) = tempdir();
+        fs::create_dir_all(dir.join("src/secret")).unwrap();
+        symlink(dir.join("src/secret"), dir.join("alias")).unwrap();
+        assert_eq!(
+            realpath_deep(&dir.join("alias/new.txt"), |path| fs::canonicalize(path)),
+            dir.join("src/secret/new.txt")
+        );
+    }
+
+    #[test]
+    fn realpath_deep_resolves_a_symlinked_parent_of_the_root() {
+        let (_temp, dir) = tempdir();
+        fs::create_dir_all(dir.join("real/root")).unwrap();
+        symlink(dir.join("real"), dir.join("link")).unwrap();
+        assert_eq!(
+            realpath_deep(&dir.join("link/root/new.txt"), |path| fs::canonicalize(
+                path
+            )),
+            dir.join("real/root/new.txt")
         );
     }
 }

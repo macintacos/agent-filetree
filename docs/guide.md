@@ -21,7 +21,6 @@ people do with it most. Open the tree and try each step as you read.
 | check its changes before you accept them | [Review what it changed](#review-what-it-changed) |
 | know why a call failed or was denied | [Find out what went wrong](#find-out-what-went-wrong) |
 | point the agent at a file, or see the one it means | [Talk about a file](#talk-about-a-file) |
-| stop the agent editing something | [Keep the agent out of a file](#keep-the-agent-out-of-a-file) |
 | find a file, or text in one | [Find something](#find-something) |
 | change a file yourself | [Edit a file yourself](#edit-a-file-yourself) |
 | get the tree back to the agent | [When the tree is somewhere else](#when-the-tree-is-somewhere-else) |
@@ -183,19 +182,6 @@ It works the other way round too:
   that file when you send it.
 - When the agent answers with lines such as `src/main.rs:12`, press <kbd>gr</kbd> to list
   them and <kbd>Enter</kbd> to open the file there.
-
-## Keep the agent out of a file
-
-1. Put the cursor on a file or a folder and press <kbd>x</kbd>. A lock appears at the end
-   of its row.
-2. When the agent tries to edit it, the guard denies the edit. The row flashes red and
-   ends with `denied`, and the corner names the file.
-3. Press <kbd>x</kbd> on it again to let the agent edit it.
-
-The lock stays when you close the tree or start a new session. In OpenCode it needs the
-guards plugin, which `agent-filetree setup` offers. A guard stops the agent's edit tools
-and asks you about a shell command that names the file, but it
-[can't catch every command](behaviour.md#what-guards-dont-catch).
 
 ## Find something
 

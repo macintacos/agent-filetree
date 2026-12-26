@@ -3,7 +3,6 @@
 
 use std::time::SystemTime;
 
-use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::opencode::ContextError;
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::theme::{self, Ink};
@@ -154,18 +153,13 @@ fn help_key(app: &App) -> Option<String> {
     app.is_key_hint_shown().then(|| key.to_string())
 }
 
-/// The marks, the files sent as context, those written outside the project and the guards,
-/// leaving out those with nothing to count.
+/// The marks, the files sent as context and those written outside the project, leaving out those
+/// with nothing to count.
 fn counts(app: &App, quiet: Style) -> Vec<Span<'static>> {
     let counts = [
         (app.marks().len(), "marked", Style::new()),
         (app.attached_files().unwrap_or(0), "in context", quiet),
         (app.outside_writes(), "outside", quiet),
-        (
-            app.guards().map_or(0, |guards| guards.paths.len()),
-            "guarded",
-            quiet,
-        ),
     ];
 
     counts
@@ -219,10 +213,6 @@ fn say(notice: Notice) -> Said {
 
     match notice {
         Notice::Copied(n) => Said::News(format!("copied {}", paths(n))),
-        Notice::GuardsChanged(Change::Guarded(n)) => Said::News(format!("guarded {}", paths(n))),
-        Notice::GuardsChanged(Change::Unguarded(n)) => {
-            Said::News(format!("unguarded {}", paths(n)))
-        }
         Notice::AutoCollapse(true) => news("auto-collapse on"),
         Notice::AutoCollapse(false) => news("auto-collapse off"),
         Notice::FollowAgent(true) => news("following the agent"),
@@ -243,12 +233,6 @@ fn say(notice: Notice) -> Said {
             PasteError::NotInRex => "@ needs Rex",
             PasteError::UnsafeName => "name isn't safe to send",
             PasteError::NotSent => "Rex couldn't send it",
-        }),
-        Notice::NothingToGuard => trouble("nothing here to guard"),
-        Notice::GuardFailed(error) => trouble(match error {
-            GuardError::Invalid => "guard file is invalid",
-            GuardError::Unavailable => "can't read guards here",
-            GuardError::NotSaved => "guards not saved",
         }),
         Notice::HiddenName => trouble("hidden by its name"),
         Notice::NoAgentPane => trouble("no agent pane to go to"),
@@ -278,11 +262,10 @@ mod tests {
     use std::time::Duration;
 
     use agent_filetree::follow::Followed;
-    use agent_filetree::guards::{Change, GuardError, Guards};
     use agent_filetree::opencode::{ContextDone, ContextError};
     use agent_filetree::pane_paste::PasteError;
     use agent_filetree::theme::Ink;
-    use agent_filetree_core::{Activity, GuardPath, Kind, Phase};
+    use agent_filetree_core::{Activity, Kind, Phase};
     use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::style::Color;
 
@@ -298,17 +281,10 @@ mod tests {
         row_text(&render_sized(app, width, 12), 11)
     }
 
-    /// An app that counts two marks, three files sent as context, one outside edit and one guard.
+    /// An app that counts two marks, three files sent as context and one outside edit.
     fn counting() -> App {
         let fs = test_fs::fixture_fs();
         let mut app = typed("vjv");
-        app.guards_opened(Ok(Guards {
-            dir: PathBuf::from(test_fs::ROOT),
-            prefix: PathBuf::new(),
-            file: PathBuf::from("/state/g.json"),
-            paths: [GuardPath::try_from("README.md".to_owned()).unwrap()].into(),
-            case: agent_filetree::guards::paths::PathCase::Sensitive,
-        }));
         let outside = Activity {
             paths: vec![PathBuf::from("/elsewhere/notes.md")],
             ..test_fs::activity("1", Kind::Write, Phase::Succeeded)
@@ -333,8 +309,8 @@ mod tests {
     fn the_counts_follow_the_help_key_and_drop_whole_from_the_right() {
         let mut app = counting();
         for (width, expected) in [
-            (53, "?  2 marked - 3 in context - 1 outside - 1 guarded  ^"),
-            (52, "?  2 marked - 3 in context - 1 outside             ^"),
+            (41, "?  2 marked - 3 in context - 1 outside  ^"),
+            (40, "?  2 marked - 3 in context             ^"),
             (28, "?  2 marked                ^"),
             (14, "?  2 marked  ^"),
             (13, "?           ^"),
@@ -499,27 +475,6 @@ mod tests {
             (
                 Notice::PasteFailed(PasteError::NotSent),
                 trouble("Rex couldn't send it"),
-            ),
-            (
-                Notice::GuardsChanged(Change::Guarded(1)),
-                news("guarded 1 path"),
-            ),
-            (
-                Notice::GuardsChanged(Change::Unguarded(2)),
-                news("unguarded 2 paths"),
-            ),
-            (Notice::NothingToGuard, trouble("nothing here to guard")),
-            (
-                Notice::GuardFailed(GuardError::Invalid),
-                trouble("guard file is invalid"),
-            ),
-            (
-                Notice::GuardFailed(GuardError::Unavailable),
-                trouble("can't read guards here"),
-            ),
-            (
-                Notice::GuardFailed(GuardError::NotSaved),
-                trouble("guards not saved"),
             ),
             (Notice::AutoCollapse(true), news("auto-collapse on")),
             (Notice::AutoCollapse(false), news("auto-collapse off")),

@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_filetree::guards::Coverage;
 use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::launch::Os;
 use agent_filetree::theme::MENU_OPENS;
@@ -11,7 +10,6 @@ use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::context::SEND_CONTEXT;
-use super::guard::TOGGLE_GUARD;
 use super::insert_path::INSERT_PATH;
 use super::launch::{EDIT, QUICK_LOOK, SHELL};
 use super::look::LOOK;
@@ -280,11 +278,6 @@ impl App {
         } else {
             "the whole window"
         };
-        let guard = if self.are_picked_guarded() {
-            format!("stop guarding{marked}")
-        } else {
-            format!("guard{marked} from edits")
-        };
 
         let is_file = !row.ghost && node.kind() != &Kind::Dir;
         [
@@ -294,7 +287,6 @@ impl App {
             (!row.ghost && self.os == Os::MacOs).then(|| (&QUICK_LOOK, "Quick Look".to_owned())),
             Some((&SEND_CONTEXT, format!("give{marked} to the agent"))),
             Some((&INSERT_PATH, format!("name{marked} in the prompt"))),
-            Some((&TOGGLE_GUARD, guard)),
             Some((&YANK_RELATIVE, copy)),
             Some((&SHELL, "shell here".to_owned())),
         ]
@@ -302,15 +294,6 @@ impl App {
         .flatten()
         .map(|(action, label)| MenuItem { action, label })
         .collect()
-    }
-
-    /// Whether every marked path, or the cursor row's when nothing is marked, has its own guard.
-    fn are_picked_guarded(&self) -> bool {
-        self.guards().is_some_and(|guards| {
-            self.picked_paths()
-                .iter()
-                .all(|path| guards.coverage(path) == Coverage::Own)
-        })
     }
 }
 
@@ -367,7 +350,6 @@ mod tests {
                     "Quick Look",
                     "give to the agent",
                     "name in the prompt",
-                    "guard from edits",
                     "copy path",
                     "shell here",
                 ]
@@ -380,7 +362,6 @@ mod tests {
                     "Quick Look",
                     "give to the agent",
                     "name in the prompt",
-                    "guard from edits",
                     "copy path",
                     "shell here",
                 ],
@@ -392,7 +373,6 @@ mod tests {
                     "Quick Look",
                     "give 2 to the agent",
                     "name 2 in the prompt",
-                    "guard 2 from edits",
                     "copy 2 paths",
                     "shell here",
                 ],
@@ -483,7 +463,7 @@ mod tests {
         let mut app = mouse_app();
         app.set_os(Os::MacOs);
         send(&mut app, MouseEventKind::Down(MouseButton::Right), ROW, 0);
-        app.place_target(Rect::new(0, ITEM.1, 40, 1), Target::Item(6));
+        app.place_target(Rect::new(0, ITEM.1, 40, 1), Target::Item(5));
         app
     }
 
@@ -594,7 +574,7 @@ mod tests {
         let mut app = right_clicked();
 
         send(&mut app, MouseEventKind::Moved, ITEM, 500);
-        assert_eq!(labels(&app)[6], "> shell here");
+        assert_eq!(labels(&app)[5], "> shell here");
         click_at(&mut app, ITEM, 600);
 
         let dir = std::path::Path::new(ROOT).join("crates/core");

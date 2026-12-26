@@ -174,8 +174,7 @@ these:
 - a key binding, a palette (`?`, `g/`, or the jump picker's `zi`, `go` and `gr`), a row's
   menu or the header's toggles
 - a config key or default, or a CLI flag
-- either OpenCode plugin: `/filetree`, its keybind, plugin options or the guard file
-  format
+- the OpenCode plugin: `/filetree`, its keybind or plugin options
 - the Claude Code plugin: `/filetree`, its options, its hooks, its mod or its marketplace
   entry
 - the installer: what `agent-filetree setup` checks, asks and writes

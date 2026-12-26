@@ -321,7 +321,6 @@ impl App {
         self.rows.clear();
         self.repo = None;
         self.request_git();
-        self.guards_request = Some(self.root().to_path_buf());
 
         self.refresh_rows(keep);
         // refresh_rows keeps the old index without a keep; a new root starts at the top.

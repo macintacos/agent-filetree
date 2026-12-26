@@ -250,10 +250,7 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
             sessions_dir: claude::sessions_dir(&state_home),
             pane,
         },
-        Stores {
-            sources,
-            state_home,
-        },
+        sources,
     );
     match &result {
         Ok(()) => tracing::info!("exiting"),
@@ -345,19 +342,7 @@ fn spawn_follower(
     context
 }
 
-/// Where the companion finds recent folders, and the state directory its guard files live
-/// under.
-#[derive(Debug)]
-struct Stores {
-    sources: Sources,
-    state_home: PathBuf,
-}
-
-fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow::Result<()> {
-    let Stores {
-        sources,
-        state_home,
-    } = stores;
+fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -427,7 +412,6 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
             cli.pane.clone(),
             events_tx.clone(),
         ),
-        state_home,
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -844,7 +828,6 @@ mod tests {
         ("gc", "clear_context"),
         ("gr", "references"),
         ("Enter", "open_page"),
-        ("x", "toggle_guard"),
         ("n", "search_next"),
         ("Esc", "clear_marks"),
         ("g/", "grep"),

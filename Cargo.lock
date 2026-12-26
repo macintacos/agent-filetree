@@ -19,7 +19,6 @@ dependencies = [
  "clap",
  "crossterm",
  "futures-util",
- "icu_normalizer",
  "ignore",
  "image",
  "insta",

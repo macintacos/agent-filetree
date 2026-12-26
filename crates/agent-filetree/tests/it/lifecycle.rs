@@ -667,7 +667,7 @@ fn no_color_keeps_the_cursor_row_in_reverse_video() {
 
 #[test]
 fn quits_on_a_remapped_quit_key() {
-    let config_home = config_home("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
+    let config_home = config_home("[keymap]\nquit = [\"x\"]\n");
     let config_home = config_home.path().to_str().unwrap();
 
     assert_quits_and_restores(
