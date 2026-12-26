@@ -125,23 +125,6 @@ pub(super) fn find(view: &[u8], own: &OwnBlock) -> anyhow::Result<Place> {
     })
 }
 
-/// The client that owns `own`, by `view`, the JSON `session.view` answers with; `None` when no
-/// client does.
-///
-/// # Errors
-///
-/// When `view` is not that JSON.
-pub(super) fn owner(view: &[u8], own: &OwnBlock) -> anyhow::Result<Option<String>> {
-    let view: View = serde_json::from_slice(view).context("reading session.view")?;
-    let mut blocks = (view.windows.into_iter().flatten())
-        .flat_map(|window| window.layers.into_iter().flatten())
-        .flat_map(|layer| layer.blocks.into_iter().flatten());
-
-    Ok(blocks
-        .find(|block| own.as_os_str() == block.block_id.as_str())
-        .and_then(|block| block.owner))
-}
-
 #[derive(Debug, Deserialize)]
 struct View {
     session_id: String,
@@ -171,13 +154,6 @@ impl WindowView {
 struct Layer {
     kind: LayerKind,
     layout: Option<Node>,
-    blocks: Option<Vec<Block>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Block {
-    block_id: String,
-    owner: Option<String>,
 }
 
 /// Rex asks its clients to take a kind they don't know as floating.
@@ -256,8 +232,7 @@ pub(super) mod tests {
                         "before": pane("block:agent", 0.0, 0.7),
                         "after": pane("block:tree", 0.7, 0.3),
                     }
-                },
-                "blocks": []
+                }
             }]
         })
     }
@@ -338,22 +313,6 @@ pub(super) mod tests {
         let place = find(&view("window:w", &[window]), &own("block:float")).unwrap();
 
         assert_eq!((place.focus, place.share), (Focus::Own, None));
-    }
-
-    #[test]
-    fn the_owner_is_the_panes_own_and_not_its_neighbours() {
-        let mut window = window("window:w", "block:tree");
-        window["layers"][0]["blocks"] = json!([
-            {"block_id": "block:agent", "owner": "client:mac"},
-            {"block_id": "block:tree", "owner": "client:phone"},
-            {"block_id": "block:other"},
-        ]);
-        let view = view("window:w", &[window]);
-
-        let owner_of = |block| owner(&view, &own(block)).unwrap();
-        assert_eq!(owner_of("block:tree").unwrap(), "client:phone");
-        assert_eq!(owner_of("block:other"), None);
-        assert_eq!(owner_of("block:gone"), None);
     }
 
     #[test]

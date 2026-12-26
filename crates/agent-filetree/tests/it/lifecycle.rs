@@ -953,10 +953,8 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
 #[test]
 fn a_tap_on_a_phone_acts_with_no_input_after_it() {
     let bin = tempfile::tempdir().unwrap();
-    let mut view: serde_json::Value = serde_json::from_str(&rex_view("block:T", None)).unwrap();
-    view["windows"][0]["layers"][0]["blocks"] =
-        serde_json::json!([{"block_id": "block:T", "owner": "client:phone"}]);
-    fs::write(bin.path().join("view"), view.to_string()).unwrap();
+    fs::write(bin.path().join("view"), rex_view("block:T", None)).unwrap();
+    fs::write(bin.path().join("size"), r#"{"owner":"client:phone"}"#).unwrap();
     fs::write(
         bin.path().join("client"),
         r#"{"client":{"info":{"platform":"ios"}}}"#,
@@ -1317,7 +1315,8 @@ fn recording_rex(bin: &Path) -> (String, PathBuf) {
         &format!(
             "case \"$*\" in\n*session.view*) exec cat '{0}/view';;\n\
              *program_status*) exec cat '{0}/status';;\n\
-             *client.inspect*) exec cat '{0}/client';;\nesac\n\
+             *client.inspect*) exec cat '{0}/client';;\n\
+             *' size') exec cat '{0}/size';;\nesac\n\
              for arg in \"$@\"; do echo \"$arg\" >> '{1}'; done",
             bin.display(),
             calls.display()
