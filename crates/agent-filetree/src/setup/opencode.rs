@@ -129,7 +129,7 @@ fn remove_guards(file: &Path, output: &mut dyn Write) -> anyhow::Result<&'static
 pub struct Plugins {
     reporter: Reporter,
     /// The files that list the guards plugin.
-    guards: Vec<PathBuf>,
+    files_listing_guards: Vec<PathBuf>,
 }
 
 /// Finds where the reporter is registered under `config`, or would be, and which files list the
@@ -142,13 +142,13 @@ pub fn read(config: Option<&Path>, version: &str) -> anyhow::Result<Plugins> {
         .and_then(|text| registered(&text))
         .with_context(|| format!("reading {}", cli.display()))?;
 
-    let mut guards = Vec::new();
+    let mut files_listing_guards = Vec::new();
     for file in ["opencode.json", "opencode.jsonc"].map(|name| config.join(name)) {
         let without_guards = read_text(&file)
             .and_then(|text| unregister(&text, GUARDS_DIR))
             .with_context(|| format!("reading {}", file.display()))?;
         if without_guards.is_some() {
-            guards.push(file);
+            files_listing_guards.push(file);
         }
     }
 
@@ -158,7 +158,7 @@ pub fn read(config: Option<&Path>, version: &str) -> anyhow::Result<Plugins> {
             file: cli,
             package,
         },
-        guards,
+        files_listing_guards,
     })
 }
 
@@ -170,7 +170,7 @@ impl Plugins {
         if self.reporter.ask(version, terminal)? {
             accepted.push(Change::Register(self.reporter));
         }
-        for file in self.guards {
+        for file in self.files_listing_guards {
             let question = format!(
                 "Remove the guards plugin, which agent-filetree no longer has, from {}?",
                 file.display()
