@@ -360,8 +360,8 @@ impl App {
         }
     }
 
-    /// The target a press at `at` can reach, if any, and the cells it was drawn in: while a
-    /// palette or the menu is open, only those drawn over the tree.
+    /// The target a press at `at` acts on, if any, and the cells of the one drawn there; while a
+    /// palette or the menu is open, only one drawn over the tree.
     fn reachable_at(&self, at: Position) -> Option<(Target, Rect)> {
         let is_tree_covered = self.is_palette_open();
 

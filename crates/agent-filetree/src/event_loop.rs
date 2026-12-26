@@ -312,7 +312,6 @@ fn flow_for_terminal(app: &mut App, input: Event) -> Flow {
         })
 }
 
-/// Notes `input`, then does what it asks.
 fn flow_after_noting(app: &mut App, input: Event, now: SystemTime) -> Flow {
     let noted = app.note_input(&input, now);
     let flow = match input {
