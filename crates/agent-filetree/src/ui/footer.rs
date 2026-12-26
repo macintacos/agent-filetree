@@ -170,8 +170,8 @@ fn counts(app: &App, quiet: Style) -> Vec<Span<'static>> {
 }
 
 /// How a finger uses the menu it opened, or the quicker ways to open the one that a mouse opened
-/// with its button, without the key where there is none. Each has a shorter form for a pane with no
-/// room for the whole.
+/// with its button. Each has a shorter form for a narrow pane, which the mouse's also takes where
+/// no key opens the menu.
 fn menu_hint(app: &App, width: u16) -> Option<Line<'static>> {
     let (whole, short) = if app.is_menu_by_finger() {
         let whole = "tap to run, tap twice to close".to_owned();

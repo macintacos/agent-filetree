@@ -998,13 +998,12 @@ pub enum Flow {
 }
 
 /// A key press does what a waiting tap asks, clears the hover and the notice, and goes to
-/// `flow_for_key`; losing focus clears
-/// the hover, dims the cursor and hands it back to the agent; gaining it lights the cursor, has
-/// Rex asked what device the pane is on and requests the terminal's colours, once
-/// `App::reread_colours_on_focus` turned that on; a resize redraws, has Rex asked that too, asks
-/// again for a shown diff its pager drew to the old width, and opens or closes the look the new
-/// width is for; anything else, mouse events included (the loop sends those to `flow_for_mouse`),
-/// is ignored.
+/// `flow_for_key`; losing focus clears the hover, dims the cursor and hands it back to the agent;
+/// gaining it lights the cursor, has Rex asked what device the pane is on and requests the
+/// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, has
+/// Rex asked that too, asks again for a shown diff its pager drew to the old width, and opens or
+/// closes the look the new width is for; anything else, mouse events included (the loop sends those
+/// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
