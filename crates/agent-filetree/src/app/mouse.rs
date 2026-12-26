@@ -10,7 +10,7 @@ use agent_filetree::rex::HostMouse;
 use agent_filetree::theme::Ground;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::{Position, Rect, Size};
 
 use super::launch::EDIT;
 use super::menu::Opener;
@@ -252,6 +252,13 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         is_before_focus_loss: false,
     });
     app.note_pointing(event.kind, reported);
+    let is_touch = matches!(
+        event.kind,
+        MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+    );
+    if !is_touch {
+        app.act_on_tap(fs);
+    }
 
     match event.kind {
         MouseEventKind::Moved => {
@@ -363,6 +370,11 @@ impl App {
     /// The target a press at `at` acts on, if any, and the cells of the one drawn there; while a
     /// palette or the menu is open, only one drawn over the tree.
     fn reachable_at(&self, at: Position) -> Option<(Target, Rect)> {
+        if let Some(menu) = self.menu().filter(|_| self.is_by_finger()) {
+            let touched = Rect::from((at, Size::new(1, 1)));
+            return Some((Target::Item(menu.cursor()), touched));
+        }
+
         let is_tree_covered = self.is_palette_open();
 
         self.mouse
@@ -706,7 +718,7 @@ impl App {
             now.duration_since(spent.at)
                 .is_ok_and(|gap| gap <= DOUBLE_CLICK)
         });
-        if is_second_click || self.is_second_tap_on_menu(now) {
+        if is_second_click {
             return Flow::Continue;
         }
         self.mouse.spent = None;
@@ -780,13 +792,11 @@ impl App {
 
         if let Some((target, cells)) = pressed {
             let can_uncover_another = match target {
-                Target::Key(_)
-                | Target::Item(_)
-                | Target::CornerCall(_)
-                | Target::PageHeader
-                | Target::Expander => true,
-                // A finger's second tap there opens the menu.
-                Target::Peek => !self.is_by_finger(),
+                Target::Key(_) | Target::CornerCall(_) | Target::PageHeader | Target::Expander => {
+                    true
+                }
+                // A finger's second tap on these opens or closes the menu.
+                Target::Item(_) | Target::Peek => !self.is_by_finger(),
                 _ => false,
             };
             if can_uncover_another {

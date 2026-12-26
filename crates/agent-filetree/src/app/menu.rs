@@ -178,6 +178,13 @@ impl App {
         Some((row, button))
     }
 
+    /// Whether a finger opened the menu.
+    pub fn is_menu_by_finger(&self) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| menu.opener == Opener::Tap)
+    }
+
     /// Whether to name the quicker ways to open a menu: a mouse opened this one with its button,
     /// and the user has used no other way yet.
     pub fn hints_at_menu_shortcuts(&self) -> bool {
@@ -302,9 +309,11 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, draw_rows, mouse_app, move_to, send, wheel_at};
+    use crate::app::mouse::tests::{
+        after, click_at, draw_rows, mouse_app, move_to, send, wheel_at,
+    };
     use crate::app::tests::{app, feed, is_open, summary};
-    use crate::app::touch::tests::{swipe, tap_at};
+    use crate::app::touch::tests::{double_tap_at, swipe, tap_at};
     use crate::test_fs::{self, ROOT};
 
     /// The open menu's labels, the one under its cursor marked; empty when no menu is open.
@@ -565,25 +574,38 @@ mod tests {
     }
 
     #[test]
-    fn a_double_tap_on_the_button_leaves_the_menu_open_and_runs_no_item() {
-        for second in [BUTTON, ITEM] {
+    fn a_double_tap_on_the_button_opens_the_menu_as_a_tap_does() {
+        let mut app = swiped();
+
+        double_tap_at(&mut app, BUTTON, 0);
+
+        assert!(app.menu().is_some());
+        assert!(is_open(&app, "crates/core"));
+    }
+
+    #[test]
+    fn a_tap_beside_the_menu_runs_the_item_under_its_cursor_too() {
+        for at in [(ITEM.0, 1), (0, 0), (39, 5)] {
             let mut app = tapped_open(1);
 
-            tap_at(&mut app, second, 200);
+            tap_at(&mut app, at, 1_000);
 
-            assert!(app.menu().is_some(), "{second:?}");
-            assert!(is_open(&app, "crates/core"), "{second:?}");
+            assert!(app.menu().is_none(), "{at:?}");
+            assert!(!is_open(&app, "crates/core"), "{at:?}");
         }
     }
 
     #[test]
-    fn a_tap_beside_the_menu_only_closes_it() {
-        let mut app = tapped_open(1);
+    fn a_double_tap_anywhere_closes_the_menu_and_runs_nothing() {
+        for at in [ITEM, (ITEM.0, 1), (0, 0)] {
+            let mut app = tapped_open(1);
 
-        tap_at(&mut app, (ITEM.0, 1), 1_000);
+            double_tap_at(&mut app, at, 1_000);
+            app.finish_tap(after(2_000), &test_fs::fixture_fs());
 
-        assert!(app.menu().is_none());
-        assert!(is_open(&app, "crates/core"));
+            assert!(app.menu().is_none(), "{at:?}");
+            assert!(is_open(&app, "crates/core"), "{at:?}");
+        }
     }
 
     #[test]

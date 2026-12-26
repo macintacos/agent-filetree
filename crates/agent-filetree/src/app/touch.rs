@@ -13,15 +13,15 @@ use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseEventKind};
 use ratatui::layout::Position;
 
-use super::menu::{Menu, Opener};
+use super::menu::Opener;
 use super::mouse::{Scrolled, Target};
 use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow};
 
-/// The longest time between two taps that pairs them. Shorter than two clicks', because a tap can
-/// follow another soon without being its second: one opens a file's peek, and the next its page.
-const DOUBLE_TAP: Duration = Duration::from_millis(350);
+/// How long a tap waits to see whether a second makes it a double tap. A thumb's two came 200 ms
+/// apart, and every single tap acts this much later.
+const DOUBLE_TAP: Duration = Duration::from_millis(250);
 /// How many rows show past the cursor as a finger moves it, so that the user sees what comes.
 const SWIPE_CONTEXT: usize = 3;
 /// How many rows a turn of the wheel scrolls a page, a list or the feed for a finger. Rex on a
@@ -38,7 +38,7 @@ pub(super) struct TouchInput {
     /// What Rex last said the pane is used on.
     device: Device,
     question: DeviceQuestion,
-    last_tap: Option<LastTap>,
+    waiting: Option<WaitingTap>,
 }
 
 /// What a press or a turn of the wheel came from. A finger's comes on a touchscreen with no move to
@@ -61,23 +61,13 @@ enum DeviceQuestion {
     Answered,
 }
 
-/// The last tap of a finger on the tree, which a second within `DOUBLE_TAP` undoes to open the
-/// row's menu.
+/// A finger's tap on the tree or a row's menu, which waits `DOUBLE_TAP` for a second.
 #[derive(Debug)]
-struct LastTap {
-    /// The cursor's row.
+struct WaitingTap {
+    target: Target,
+    /// The cursor's row, which the tap is for.
     path: PathBuf,
-    did: Tapped,
     at: SystemTime,
-}
-
-/// What a tap did, for a second one to undo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tapped {
-    /// Opened or closed the cursor's folder, or its file's peek.
-    FlippedRow,
-    OpenedPage,
-    OpenedMenu,
 }
 
 impl App {
@@ -163,8 +153,8 @@ impl App {
         }
     }
 
-    /// What the user means to press where `target` is: a finger on the tree or a row's menu means
-    /// the row or the item its swipes put the cursor on.
+    /// What the user means to press where `target` is: a finger on the tree means the row its swipes
+    /// put the cursor on.
     pub(super) fn aimed_at(&self, target: Target) -> Target {
         if !self.is_by_finger() {
             return target;
@@ -172,7 +162,6 @@ impl App {
 
         let is_on_another_rows_peek = || self.peek_row().is_some_and(|row| row != self.cursor());
         match target {
-            Target::Item(index) => Target::Item(self.menu().map_or(index, Menu::cursor)),
             Target::Row(_) | Target::Fold(_) => Target::Row(self.cursor()),
             Target::Tree if !self.rows.is_empty() => Target::Row(self.cursor()),
             Target::Peek | Target::Expander if is_on_another_rows_peek() => {
@@ -206,85 +195,91 @@ impl App {
         }
     }
 
-    /// Opens or closes the cursor's row for a tap on it, and opens its menu for the second of a
-    /// pair, undoing the first. A tap on anything else clicks it.
+    /// Has a tap on the tree or a row's menu wait for a second, which opens the menu, or closes it.
+    /// A tap on anything else clicks it.
     pub(super) fn tap(&mut self, target: Target, fs: &impl Fs, now: SystemTime) -> Flow {
-        if let Some(did) = self.take_first_tap(target, now) {
-            self.undo_tap(did, fs);
-            self.open_menu(self.cursor(), Opener::Tap);
+        // The loop may not have got to a tap whose time is up.
+        self.finish_tap(now, fs);
+        if self.touch.waiting.take().is_some() {
+            self.flip_menu();
             return Flow::Redraw;
         }
 
-        let path = self.row_path(self.cursor());
-        let did = match target {
-            Target::Row(_) => {
-                self.give_to_user();
-                self.take_keys_to_tree();
-                self.marks.drop_range();
-                self.view.move_to(self.cursor(), self.tree_lines());
-                self.flip_cursors_row(fs);
-                // A kept peek doesn't fold, so the tap goes on to its page.
-                if self.active_region() == Region::Page {
-                    Tapped::OpenedPage
-                } else {
-                    Tapped::FlippedRow
-                }
-            }
-            Target::Peek => {
-                self.click_target(target, KeyModifiers::NONE, fs, now);
-                Tapped::OpenedPage
-            }
-            Target::MenuButton(row) => {
-                self.give_to_user();
-                self.take_keys_to_tree();
-                self.open_menu(row, Opener::Tap);
-                Tapped::OpenedMenu
-            }
-            _ => return self.click_target(target, KeyModifiers::NONE, fs, now),
-        };
-        self.touch.last_tap = path.map(|path| LastTap { path, did, at: now });
+        let is_on_tree = matches!(
+            target,
+            Target::Row(_) | Target::Peek | Target::MenuButton(_)
+        );
+        if !is_on_tree && self.menu.is_none() {
+            return self.click_target(target, KeyModifiers::NONE, fs, now);
+        }
+
+        if is_on_tree {
+            self.give_to_user();
+            self.take_keys_to_tree();
+            self.view.move_to(self.cursor(), self.tree_lines());
+        }
+        self.touch.waiting = self.row_path(self.cursor()).map(|path| WaitingTap {
+            target,
+            path,
+            at: now,
+        });
 
         Flow::Redraw
     }
 
-    /// Forgets the last tap, and returns what it did when a tap on `target` at `now` is its second.
-    fn take_first_tap(&mut self, target: Target, now: SystemTime) -> Option<Tapped> {
-        let first = self.touch.last_tap.take()?;
-        // What the first tap did can put any of these under the finger.
-        let is_on_its_row = matches!(
-            target,
-            Target::Row(_)
-                | Target::MenuButton(_)
-                | Target::Peek
-                | Target::Expander
-                | Target::Page
-                | Target::PageHeader
-                | Target::PageRow(_)
-        ) && self.row_path(self.cursor()).as_ref() == Some(&first.path);
+    /// How long a tap still waits at `now` for a second, if one does.
+    pub fn next_tap_end(&self, now: SystemTime) -> Option<Duration> {
+        let tap = self.touch.waiting.as_ref()?;
+        let waited = now.duration_since(tap.at).unwrap_or_default();
 
-        (is_on_its_row && first.pairs_with_one_at(now)).then_some(first.did)
+        Some(DOUBLE_TAP.saturating_sub(waited))
     }
 
-    fn undo_tap(&mut self, did: Tapped, fs: &impl Fs) {
-        match did {
-            Tapped::FlippedRow => self.flip_cursors_row(fs),
-            Tapped::OpenedPage => {
-                self.leave_page();
-            }
-            Tapped::OpenedMenu => {}
+    /// Does what a tap asks once no second can follow it.
+    pub fn finish_tap(&mut self, now: SystemTime, fs: &impl Fs) -> Flow {
+        if self.next_tap_end(now) == Some(Duration::ZERO) {
+            self.act_on_tap(fs)
+        } else {
+            Flow::Continue
         }
     }
 
-    /// Whether a press at `now` is the second of a double tap whose first opened the menu, which it
-    /// leaves open.
-    pub(super) fn is_second_tap_on_menu(&self, now: SystemTime) -> bool {
-        let is_paired = self
-            .touch
-            .last_tap
-            .as_ref()
-            .is_some_and(|last| last.did == Tapped::OpenedMenu && last.pairs_with_one_at(now));
+    /// Does what the waiting tap asks, unless its row is no longer the cursor's.
+    pub(super) fn act_on_tap(&mut self, fs: &impl Fs) -> Flow {
+        let Some(tap) = self.touch.waiting.take() else {
+            return Flow::Continue;
+        };
+        if self.row_path(self.cursor()).as_ref() != Some(&tap.path) {
+            return Flow::Redraw;
+        }
 
-        self.is_by_finger() && self.menu.is_some() && is_paired
+        match tap.target {
+            Target::Row(_) => {
+                self.marks.drop_range();
+                self.flip_cursors_row(fs);
+            }
+            Target::Peek => {
+                self.enter_page();
+            }
+            Target::Item(index) => {
+                self.run_item(index, fs);
+            }
+            _ => self.flip_menu(),
+        }
+
+        Flow::Redraw
+    }
+
+    /// Whether a tap waits for a second.
+    pub fn is_tap_waiting(&self) -> bool {
+        self.touch.waiting.is_some()
+    }
+
+    /// Opens the menu of the cursor's row, or closes it.
+    fn flip_menu(&mut self) {
+        if self.menu.take().is_none() {
+            self.open_menu(self.cursor(), Opener::Tap);
+        }
     }
 
     /// Opens or closes the cursor's folder, or its file's peek.
@@ -297,13 +292,6 @@ impl App {
         } else {
             self.flip_peek(fs);
         }
-    }
-}
-
-impl LastTap {
-    fn pairs_with_one_at(&self, now: SystemTime) -> bool {
-        now.duration_since(self.at)
-            .is_ok_and(|since| since <= DOUBLE_TAP)
     }
 }
 
@@ -326,18 +314,32 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::app::mouse::tests::{
-        CRATES, NAME, PRESS, RELEASE, TALL, TREE, after, app_with_page_beside, click_at, draw_rows,
+        CRATES, NAME, PRESS, RELEASE, TREE, after, app_with_page_beside, click_at, draw_rows,
         flat_mouse_app, load_and_draw, mouse_app, move_to, send, send_over, tall_app,
     };
     use crate::app::tests::{feed, is_open};
-    use crate::app::{AppEvent, flow_for_event, flow_for_input, look};
+    use crate::app::{AppEvent, CursorState, flow_for_event, flow_for_input, look};
     use crate::test_fs;
 
-    /// Taps `at` with a finger, on the phone the pane is on.
-    pub(crate) fn tap_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
+    const DOUBLE_TAP_MS: u64 = 250;
+
+    /// Touches `at` with a finger and lets go, on the phone the pane is on.
+    pub(crate) fn touch_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         app.device_found(Device::Touchscreen);
         send(app, PRESS, at, millis);
         send(app, RELEASE, at, millis)
+    }
+
+    /// Taps `at` once, and lets the time for a second tap pass.
+    pub(crate) fn tap_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
+        touch_at(app, at, millis);
+        app.finish_tap(after(millis + DOUBLE_TAP_MS), &test_fs::fixture_fs())
+    }
+
+    /// Taps `at` twice, as fast as a finger does.
+    pub(crate) fn double_tap_at(app: &mut App, at: (u16, u16), millis: u64) {
+        touch_at(app, at, millis);
+        touch_at(app, at, millis + 200);
     }
 
     /// Swipes a thumb from `from` to the row `to`, as Rex's iPhone app reports it: one turn of the
@@ -412,6 +414,7 @@ pub(crate) mod tests {
         for kind in [PRESS, RELEASE] {
             send_over(&mut app, kind, (NAME, 15), 0, &fs);
         }
+        app.finish_tap(after(DOUBLE_TAP_MS), &fs);
 
         assert!(is_open(&app, "long"));
         assert_eq!((app.cursor(), app.offset()), (0, 0));
@@ -465,34 +468,84 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_double_tap_undoes_its_first_tap_and_opens_the_menu() {
-        for (row, second, is_pair) in [(5, 200, true), (4, 200, true), (5, 351, false)] {
+    fn a_tap_waits_for_a_second_and_then_acts() {
+        let mut app = mouse_app();
+        swipe(&mut app, (NAME, 2), 3);
+
+        touch_at(&mut app, (NAME, 5), 0);
+        assert!(is_open(&app, "crates"));
+        assert_eq!(app.tree_cursor_state(), CursorState::Tapped, "seen at once");
+        let left = app.next_tap_end(after(100));
+        assert_eq!(left, Some(Duration::from_millis(DOUBLE_TAP_MS - 100)));
+
+        app.finish_tap(after(DOUBLE_TAP_MS - 1), &test_fs::fixture_fs());
+        assert!(is_open(&app, "crates"), "too soon");
+
+        app.finish_tap(after(DOUBLE_TAP_MS), &test_fs::fixture_fs());
+        assert!(!is_open(&app, "crates"));
+        assert_eq!(app.tree_cursor_state(), CursorState::Keys);
+        assert_eq!(app.next_tap_end(after(DOUBLE_TAP_MS)), None);
+    }
+
+    #[test]
+    fn a_double_tap_opens_the_menu_and_does_nothing_to_its_row() {
+        for second in [(NAME, 5), (NAME, 4), (0, 3)] {
             let mut app = mouse_app();
             swipe(&mut app, (NAME, 2), 3);
 
-            tap_at(&mut app, (NAME, 5), 0);
-            assert!(!is_open(&app, "crates"));
-            app.note_shift(after(20));
-            draw_rows(&mut app);
-            tap_at(&mut app, (NAME, row), second);
+            touch_at(&mut app, (NAME, 5), 0);
+            touch_at(&mut app, second, 200);
+            app.finish_tap(after(1_000), &test_fs::fixture_fs());
 
-            assert!(is_open(&app, "crates"), "{row} {second}");
-            assert_eq!(app.menu().is_some(), is_pair, "{row} {second}");
-            assert_eq!(app.cursor(), 1, "{row} {second}");
+            assert!(app.menu().is_some(), "{second:?}");
+            assert!(is_open(&app, "crates"), "{second:?}");
+            assert_eq!(app.cursor(), 1, "{second:?}");
         }
     }
 
     #[test]
-    fn a_double_tap_whose_first_opened_a_peek_leaves_it_folded() {
-        let mut app = tall_app();
-        swipe(&mut app, (NAME, 1), 8);
+    fn two_taps_too_far_apart_each_act() {
+        let mut app = mouse_app();
+        swipe(&mut app, (NAME, 2), 3);
 
-        tap_at(&mut app, (NAME, 9), 0);
-        load_and_draw(&mut app);
-        // The peek the first tap opened is under the finger by now.
-        tap_at(&mut app, (NAME, 9), 200);
+        // The second comes before the loop has got to the first.
+        touch_at(&mut app, (NAME, 5), 0);
+        touch_at(&mut app, (NAME, 5), DOUBLE_TAP_MS + 1);
+        assert!(app.menu().is_none());
+        assert!(!is_open(&app, "crates"));
 
-        assert!(app.menu().is_some());
+        app.finish_tap(after(1_000), &test_fs::fixture_fs());
+        assert!(is_open(&app, "crates"));
+    }
+
+    #[test]
+    fn a_tap_acts_at_once_when_a_swipe_or_a_key_follows_it() {
+        for by_key in [false, true] {
+            let mut app = mouse_app();
+            swipe(&mut app, (NAME, 2), 3);
+            touch_at(&mut app, (NAME, 5), 0);
+
+            if by_key {
+                feed(&mut app, "j", &test_fs::fixture_fs());
+            } else {
+                swipe(&mut app, (NAME, 2), 3);
+            }
+
+            assert!(!is_open(&app, "crates"), "{by_key}");
+            assert_eq!(app.cursor(), 2, "{by_key}");
+        }
+    }
+
+    #[test]
+    fn a_tap_whose_row_has_gone_does_nothing() {
+        let mut app = mouse_app();
+        swipe(&mut app, (NAME, 2), 3);
+        touch_at(&mut app, (NAME, 5), 0);
+
+        app.view.move_to(3, app.rows.len());
+        app.finish_tap(after(DOUBLE_TAP_MS), &test_fs::fixture_fs());
+
+        assert!(is_open(&app, "crates"));
         assert!(!app.is_peek_on_cursor());
     }
 
@@ -500,29 +553,10 @@ pub(crate) mod tests {
     fn a_double_tap_on_a_peek_opens_the_menu_and_not_the_page() {
         let mut app = app_with_tapped_file();
 
-        tap_at(&mut app, (NAME, 10), 1_000);
-        assert_eq!(app.active_region(), Region::Page);
-        app.clear_targets();
-        app.set_areas(Rect::ZERO, Some(TALL));
-        tap_at(&mut app, (NAME, 10), 1_200);
+        double_tap_at(&mut app, (NAME, 10), 1_000);
 
         assert!(app.menu().is_some());
-        assert_eq!(app.active_region(), Region::Tree);
-    }
-
-    #[test]
-    fn a_double_tap_under_a_kept_peek_opens_the_menu_and_not_the_page() {
-        let mut app = app_with_tapped_file();
-        feed(&mut app, "P", &test_fs::fixture_fs());
-        load_and_draw(&mut app);
-
-        tap_at(&mut app, (NAME, 8), 1_000);
-        assert_eq!(app.active_region(), Region::Page);
-        app.clear_targets();
-        app.set_areas(Rect::ZERO, Some(TALL));
-        tap_at(&mut app, (NAME, 8), 1_200);
-
-        assert!(app.menu().is_some());
+        assert!(app.is_peek_on_cursor());
         assert_eq!(app.active_region(), Region::Tree);
     }
 

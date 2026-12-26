@@ -169,21 +169,26 @@ fn counts(app: &App, quiet: Style) -> Vec<Span<'static>> {
         .collect()
 }
 
-/// The quicker ways to open the menu that its button opened, without the key where there is none
-/// or no room to name it.
+/// How a finger uses the menu it opened, or the quicker ways to open the one that a mouse opened
+/// with its button, without the key where there is none. Each has a shorter form for a pane with no
+/// room for the whole.
 fn menu_hint(app: &App, width: u16) -> Option<Line<'static>> {
-    if !app.hints_at_menu_shortcuts() {
-        return None;
-    }
-
-    let key = app.keymap().keys(&MENU).first();
-    let text = key
-        .map(|key| {
+    let (whole, short) = if app.is_menu_by_finger() {
+        let whole = "tap to run, tap twice to close".to_owned();
+        (Some(whole), "tap twice to close")
+    } else if app.hints_at_menu_shortcuts() {
+        let whole = app.keymap().keys(&MENU).first().map(|key| {
             let key = key.label(app.glyphs().enter);
             format!("right-click or {key} opens it")
-        })
+        });
+        (whole, "right-click opens it too")
+    } else {
+        return None;
+    };
+
+    let text = whole
         .filter(|text| Span::raw(text).width() <= usize::from(width))
-        .unwrap_or_else(|| "right-click opens it too".to_owned());
+        .unwrap_or_else(|| short.to_owned());
     let text = cut_end(&text, usize::from(width), app.glyphs().ellipsis);
 
     Some(Line::styled(text, app.shades().ink(Ink::Quiet)))
@@ -270,6 +275,7 @@ mod tests {
     use ratatui::style::Color;
 
     use super::{Said, say};
+    use crate::app::touch::tests::double_tap_at;
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
@@ -433,6 +439,22 @@ mod tests {
         mouse_at(&mut app, MouseEventKind::Down(MouseButton::Right), 3, 4);
         press(&mut app, "<Esc>");
         assert_ne!(after_the_button(&mut app, 28), hint, "after a right-click");
+    }
+
+    #[test]
+    fn a_menu_a_finger_opened_says_how_to_run_an_item_and_how_to_close_it() {
+        for (width, expected) in [
+            (28, "tap twice to close"),
+            (44, "tap to run, tap twice to close"),
+        ] {
+            let mut app = typed("");
+            render_sized(&mut app, width, 12);
+            double_tap_at(&mut app, (20, 3), 0);
+            assert!(app.menu().is_some());
+
+            let shown = footer(&mut app, width);
+            assert_eq!(shown.trim_end_matches(['^', ' ']), expected);
+        }
     }
 
     #[test]

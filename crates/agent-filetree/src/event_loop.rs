@@ -208,6 +208,7 @@ pub async fn run(
             show_title(terminal.backend_mut(), &mut title, app.root());
         }
         let wake_in = app.next_wake(SystemTime::now());
+        let tap_ends_in = app.next_tap_end(SystemTime::now());
         let flow = tokio::select! {
             first = input.next() => match first {
                 Some(first) => {
@@ -236,6 +237,9 @@ pub async fn run(
             _ = glide_tick.tick(), if app.is_gliding() => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
+            }
+            () = tokio::time::sleep(tap_ends_in.unwrap_or_default()), if tap_ends_in.is_some() => {
+                app.finish_tap(SystemTime::now(), &RealFs)
             }
             _ = colour_tick.tick(), if app.polls_colours() => {
                 app.request_colours();

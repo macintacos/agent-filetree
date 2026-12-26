@@ -293,6 +293,8 @@ pub enum CursorState {
     Keys,
     /// To the row's open menu.
     MenuOpen,
+    /// To the cursor, whose row a finger has just tapped.
+    Tapped,
     /// To another region or pane.
     Away,
 }
@@ -304,6 +306,7 @@ impl CursorState {
         match self {
             Self::Keys => Ground::Band,
             Self::MenuOpen => Ground::Open,
+            Self::Tapped => Ground::Picked,
             Self::Away => Ground::Hover,
         }
     }
@@ -539,7 +542,9 @@ impl App {
         let has_keys = !self.is_palette_shown()
             && !self.is_feed_active()
             && self.active_region() == Region::Tree;
-        if has_keys || self.is_row_pressed() {
+        if self.is_tap_waiting() {
+            CursorState::Tapped
+        } else if has_keys || self.is_row_pressed() {
             self.cursor_state()
         } else {
             CursorState::Away
@@ -991,6 +996,7 @@ pub enum Flow {
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
+            app.act_on_tap(fs);
             let hint_flow = app.move_pointer(None);
             hint_flow.max(clearing_notice(app, |app| flow_for_key(app, key, fs)))
         }

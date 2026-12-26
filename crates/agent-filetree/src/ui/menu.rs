@@ -72,7 +72,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
         frame.render_widget(Span::styled(cue, shades.ink(Ink::Quiet)), cells);
 
         ground::lay(frame.buffer_mut(), cells, &shades, Ground::Menu);
-        if index == menu.cursor() {
+        // A tapped item goes out until it runs, as a menu's does on a Mac.
+        if index == menu.cursor() && !app.is_tap_waiting() {
             picked = Some(cells);
         }
     }
