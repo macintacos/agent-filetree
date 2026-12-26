@@ -1088,6 +1088,15 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
     1000 - left.pow(3) / 1000_u64.pow(2)
 }
 
+/// How long the tree's scroll and its cursor take to where a jump sent them.
+pub const GLIDES: Duration = Duration::from_millis(150);
+
+/// How much of its way a glide has gone at `age`, in thousandths.
+#[must_use]
+pub fn glided(age: Duration) -> u64 {
+    ease_out(age, GLIDES)
+}
+
 /// How long, at most, after the first row of a tree on a new root the last starts to come up.
 const ROWS_SPREAD: Duration = Duration::from_millis(200);
 

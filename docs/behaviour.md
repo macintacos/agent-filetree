@@ -128,6 +128,10 @@ The tree stays where it is when:
 
 - `<C-d>` and `<C-u>` scroll the view and the cursor by half the view. `<C-e>` and `<C-y>`
   scroll the view by a row, and the cursor moves only to stay on screen.
+- When a jump moves the cursor or the view more than a row, such as `G`, `<C-d>` or a
+  click, both glide there in 0.15 seconds. Keys and clicks act at once, without waiting
+  for the glide. The wheel moves the view directly, and nothing glides with
+  `[shimmer] enabled = false`.
 - `}` goes to the next row that is no deeper than this one, past what is in this folder.
   `{` goes back the same way, which from the first row in a folder is the folder's own
   row.
@@ -206,9 +210,10 @@ name turns bold instead, and an underline three letters wide moves along it.
 
 The companion draws about 30 frames a second while a row is lit,
 [a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
-[in another folder](#following-the-agents-directory), and none otherwise.
-`[shimmer] enabled = false` stops the shimmer, and shows a menu and a new folder's rows
-whole at once. A row's running seconds still count.
+[in another folder](#following-the-agents-directory), about 60 while the tree
+[glides](#moving-and-folding), and none otherwise. `[shimmer] enabled = false` stops the
+shimmer and the glide, and shows a menu and a new folder's rows whole at once. A row's
+running seconds still count.
 
 While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
 agent reads or changes. A file inside a closed folder is revealed while its call runs and

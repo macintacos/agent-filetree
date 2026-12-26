@@ -630,7 +630,7 @@ impl App {
             .mouse
             .pointer
             .filter(|&at| self.mouse.tree.contains(at))?;
-        let line = self.offset() + usize::from(at.y - self.mouse.tree.y);
+        let line = self.drawn_offset() + usize::from(at.y - self.mouse.tree.y);
 
         match self.tree_lines().at(line)? {
             LineAt::Row(row) => Some(row),

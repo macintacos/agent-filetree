@@ -4,6 +4,7 @@ use std::io;
 use std::iter;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
@@ -25,13 +26,14 @@ use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
-use crossterm::event::{self, Event};
+use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use crossterm::style::Print;
 use crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, WindowSize, window_size,
 };
 use crossterm::{execute, queue};
-use futures_util::{Stream, StreamExt};
+use futures_util::stream::Peekable;
+use futures_util::{FutureExt, Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
@@ -44,6 +46,8 @@ use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_m
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
+/// A glide's frame: at `FRAME`'s length it would show in four steps.
+const GLIDE_FRAME: Duration = Duration::from_millis(16);
 const PARENT_POLL: Duration = Duration::from_secs(2);
 /// How often a pane without the focus asks for the terminal's colours, which can change with the
 /// system's appearance at any moment.
@@ -159,14 +163,17 @@ impl Workers {
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
-    mut input: impl Stream<Item = io::Result<Event>> + Unpin,
+    input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
     workers: &mut Workers,
     mut corners: Option<&mut Corners>,
 ) -> anyhow::Result<()> {
+    let mut input = input.peekable();
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut glide_tick = interval(GLIDE_FRAME);
+    glide_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut colour_tick = interval(COLOUR_POLL);
     colour_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     // Kept between resizes, because asking for it opens the terminal's device.
@@ -199,28 +206,17 @@ pub async fn run(
         }
         let wake_in = app.next_wake(SystemTime::now());
         let flow = tokio::select! {
-            input = input.next() => match input {
-                Some(input) => {
-                    let input = input.context("reading terminal input")?;
-                    if matches!(input, Event::Resize(..)) {
+            first = input.next() => match first {
+                Some(first) => {
+                    let first = first.context("reading terminal input")?;
+                    if matches!(first, Event::Resize(..)) {
                         window = window_size().ok();
                     }
-                    let now = SystemTime::now();
-                    if matches!(input, Event::Mouse(_) | Event::FocusGained) {
-                        app.set_host_mouse(HostMouse::read());
+                    let mut flow = flow_for_terminal(app, first);
+                    while let Some(turn) = next_ready_turn(&mut input) {
+                        flow = flow.or(flow_for_terminal(app, turn));
                     }
-                    let click = (input == Event::FocusGained)
-                        .then(|| app.focusing_click(now))
-                        .flatten();
-
-                    iter::once(input)
-                        .chain(click.into_iter().flatten().map(Event::Mouse))
-                        .fold(Flow::Continue, |flow, input| {
-                            match flow_for_terminal(app, input, now) {
-                                Flow::Continue => flow,
-                                flow => flow,
-                            }
-                        })
+                    flow
                 }
                 None => Flow::Quit,
             },
@@ -238,6 +234,7 @@ pub async fn run(
                 app.rebuilt(built.context("waiting for the build").flatten())
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
+            _ = glide_tick.tick(), if app.is_gliding(drawn_at) => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
             }
@@ -263,18 +260,54 @@ pub async fn run(
     }
 }
 
+/// The wheel's next turn, when it is the next input and already here. A flick can send many between
+/// two frames, and one frame can show them all.
+fn next_ready_turn(
+    input: &mut Peekable<impl Stream<Item = io::Result<Event>> + Unpin>,
+) -> Option<Event> {
+    let is_turn = |input: &io::Result<Event>| {
+        matches!(
+            input,
+            Ok(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::ScrollDown | MouseEventKind::ScrollUp,
+                ..
+            }))
+        )
+    };
+
+    Pin::new(input)
+        .next_if(is_turn)
+        .now_or_never()
+        .flatten()?
+        .ok()
+}
+
+/// Does what `input` asks, and what the click that gave the pane the focus asks with it.
+fn flow_for_terminal(app: &mut App, input: Event) -> Flow {
+    let now = SystemTime::now();
+    if matches!(input, Event::Mouse(_) | Event::FocusGained) {
+        app.set_host_mouse(HostMouse::read());
+    }
+    let click = (input == Event::FocusGained)
+        .then(|| app.focusing_click(now))
+        .flatten();
+
+    iter::once(input)
+        .chain(click.into_iter().flatten().map(Event::Mouse))
+        .fold(Flow::Continue, |flow, input| {
+            flow.or(flow_for_noted(app, input, now))
+        })
+}
+
 /// Notes `input`, then does what it asks.
-fn flow_for_terminal(app: &mut App, input: Event, now: SystemTime) -> Flow {
+fn flow_for_noted(app: &mut App, input: Event, now: SystemTime) -> Flow {
     let noted = app.note_input(&input, now);
     let flow = match input {
         Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
         input => flow_for_input(app, &input, &RealFs),
     };
 
-    match flow {
-        Flow::Continue => noted,
-        flow => flow,
-    }
+    noted.or(flow)
 }
 
 /// Installs the companion from `checkout` with its own build task, run by path because mise refuses

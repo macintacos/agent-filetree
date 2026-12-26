@@ -292,6 +292,7 @@ impl App {
         self.note_cascades(now);
         self.note_shift(now);
         self.note_named(now);
+        self.glide(now);
     }
 
     /// The shown family's touches under the root whose calls run at `now` or ended within

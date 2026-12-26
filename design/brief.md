@@ -39,11 +39,12 @@ must also hold from 28 to 48 columns and at 16 rows.
   them a grey at 8:1. Among the greys for text, only `Dim` goes down to 4.5:1: for what
   git ignores, a file deleted in an earlier turn, a key that can't run and a search option
   that is off. Shapes keep 3:1. Each holds on whatever ground it lies.
-- **Move only to show state, where a menu came from, or that the tree went to another
-  folder.** While a call runs, a soft light crosses the touched row's icon and name again
-  and again. It takes the colour of the badge the call leaves, or cyan, the working
-  colour, for a call that leaves none. No bar crosses the row. A tree in another folder
-  fades its rows in once, from the top down.
+- **Move only to show state, where a menu came from, where a jump went, or that the tree
+  went to another folder.** While a call runs, a soft light crosses the touched row's icon
+  and name again and again. It takes the colour of the badge the call leaves, or cyan, the
+  working colour, for a call that leaves none. No bar crosses the row. A jump glides the
+  view and the cursor to where it went, and the wheel moves the view with the finger. A
+  tree in another folder fades its rows in once, from the top down.
 - **Never move what the user is about to press.** The wheel, a new call and a loss of
   focus leave the row under the pointer where it is, or the press goes to the row the user
   saw.

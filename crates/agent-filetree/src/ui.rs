@@ -150,7 +150,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             ..tree_rows
         };
         (
-            tree.y + saturate(line.saturating_sub(app.offset())),
+            tree.y + saturate(line.saturating_sub(app.drawn_offset())),
             columns,
         )
     };
@@ -262,13 +262,13 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
     let badges = app.shown_badges();
-    let cursor = app.shown_cursor();
+    let cursor = app.drawn_cursor();
 
     frame.render_widget(
         TreeView {
             tree: app.tree(),
             rows: app.rows(),
-            offset: app.offset(),
+            offset: app.drawn_offset(),
             lines: app.tree_lines(),
             cursor,
             hovered: app.hovered_row(),

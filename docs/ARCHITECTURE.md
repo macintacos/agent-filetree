@@ -325,21 +325,22 @@ Rex the command answers that it needs Rex.
 The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
-over terminal input, an `AppEvent` channel and a frame tick that runs only while something
-animates. The terminal holds its picture while a frame is drawn, because a new size wipes
-the screen before the frame is laid out. SIGTERM, SIGHUP and the `--parent-pid` watch quit
-through that channel. Terminal input comes from a thread of its own
-(`event_loop::spawn_input`), because crossterm's read spins once the terminal hangs up and
-would starve that channel. crossterm reads a colour reply as key presses, so that thread
-also passes every event through `terminal_colours::ReplyFilter`, which takes those keys
-out of the input and gives the colours they carry, sent on as `AppEvent::TerminalColours`
-(see Terminal colours below). `opencode::follow_session`, following `--service-file` or
-the default service file, reports what it hears through it as `AppEvent::Followed`,
-wrapping a `follow::Followed` from `src/follow.rs`, connection changes included. A new
-event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
-holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
-ends the loop with an error. The input thread is the exception: it can't be joined, so it
-sends to the channel directly. The log goes to
+over terminal input, an `AppEvent` channel, a frame tick that runs only while something
+animates, and a faster one that runs only while the tree glides. Wheel turns that have
+already arrived share one frame. The terminal holds its picture while a frame is drawn,
+because a new size wipes the screen before the frame is laid out. SIGTERM, SIGHUP and the
+`--parent-pid` watch quit through that channel. Terminal input comes from a thread of its
+own (`event_loop::spawn_input`), because crossterm's read spins once the terminal hangs up
+and would starve that channel. crossterm reads a colour reply as key presses, so that
+thread also passes every event through `terminal_colours::ReplyFilter`, which takes those
+keys out of the input and gives the colours they carry, sent on as
+`AppEvent::TerminalColours` (see Terminal colours below). `opencode::follow_session`,
+following `--service-file` or the default service file, reports what it hears through it
+as `AppEvent::Followed`, wrapping a `follow::Followed` from `src/follow.rs`, connection
+changes included. A new event source adds an `AppEvent` variant, spawns its producer into
+the loop's `JoinSet` holding a `Sender` clone, and maps the variant in `flow_for_event`; a
+producer that fails ends the loop with an error. The input thread is the exception: it
+can't be joined, so it sends to the channel directly. The log goes to
 `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 `Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
@@ -509,6 +510,13 @@ As with the menu, the first frame that draws the tree starts its clock
 `theme::row_arrived` says how far up each row is by then, and `raise` in `src/ui.rs` mixes
 the text of the drawn rows back toward their grounds with `Shades::risen`. It is off
 without `App::is_shimmer_on`, and while the terminal's colours are unknown.
+
+`src/app/glide.rs` draws the tree's way to where a jump took it. The view itself moves at
+once, so keys and requests see where it rests, and `App::glide`, called last in
+`App::advance`, works out how far from there the frame shows it. `App::drawn_offset` and
+`App::drawn_cursor` are what a view draws and what the pointer is tested against, and
+`App::offset` and `App::cursor` are where the tree rests. The glide compares the rows it
+rested on by node, so rows that come or go above them start none.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each

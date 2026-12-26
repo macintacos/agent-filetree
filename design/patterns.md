@@ -131,8 +131,19 @@ header and the root's path are at full strength at once, because they say what c
 Without the terminal's colours, with `NO_COLOR` or with `[shimmer] enabled = false`, the
 rows are at rest from the start, and only the header and the path say it.
 
-The touch motion above, a menu opening and this are the only animations. Nothing else
-moves unless the user moves it, apart from counts of seconds.
+## A jump
+
+When the view or the cursor goes more than a row in one step, `app/glide.rs` draws both on
+their way there over 150 ms, fast and then slower. The first frame has already set out, so
+a key shows at once. Another jump sets out from where the tree is drawn.
+
+- **A single step** of `j` or `k` shows at once, because it is pressed over and over.
+- **The wheel** moves the view directly, because it follows a finger.
+- **A long jump** crosses one screen of rows at most.
+- **A click** goes to the row drawn under the pointer, even during a glide.
+
+The touch motion above, a menu opening, a tree on a new root and this are the only
+animations. Nothing else moves unless the user moves it, apart from counts of seconds.
 
 ## Header
 

@@ -13,6 +13,7 @@ mod folds;
 mod follow;
 mod frame_clock;
 mod git;
+mod glide;
 mod grep;
 pub(crate) mod hands;
 mod help;
@@ -202,6 +203,7 @@ pub struct App {
     main_checkout: Option<String>,
     /// Times the tree coming up on a new root; `None` until the first re-root.
     arrival: Option<frame_clock::FrameClock>,
+    glide: glide::Glide,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
@@ -367,6 +369,7 @@ impl App {
             repo: None,
             main_checkout: None,
             arrival: None,
+            glide: glide::Glide::default(),
             context_job: None,
             paste: None,
             attached_by_session: HashMap::new(),
@@ -660,7 +663,7 @@ impl App {
     }
 
     /// Whether a row shimmers, a menu opens or a tree comes up on a new root at `now`, which is
-    /// what arms the frame tick.
+    /// what arms the frame tick. A glide has a faster one, armed by `App::is_gliding`.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.any_lit(now) || self.is_menu_opening(now) || self.is_arriving(now)
     }
@@ -778,7 +781,7 @@ impl App {
         let lines = self.tree_lines();
         let pointed = self
             .row_under_pointer()
-            .map(|row| (self.rows[row].id, lines.line_of(row) - self.offset()));
+            .map(|row| (self.rows[row].id, lines.line_of(row) - self.drawn_offset()));
 
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
@@ -965,6 +968,16 @@ pub enum Flow {
     Redraw,
     /// Leave the loop.
     Quit,
+}
+
+impl Flow {
+    /// What the loop does after this and then `next`.
+    pub fn or(self, next: Self) -> Self {
+        match next {
+            Flow::Continue => self,
+            next => next,
+        }
+    }
 }
 
 /// A key press clears the hover and the notice, and goes to `flow_for_key`; losing focus clears
