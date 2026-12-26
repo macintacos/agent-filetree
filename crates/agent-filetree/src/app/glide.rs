@@ -199,7 +199,7 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, tap_at};
+    use crate::app::mouse::tests::{click_at, swipe};
     use crate::app::preview::tests::done;
     use crate::app::tests::{app_with_tree, feed};
     use crate::app::{AppEvent, flow_for_event, flow_for_mouse};
@@ -392,6 +392,19 @@ mod tests {
     }
 
     #[test]
+    fn a_swipe_of_many_rows_between_two_frames_shows_at_once() {
+        let mut app = app();
+        settle(&mut app);
+
+        swipe(&mut app, (20, 1), 9);
+        swipe(&mut app, (20, 1), 9);
+        app.glide(later());
+
+        assert!(!app.is_gliding());
+        assert_eq!(app.drawn_cursor(), 16);
+    }
+
+    #[test]
     fn a_step_during_a_glide_leaves_it_to_finish() {
         let mut app = app();
         press(&mut app, "G");
@@ -424,22 +437,20 @@ mod tests {
 
     #[test]
     fn a_press_during_a_glide_goes_to_the_row_drawn_there() {
-        for press_at in [click_at, tap_at] {
-            let mut app = app();
-            press(&mut app, "G");
-            let terminal = draw_frame(&mut app, 12, test_fs::now());
-            assert_ne!(app.drawn_offset(), app.offset());
+        let mut app = app();
+        press(&mut app, "G");
+        let terminal = draw_frame(&mut app, 12, test_fs::now());
+        assert_ne!(app.drawn_offset(), app.offset());
 
-            press_at(&mut app, (20, 4), 0);
+        click_at(&mut app, (20, 4), 0);
 
-            let drawn = terminal.backend().to_string();
-            let row = drawn.lines().nth(4).unwrap();
-            let clicked = app.tree().node(app.rows()[app.cursor()].id).name();
-            assert!(
-                row.contains(clicked.to_str().unwrap()),
-                "{clicked:?}: {row}"
-            );
-        }
+        let drawn = terminal.backend().to_string();
+        let row = drawn.lines().nth(4).unwrap();
+        let clicked = app.tree().node(app.rows()[app.cursor()].id).name();
+        assert!(
+            row.contains(clicked.to_str().unwrap()),
+            "{clicked:?}: {row}"
+        );
     }
 
     #[test]

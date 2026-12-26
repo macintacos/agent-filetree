@@ -235,11 +235,11 @@ footer says, and forgets the folders that activity opened so far.
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
 pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
-closes the menu. After a tap or a finger's scroll the `⋮` is on the cursor's row, because
-a finger rests on none. The menu lists what else you can do there, each with its key: open
-or close, edit, show a file across the whole window, Quick Look on macOS, give it to the
-agent, name it in the prompt, copy its path, or open a shell there. While rows are marked,
-the three that take marks say how many they act on.
+closes the menu. On a phone, tap twice to open it for the highlighted row, which also
+keeps the `⋮`, because a finger rests on none. The menu lists what else you can do there,
+each with its key: open or close, edit, show a file across the whole window, Quick Look on
+macOS, give it to the agent, name it in the prompt, copy its path, or open a shell there.
+While rows are marked, the three that take marks say how many they act on.
 
 The menu opens out of its row, downward or, near the bottom of the pane, upward. It takes
 keys and clicks from its first frame. Its row lies on a faint ground, the menu a step
@@ -849,11 +849,8 @@ does.
   - From another machine, it takes a focus within 10 seconds of the pointer moving over
     the pane for a click, even when a key gave it. A click only focuses the pane once the
     pointer has rested for longer, or when it hasn't moved since the pane lost the focus.
-  - After a tap or a finger's scroll, it never takes a focus for a click, because the next
-    tap can land anywhere.
-- In a terminal that doesn't report the pointer's moves, the wheel scrolls one row a turn,
-  because the companion takes the mouse there for a finger. It tells the two apart by the
-  move that a mouse reports before each press or turn of the wheel.
+  - After a tap or a swipe, it never takes a focus for a click, because the next tap can
+    land anywhere.
 - A peek's last row turns bold under the pointer, to say a click opens the page. The line
   above the feed brightens, to say it can be dragged.
 - Over a peek, the wheel scrolls the tree. In the tree the cursor stays on its row, even
@@ -863,8 +860,8 @@ does.
 
 What the pointer rests on has a faint background, and on the cursor's brighter band while
 you press it. A dimmed name, such as an ignored file's, brightens, and a control is bold.
-It stays lit until the pointer moves, you press a key, you scroll with a finger or the
-pane loses the focus.
+It stays lit until the pointer moves, you press a key, you swipe or the pane loses the
+focus.
 
 The first and the last column of the pane stay free of text. A row's background runs three
 quarters of a column into each, so it never ends right at a letter, and all the way in
@@ -886,6 +883,25 @@ background reaches past its rows.
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you
 move the pointer, and a press within 200 ms still goes to the row or line that was there.
+
+### A finger
+
+[Reference](reference.md#on-a-phone) lists what each tap and swipe does in Rex's iPhone
+app.
+
+- **The highlight goes the way your finger goes**, in the tree and in a row's menu. A few
+  rows past it stay on screen, so you see what comes next. A page, the feed and a list
+  scroll the other way round: what they show moves with your finger.
+- **The second tap of a double tap undoes the first**, then opens the menu. So a folder or
+  a peek is as you left it, and the first tap doesn't have to wait to see whether a second
+  one comes.
+- **Only a phone gets this.** The companion asks Rex which device you last used its pane
+  from, when it starts, when the pane changes size or gains the focus, and when a press
+  comes with no move of the pointer before it. On a phone, a press or a scroll that no
+  move led to is a finger's. Everything else is a mouse's, in Rex and in any other
+  terminal.
+- **Your first touch can act as a click** when you go from a Mac to your phone, if Rex
+  hasn't answered yet.
 
 ## The header
 

@@ -50,10 +50,12 @@ must also hold from 28 to 48 columns and at 16 rows.
   saw.
 - **Show a control where the pointer is.** The header's toggles appear under the pointer
   and leave with it, so a narrow pane rests on content. A finger leaves no pointer behind,
-  so after a tap or a finger's scroll the menu's button is on the cursor's row.
-- **Keep what a finger drags under it.** On a phone, the rows move one for each row the
-  finger crosses. A target there is as wide as a fingertip, about six cells, where the row
-  has room.
+  so after a tap or a swipe the menu's button is on the cursor's row.
+- **On a phone, let the finger move the cursor and a tap act on it.** A row is thinner
+  than a fingertip, so nobody has to hit one. A swipe moves the cursor of the tree or of a
+  row's menu one row for each row the finger crosses, the way the finger goes, and a tap
+  anywhere there acts on that row. What has no cursor to act on, such as a page, moves
+  with the finger. A mouse never gets any of this.
 - **Use vim keys everywhere, and give each action a pointer.** `?` is the footer's only
   key hint. It opens the keys sheet, which groups every key, filters them and runs the one
   pressed.

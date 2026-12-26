@@ -98,8 +98,8 @@ capital letter, such as <kbd>A</kbd>, is Shift and that letter.
 
 The mouse works too. Click a folder or a file to open it, and right-click a row for a menu
 of what you can do with it. <kbd>m</kbd> opens the same menu for the cursor's row. In
-Rex's iPhone app, tap instead of clicking. For a row's menu, tap the row, then the `⋮`
-that appears at its right end.
+Rex's iPhone app, swipe up or down to move the highlight, tap to open the highlighted row,
+and tap twice for its menu. You can tap anywhere on the tree.
 
 ## Watch the agent work
 

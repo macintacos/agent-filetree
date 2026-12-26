@@ -3,14 +3,14 @@ source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
 "agent-filetree                          "
+"+ .git                                  "
 "- crates                                "
 " - core                                 "
-"  * CLAUDE.md                           "
-"  . lib.rs                          2h :"
+"  * CLAUDE.md                       1w :"
+"  . lib.rs                              "
 " . Cargo.toml                           "
 "+ docs                                  "
 ". a-file-name-longer-~n-thirty-cells.txt"
 "* AGENTS.md                             "
 ". CLAUDE.md                             "
-". ignored.log                          !"
 "?                                      ^"

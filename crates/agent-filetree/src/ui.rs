@@ -808,9 +808,18 @@ pub(crate) mod tests {
             render_pane(&mut app, 100, 16);
             land_diff(&mut app, 50);
         }
-        render_pane(&mut app, 100, 16);
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 80,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        };
+        let turn_wheel = |app: &mut App| {
+            render_pane(app, 100, 16);
+            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), test_fs::now())
+        };
 
-        mouse::tests::wheel_at(&mut app, (80, 4), MouseEventKind::ScrollDown);
+        assert_eq!(turn_wheel(&mut app), Flow::Redraw);
         assert_eq!(app.page_offset(), 3);
 
         press(&mut app, "<Esc>");
@@ -935,12 +944,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn draws_the_menu_button_on_the_cursors_row_after_a_finger_scrolls() {
+    fn draws_the_menu_button_on_the_cursors_row_after_a_swipe() {
         let mut app = app(test_fs::fixture());
         render(&mut app);
-        mouse::tests::tap_at(&mut app, (20, 5), 0);
-        // A turn of the wheel with no move before it is a finger's.
-        pane_mouse_at(&mut app, MouseEventKind::ScrollDown, 20, 8);
+        mouse::tests::swipe(&mut app, (20, 2), 5);
 
         let terminal = render(&mut app);
 

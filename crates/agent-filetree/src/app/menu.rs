@@ -303,9 +303,9 @@ mod tests {
 
     use super::*;
     use crate::app::mouse::tests::{
-        click_at, drag_thumb_up, draw_rows, mouse_app, move_to, send, tap_at,
+        click_at, draw_rows, mouse_app, move_to, send, swipe, tap_at, wheel_at,
     };
-    use crate::app::tests::{app, feed, summary};
+    use crate::app::tests::{app, feed, is_open, summary};
     use crate::test_fs::{self, ROOT};
 
     /// The open menu's labels, the one under its cursor marked; empty when no menu is open.
@@ -507,48 +507,97 @@ mod tests {
         }
     }
 
+    /// The fixture app on a phone, its cursor swiped to `ROW`, drawn since.
+    fn swiped() -> App {
+        let mut app = mouse_app();
+        swipe(&mut app, (ROW.0, 1), ROW.1);
+        draw_rows(&mut app);
+        app
+    }
+
     #[test]
-    fn after_a_touch_the_cursors_row_keeps_the_button_as_wide_as_a_fingertip() {
+    fn after_a_swipe_the_cursors_row_has_the_button_as_wide_as_a_fingertip() {
         for (x, opens) in [(33, false), (34, true), (39, true)] {
-            let mut app = mouse_app();
-            tap_at(&mut app, ROW, 0);
-            drag_thumb_up(&mut app, (ROW.0, 5), 1);
-            draw_rows(&mut app);
+            let mut app = swiped();
             assert_eq!(app.menu_button(), Some((2, MenuButton::Resting)));
 
-            // The scroll took the row up a line.
-            tap_at(&mut app, (x, ROW.1 - 1), 1_000);
+            tap_at(&mut app, (x, ROW.1), 0);
 
             assert_eq!(app.menu().is_some(), opens, "{x}");
             assert_eq!(app.cursor(), 2, "{x}");
         }
     }
 
+    /// `swiped`, with the menu a tap on its button opened and its first item and `last` drawn
+    /// below.
+    fn tapped_open(last: usize) -> App {
+        let mut app = swiped();
+        tap_at(&mut app, BUTTON, 0);
+        app.place_target(Rect::new(0, ITEM.1, 40, 1), Target::Item(0));
+        app.place_target(Rect::new(0, ITEM.1 + 1, 40, 1), Target::Item(last));
+        app
+    }
+
+    #[test]
+    fn a_swipe_moves_the_menus_cursor_an_item_for_each_row_and_not_the_trees() {
+        let mut app = tapped_open(1);
+        let last = app.menu().unwrap().items().len() - 1;
+
+        swipe(&mut app, ITEM, ITEM.1 + 2);
+        assert_eq!(app.menu().unwrap().cursor(), 2);
+
+        swipe(&mut app, (ITEM.0, 5), 4);
+        assert_eq!(app.menu().unwrap().cursor(), 1);
+
+        swipe(&mut app, (ITEM.0, 0), 20);
+        assert_eq!(app.menu().unwrap().cursor(), last);
+        assert_eq!(app.cursor(), 2);
+    }
+
+    #[test]
+    fn a_tap_on_any_item_runs_the_one_under_the_menus_cursor() {
+        let mut app = tapped_open(4);
+        assert_eq!(labels(&app)[0], "> close");
+
+        tap_at(&mut app, (ITEM.0, ITEM.1 + 1), 1_000);
+
+        assert!(app.menu().is_none());
+        assert!(!is_open(&app, "crates/core"));
+    }
+
+    #[test]
+    fn a_tap_beside_the_menu_only_closes_it() {
+        let mut app = tapped_open(1);
+
+        tap_at(&mut app, (ITEM.0, 1), 1_000);
+
+        assert!(app.menu().is_none());
+        assert!(is_open(&app, "crates/core"));
+    }
+
+    #[test]
+    fn a_mouses_wheel_leaves_an_open_menu_and_the_tree_as_they_are() {
+        let mut app = right_clicked();
+
+        for turn in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+            wheel_at(&mut app, ROW, turn);
+
+            assert_eq!(app.menu().unwrap().cursor(), 0, "{turn:?}");
+            assert_eq!(app.offset(), 0, "{turn:?}");
+        }
+    }
+
     #[test]
     fn a_menu_a_tap_opened_names_no_mouse_button_or_key() {
-        let mut app = mouse_app();
-        tap_at(&mut app, ROW, 0);
-        draw_rows(&mut app);
+        let mut app = swiped();
 
-        tap_at(&mut app, BUTTON, 1_000);
+        tap_at(&mut app, BUTTON, 0);
 
         assert!(app.menu().is_some());
         assert!(!app.hints_at_menu_shortcuts());
 
         move_to(&mut app, ROW);
         assert!(!app.hints_at_menu_shortcuts(), "after a mouse's move");
-    }
-
-    #[test]
-    fn a_tap_on_the_button_right_after_one_on_the_name_opens_the_menu() {
-        let mut app = mouse_app();
-        tap_at(&mut app, ROW, 0);
-        draw_rows(&mut app);
-
-        tap_at(&mut app, BUTTON, 200);
-
-        assert!(app.menu().is_some());
-        assert_eq!(app.cursor(), 2);
     }
 
     #[test]

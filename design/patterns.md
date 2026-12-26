@@ -140,9 +140,10 @@ a key shows at once. Another jump sets out from where the tree is drawn.
 - **A single step** of `j` or `k` shows at once, because it is pressed over and over.
 - **A row held in place** as others come or go stays still, and a new height of the tree
   shows at once.
-- **The wheel** moves the view directly, because the user's hand is already moving it. A
-  mouse scrolls three rows a turn. A finger on a phone scrolls one, because it sends a
-  turn for each row it crosses.
+- **The wheel** moves the view directly, because the user's hand is already moving it,
+  three rows a turn.
+- **A finger on a phone** moves the cursor directly too, one row for each it crosses, with
+  three rows shown past the cursor.
 - **A long jump** crosses one screen of rows at most.
 - **A click** goes to the row drawn under the pointer, even during a glide.
 - **With `[shimmer] enabled = false`,** nothing glides.
@@ -412,14 +413,15 @@ match is cyan and underlined.
 it where there is no room below. The row and the menu share one outline, so they read as
 one card. The row lies on `Open` and the items on the stronger `Menu`. The item `<CR>`
 runs is bold, on a pill of `Picked` three quarters of a cell in from each side. The menu
-grows out of its row, and closes at once.
+grows out of its row, and closes at once. On a phone, a swipe moves that pill and a tap
+anywhere on the menu runs the item on it.
 
 `Glyphs::menu` is its button, at the right end of the row under the pointer, or of the
-cursor's row after a tap or a finger's scroll. A mouse presses it on the row's last three
-cells, and a finger on the last six. Lit, it lies on the menu's own ground. It takes its
-two cells from the row's facts, then from the middle of the name, and never from the
-name's end. After a click on it, the footer says that a right-click or `m` opens the menu
-too. After a tap it doesn't, because a phone has no right button.
+cursor's row after a tap or a swipe. A mouse presses it on the row's last three cells, and
+a finger on the last six. Lit, it lies on the menu's own ground. It takes its two cells
+from the row's facts, then from the middle of the name, and never from the name's end.
+After a click on it, the footer says that a right-click or `m` opens the menu too. After a
+tap it doesn't, because a phone has no right button.
 
 ## Prompts
 

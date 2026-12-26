@@ -18,7 +18,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
-use agent_filetree::rex::{HostMouse, Link, News};
+use agent_filetree::rex::{HostMouse, Link, News, Request};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::theme::Ground;
@@ -116,6 +116,9 @@ impl Workers {
     pub fn submit_rex(&self, app: &mut App) {
         for request in app.take_rex_requests() {
             self.rex.submit(request);
+        }
+        if app.take_device_question() {
+            self.rex.submit(Request::FindDevice);
         }
     }
 
@@ -917,7 +920,7 @@ mod tests {
         let flow = flow_with_ready_turns(&mut app, WHEEL_TURN, &mut input);
 
         assert_eq!(flow, Flow::Redraw);
-        assert_eq!(app.offset(), 3);
+        assert_eq!(app.offset(), 9);
         let next = input.next().now_or_never().flatten();
         assert_matches!(next, Some(Ok(event)) if event == key);
     }

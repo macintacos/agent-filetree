@@ -678,11 +678,18 @@ Rex's iPhone app sends what a finger does as mouse input. Measured with
 - nothing for a tap or a drag with two fingers, or for a sideways swipe
 - no moves
 
-A mouse reports a move to a cell before it presses or turns the wheel there, so
-`Mouse::note_pointing` takes a press or a turn anywhere else for a finger's. `Pointing`
-holds what differs between the two: the rows a turn scrolls, how wide a menu button's
-target is, and how many rows apart the clicks of a pair can land. A finger's scroll takes
-the pointer away, and `App::menu_button_row` then gives the button to the cursor's row.
+A mouse reports a move to a cell before it presses or turns the wheel there. So
+`App::note_pointing` takes a press or a turn with no such move for a finger's, but only
+while Rex says the pane is on a phone (`Mouse::device`): some terminals report no moves at
+all. `App::ask_device` marks the question due at the start, on a new size, on a focus and
+on such a press from a computer, and `App::take_device_question` hands it to the loop, one
+at a time.
+
+`Pointing` is the mouse or the finger. For a finger, `App::aimed_at` turns the target
+under it into the cursor's row, or the item under the menu's cursor. `App::wheel` moves
+that cursor by one, the way the finger goes, and `App::tap_tree` tells the second tap of a
+pair, which undoes the first and opens the menu. A swipe takes the pointer away, and
+`App::menu_button_row` then gives the menu's button to the cursor's row.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies
@@ -980,7 +987,9 @@ hands them over, and what Rex answers comes back as `AppEvent::Rex`. Each call, 
 included, runs in its own process group, which is killed after `rex::CALL_LIMIT`, 5 s, and
 the call then fails like any other. `Request::Locate` reads `session.view`, which
 `src/rex/place.rs` turns into the pane's `Place`: its window, its share of the window's
-width, whether it is zoomed and whether it has the focus. The loop asks once at start,
+width, whether it is zoomed and whether it has the focus. `Request::FindDevice` finds the
+pane's owner there, the Rex app the user last used the pane from, and `src/rex/device.rs`
+reads from `client.inspect` whether that app runs on a phone. The loop asks once at start,
 after focus reporting is on, so a companion opened beside the agent draws out of focus at
 once; a focus change the terminal reports outranks the answer. Zooming goes by window,
 because `rex zoom -b` also focuses the pane and shows its window. `Unzoom` first checks

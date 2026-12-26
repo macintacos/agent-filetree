@@ -216,26 +216,37 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
 | the icon at the bottom right | click | open or close the feed |
 | the words beside that icon | click | go to [what they name](#the-corner) |
-| the tree, a page, the feed or a list | turn the wheel | scroll it three rows a turn, or one in a terminal that doesn't report the pointer's moves |
+| the tree, a page, the feed or a list | turn the wheel | scroll it three rows a turn |
 
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.
 
 ### On a phone
 
-In Rex's iPhone app, a finger works like the mouse, with these differences:
+In Rex's iPhone app, your finger moves the highlight, and a tap acts on the highlighted
+row wherever in the tree you tap. So you never have to hit a row, which is thinner than a
+fingertip. A row's menu works the same way.
 
-| Do this | To |
-| --- | --- |
-| drag up or down | scroll what is under your finger, a row for each row you cross |
-| flick | keep scrolling after you let go, slower and slower |
-| tap, or touch and hold | do what a click does |
-| tap a file twice, at most one row apart | open its [page](behaviour.md#the-page) |
-| tap a row, then the `⋮` that appears at its right end, or up to five cells left of it | open [the row's menu](behaviour.md#the-menu-for-a-row) |
+| On | Do this | To |
+| --- | --- | --- |
+| the tree | swipe up or down | move the highlight that way, a row for each row you cross |
+| the tree | flick | keep it moving after you let go, slower and slower |
+| the tree | tap, or touch and hold | open or close the highlighted folder, or the highlighted file's [peek](behaviour.md#the-peek) |
+| the tree | tap twice, within 350 ms | open [the highlighted row's menu](behaviour.md#the-menu-for-a-row) |
+| the highlighted row's `⋮`, or up to five cells left of it | tap | open its menu |
+| the highlighted file's peek | tap | open the file's [page](behaviour.md#the-page) |
+| a page's header | tap | go back |
+| a row's menu | swipe up or down | move the menu's highlight that way |
+| a row's menu | tap | do what the highlighted item says |
+| anywhere beside a row's menu | tap | close it |
+| a page, the feed or a list | swipe up or down | scroll it, a row for each row you cross |
 
-A finger can't right-click, and its drag can't mark rows or resize the feed, so use the
-`⋮` and [the keys](#keys) for those. Rex passes on nothing for two fingers or a sideways
+Anywhere else, a tap does what a click does. A finger can't mark rows or resize the feed,
+so use [the keys](#keys) for those. Rex passes on nothing for two fingers or a sideways
 swipe. A tap with three fingers arrives as a tap with one, so it can't do anything else.
+
+A mouse or a trackpad works as in the table above on every device, because only
+[a finger](behaviour.md#a-finger) gets these.
 
 ### The header's toggles
 

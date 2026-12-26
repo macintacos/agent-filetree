@@ -1000,10 +1000,12 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             app.focus_source = FocusSource::Terminal;
             app.request_colours();
             app.unzoom_again();
+            app.ask_device();
             app.set_pane_focus(PaneFocus::Focused)
         }
         &Event::Resize(columns, _) => {
             app.resize_look(columns);
+            app.ask_device();
             app.refresh_diff();
             Flow::Redraw
         }

@@ -10,21 +10,27 @@ Add new entries at the top, dated.
 
 - **Asked:** in Rex on the phone, better "accuracy and feel of scrolling the agent
   filetree with my thumb", and, if possible, "two-finger taps to show menus, three to open
-  the preview, etc."
+  the preview, etc." After trying a tree that scrolled with the thumb: "instead of
+  scrolling, using your thumb to swipe up and down actually moved the current selection",
+  with a tap "tapping the selection that is currently highlighted". Then the same in a
+  row's menu, and all of it "unique to a touch device".
 - **Measured:** what Rex's iPhone app sends for each gesture, with a guided test on the
   maintainer's phone. It sends one turn of the wheel for each row the thumb crosses.
-  Nothing arrives for two fingers, and three fingers arrive as one tap.
-- **Won:** one row a turn for a finger, and three as before for a mouse. After a tap or a
-  finger's scroll, the cursor's row has the `⋮`, on a target six cells wide. A double tap
-  still counts when its taps land a row apart, and opens the file's page as a double click
-  does.
-- **Why:** at three rows a turn, the tree ran three times as far as the thumb, and a flick
-  went about 290 rows. Two fingers send nothing and three can't be told from one, so the
-  menu needs something to tap. A row is about 16 points high on that phone and the
-  maintainer's two taps landed a row apart. Six cells are about 48 points, close to the 44
-  that Apple asks for.
-- **Left alone:** the mouse's three rows, because what Rex sends for a Mac's wheel or
-  trackpad wasn't measured. Nothing else was built to compare.
+  Nothing arrives for two fingers or a sideways swipe, and three fingers arrive as one
+  tap.
+- **Compared:** two builds, tried on that phone. In "Thumb moves highlight", the highlight
+  goes the way the thumb goes. In "Thumb moves rows", the rows follow the thumb and the
+  highlight stays near the middle of the screen.
+- **Won:** "Thumb moves highlight". A tap anywhere on the tree opens or closes the
+  highlighted row, and a double tap opens its menu, where a swipe and a tap do the same to
+  the items. The highlighted row also keeps the `⋮`, on a target six cells wide.
+- **Why:** a row is about 16 points high on that phone, and Apple asks for 44, so a tap
+  aimed at a row often hits its neighbour. Of the gestures that arrive, only the double
+  tap was left for the menu. The first tap acts at once and the second undoes it, because
+  waiting to see whether a second comes would make every tap late. Two taps pair within
+  350 ms and not a mouse's 500, because two taps meant apart came 400 ms apart.
+- **Left alone:** the mouse, which keeps its three rows a turn. Rex says which app the
+  pane is used from, and only a phone's counts as touch.
 
 ## 2026-12-26: A jump glides
 
