@@ -95,8 +95,9 @@ succeeded, failed or denied record ends every touch of its call at the record's 
 a Gap or a switch ends a running touch at its start. A touch whose call has not ended
 reads as ended `RUN_CAP`, 2 minutes, after its start. A turn end ends a Claude Code
 family's calls still running at its time, at that time and with no badge, and their feed
-lines read unknown. It leaves an OpenCode family's running, because OpenCode ends every
-call itself and a root's turn can end before its background subagents do.
+lines read unknown. A Claude Code start folded after its turn's end is ended the same way,
+at that turn end. A turn end leaves an OpenCode family's running, because OpenCode ends
+every call itself and a root's turn can end before its background subagents do.
 
 `Family::turn_start` says when the turn of the root session's newest call began: at the
 last turn end before that call, so the last turn's work still counts while the agent is
@@ -1250,15 +1251,16 @@ own place, so the turn's NDJSON is its only stdout.
 `try sandbox` shares `src/harness/opencode.rs`, the version check and reporter config,
 with `try tui`, which lives in `src/harness/opencode/tui.rs` and, like
 `try tui -t claude`, builds the companion and puts the build first on `opencode`'s `PATH`.
-`sandbox.rs` starts the server, waits until it answers a request for its plugin list, and
-handles signals. Its two child modules under `sandbox/` split by concern: `server.rs`, the
-set-up (the layout, the server's command and env, its config and the service-file JSON),
-where only `Layout::create` touches disk; and `teardown.rs`, the session sweep and the
-teardown report, where only `stop_server` signals. The config denies skills and asks
-before shell commands. The OpenCode server API client, `src/harness/opencode/client.rs`,
-is shared by `sandbox` and `live_test`: it holds `Password`, `Curl`, the `Api` trait, the
-curl config with the credentials on stdin, and the target builders, and only `Curl::call`
-spawns. Teardown reaches the server through `Api`, so tests fake the server in process.
+`sandbox.rs` starts the server, waits until it answers a request for its plugin list, so
+no command starts against a server that can't answer yet, and handles signals. Its two
+child modules under `sandbox/` split by concern: `server.rs`, the set-up (the layout, the
+server's command and env, its config and the service-file JSON), where only
+`Layout::create` touches disk; and `teardown.rs`, the session sweep and the teardown
+report, where only `stop_server` signals. The config denies skills and asks before shell
+commands. The OpenCode server API client, `src/harness/opencode/client.rs`, is shared by
+`sandbox` and `live_test`: it holds `Password`, `Curl`, the `Api` trait, the curl config
+with the credentials on stdin, and the target builders, and only `Curl::call` spawns.
+Teardown reaches the server through `Api`, so tests fake the server in process.
 
 `try tui -t claude` lives in `src/harness/claude/tui.rs`. It fails outside Rex, builds the
 companion with `src/harness.rs`'s `build_companion`, the build `test claude` runs, and

@@ -13,7 +13,7 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Removed
 
-- Guards. `x` no longer locks a path, and agent-filetree no longer stops the agent's edits. To keep an agent out of a file, use its own permission rules.
+- Guards. `x` no longer locks a path, and agent-filetree no longer stops the agent's edits. To keep an agent out of a file, use the agent's own permission rules.
 
 If you used guards, do these when you upgrade:
 

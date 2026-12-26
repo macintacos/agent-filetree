@@ -14,10 +14,10 @@ Claude Code or its Desktop app), and **new**.
 
 The **Final** column is the row's status now: **done** (shipped as the row describes),
 **adapted** (shipped in a different form or in part; a note after the word says how where
-the companion cell doesn't), **dropped** (not built, and not planned), or **deferred**
-(not built yet; the Owner cell links the issue that will build it). Every deferred row,
-and every row adapted in part whose rest is deferred, links its post-MVP issue in the
-Owner cell.
+the companion cell doesn't), **dropped** (not built or since removed, and not planned), or
+**deferred** (not built yet; the Owner cell links the issue that will build it). Every
+deferred row, and every row adapted in part whose rest is deferred, links its post-MVP
+issue in the Owner cell.
 
 **Owner** is the issue under [EXC-2448](https://linear.app/macintacos/issue/EXC-2448)
 whose Parity section names the row, or the post-MVP issue that shipped it. A child of the

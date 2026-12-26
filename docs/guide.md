@@ -158,8 +158,8 @@ Press it again to close it.
    `cargo test · exit 101`.
 2. Click those words. The activity opens with its cursor on that call. From the keyboard,
    press <kbd>A</kbd> to open the activity, <kbd>Ctrl-w j</kbd> to move into it, and
-   <kbd>k</kbd> to reach the line. Go this way for a call that OpenCode's permission rules
-   denied too, because the corner has no words for it.
+   <kbd>k</kbd> to reach the line. The corner doesn't mention a call that OpenCode's
+   permission rules denied, so use the keys to reach that one too.
 3. Press <kbd>Space</kbd>. The call's page shows its whole command, the full reason it
    failed, how long it took and which agent made it, then what has changed in its file
    since the last commit.

@@ -3,7 +3,6 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::io;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::shell::normalize;
@@ -232,17 +231,17 @@ fn repository_of(directory: &Path, fs: &impl Fs) -> Option<PathBuf> {
 
 /// The realpath of a path an edit named, its `..`s folded first.
 fn realpath(path: &Path, fs: &impl Fs) -> PathBuf {
-    realpath_deep(&normalize(path), |path| fs.canonicalize(path))
+    realpath_deep(&normalize(path), fs)
 }
 
 /// The realpath of `path`'s deepest existing ancestor, with the missing rest rejoined.
-fn realpath_deep(path: &Path, realpath: impl Fn(&Path) -> io::Result<PathBuf> + Copy) -> PathBuf {
-    if let Ok(real) = realpath(path) {
+fn realpath_deep(path: &Path, fs: &impl Fs) -> PathBuf {
+    if let Ok(real) = fs.canonicalize(path) {
         return real;
     }
     // ponytail: a dangling symlink is not followed; resolve its target via readlink if that matters.
     match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => realpath_deep(parent, realpath).join(name),
+        (Some(parent), Some(name)) => realpath_deep(parent, fs).join(name),
         _ => path.to_path_buf(),
     }
 }
@@ -274,6 +273,7 @@ pub(super) mod tests {
     use std::os::unix::fs::symlink;
 
     use agent_filetree::follow::Followed;
+    use agent_filetree::tree::RealFs;
     use agent_filetree_core::WriteKind;
 
     use super::*;
@@ -790,10 +790,7 @@ pub(super) mod tests {
     fn realpath_deep_gives_an_existing_paths_realpath() {
         let (_temp, dir) = tempdir();
         fs::create_dir(dir.join("src")).unwrap();
-        assert_eq!(
-            realpath_deep(&dir.join("src"), |path| fs::canonicalize(path)),
-            dir.join("src")
-        );
+        assert_eq!(realpath_deep(&dir.join("src"), &RealFs), dir.join("src"));
     }
 
     #[test]
@@ -801,7 +798,7 @@ pub(super) mod tests {
         let (_temp, dir) = tempdir();
         fs::create_dir(dir.join("src")).unwrap();
         assert_eq!(
-            realpath_deep(&dir.join("src/new.txt"), |path| fs::canonicalize(path)),
+            realpath_deep(&dir.join("src/new.txt"), &RealFs),
             dir.join("src/new.txt")
         );
     }
@@ -811,7 +808,7 @@ pub(super) mod tests {
         let (_temp, dir) = tempdir();
         fs::create_dir(dir.join("src")).unwrap();
         assert_eq!(
-            realpath_deep(&dir.join("src/a/b/c.txt"), |path| fs::canonicalize(path)),
+            realpath_deep(&dir.join("src/a/b/c.txt"), &RealFs),
             dir.join("src/a/b/c.txt")
         );
     }
@@ -822,7 +819,7 @@ pub(super) mod tests {
         fs::create_dir_all(dir.join("src/secret")).unwrap();
         symlink(dir.join("src/secret"), dir.join("alias")).unwrap();
         assert_eq!(
-            realpath_deep(&dir.join("alias/new.txt"), |path| fs::canonicalize(path)),
+            realpath_deep(&dir.join("alias/new.txt"), &RealFs),
             dir.join("src/secret/new.txt")
         );
     }
@@ -833,9 +830,7 @@ pub(super) mod tests {
         fs::create_dir_all(dir.join("real/root")).unwrap();
         symlink(dir.join("real"), dir.join("link")).unwrap();
         assert_eq!(
-            realpath_deep(&dir.join("link/root/new.txt"), |path| fs::canonicalize(
-                path
-            )),
+            realpath_deep(&dir.join("link/root/new.txt"), &RealFs),
             dir.join("real/root/new.txt")
         );
     }

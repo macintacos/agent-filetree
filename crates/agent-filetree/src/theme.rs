@@ -263,7 +263,7 @@ pub struct Glyphs {
     file_types: &'static [(&'static str, &'static str, Color)],
 }
 
-/// The icons of the footer's corner, beside `Glyphs::denied` and `Glyphs::failed`.
+/// The icons of the footer's corner, beside `Glyphs::failed`.
 #[derive(Debug)]
 pub struct Corner {
     /// The activity is open.

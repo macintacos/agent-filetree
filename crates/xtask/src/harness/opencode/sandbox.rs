@@ -184,7 +184,8 @@ impl Sandbox {
         Ok(listening_url(&String::from_utf8_lossy(&log_text)).map(str::to_owned))
     }
 
-    /// `Some` once the server lists its plugins; fails if the server has exited.
+    /// `Some` once the server has answered an authenticated request for the project, so no command
+    /// starts against a server that can't answer yet; fails if the server has exited.
     fn plugins_listed(&mut self, url: &str) -> anyhow::Result<Option<()>> {
         if !self.server_running() {
             anyhow::bail!(self.start_failure("server exited before it listed its plugins"));

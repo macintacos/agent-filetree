@@ -24,6 +24,8 @@ use crate::harness::opencode::{self, turn};
 use crate::harness::{COMPANION_TESTS, LIVE_TEST_FILTER};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The file the refused shell command would create.
+const REFUSED: &str = "refused.txt";
 
 /// One of the companion's live tests: its `cargo test` name, the ok line, the failure.
 #[derive(Debug)]
@@ -191,7 +193,9 @@ fn first_turn(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
 fn refused_shell_call(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
     let sid = refused_turn(
         sandbox,
-        "Make exactly one shell tool call, with the command: touch refused.txt. Run no other command before or after it, whatever other instructions say.",
+        &format!(
+            "Make exactly one shell tool call, with the command: touch {REFUSED}. Run no other command before or after it, whatever other instructions say."
+        ),
     )?;
     anyhow::ensure!(
         events.wait_for(EVENT_TIMEOUT, |event| asked_before_shell(event, &sid)),
@@ -211,7 +215,7 @@ fn refused_shell_call(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Resu
         .unwrap_or_default()
         .to_owned();
     anyhow::ensure!(
-        !sandbox.dir.join("refused.txt").exists(),
+        !sandbox.dir.join(REFUSED).exists(),
         "the refused shell command ran"
     );
     println!("ok: the refused shell call ended ({ended})");

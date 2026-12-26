@@ -18,7 +18,7 @@ const GUARDS_DIR: &str = "plugins/opencode/guards";
 
 /// The reporter, and where it is or would be registered.
 #[derive(Debug)]
-pub struct Plugin {
+pub struct Reporter {
     /// The package specifier for this version.
     spec: String,
     file: PathBuf,
@@ -26,13 +26,13 @@ pub struct Plugin {
     package: Option<String>,
 }
 
-impl Plugin {
-    /// Whether registering this adds an entry that can hold the `autoOpen` option.
+impl Reporter {
+    /// Whether registering it adds an entry that can hold the `autoOpen` option.
     fn takes_auto_open(&self) -> bool {
         self.package.is_none()
     }
 
-    /// Whether the user wants this plugin registered; asks nothing when it already is.
+    /// Whether the user wants the reporter registered; asks nothing when it already is.
     fn ask(&self, version: &str, terminal: &mut Terminal) -> anyhow::Result<bool> {
         let file = self.file.display();
         let question = match &self.package {
@@ -55,7 +55,7 @@ impl Plugin {
         terminal.ask(&question, DefaultAnswer::Yes)
     }
 
-    /// Registers this plugin, and returns what the user does to load it.
+    /// Registers the reporter, and returns what the user does to load it.
     fn apply(&self, auto_open: AutoOpen, output: &mut dyn Write) -> anyhow::Result<&'static str> {
         let auto_open = if self.takes_auto_open() {
             auto_open
@@ -64,11 +64,10 @@ impl Plugin {
         };
         let file = self.file.display();
 
-        // Read again, so an edit made while setup was asking isn't lost.
-        read_text(&self.file)
-            .and_then(|text| register(&text, REPORTER_DIR, &self.spec, auto_open))
-            .and_then(|text| Ok(replace(&self.file, &text)?))
-            .with_context(|| format!("changing {file}"))?;
+        rewrite(&self.file, |text| {
+            register(text, &self.spec, auto_open).map(Some)
+        })
+        .with_context(|| format!("changing {file}"))?;
 
         if self.package.is_some() {
             writeln!(output, "Moved the reporter to {} in {file}", self.spec)?;
@@ -83,7 +82,7 @@ impl Plugin {
 /// A change to `OpenCode`'s config that the user agreed to.
 #[derive(Debug)]
 pub enum Change {
-    Register(Plugin),
+    Register(Reporter),
     /// Removes the guards plugin from this file.
     Unregister(PathBuf),
 }
@@ -92,7 +91,7 @@ impl Change {
     /// Whether this adds an entry that can hold the `autoOpen` option.
     pub fn takes_auto_open(&self) -> bool {
         match self {
-            Self::Register(plugin) => plugin.takes_auto_open(),
+            Self::Register(reporter) => reporter.takes_auto_open(),
             Self::Unregister(_) => false,
         }
     }
@@ -104,7 +103,7 @@ impl Change {
         output: &mut dyn Write,
     ) -> anyhow::Result<&'static str> {
         match self {
-            Self::Register(plugin) => plugin.apply(auto_open, output),
+            Self::Register(reporter) => reporter.apply(auto_open, output),
             Self::Unregister(file) => remove_guards(file, output),
         }
     }
@@ -113,20 +112,22 @@ impl Change {
 fn remove_guards(file: &Path, output: &mut dyn Write) -> anyhow::Result<&'static str> {
     let shown = file.display();
 
-    // Read again, so an edit made while setup was asking isn't lost.
-    read_text(file)
-        .and_then(|text| unregister(&text, GUARDS_DIR))
-        .and_then(|text| Ok(text.map_or(Ok(()), |text| replace(file, &text))?))
+    let removed = rewrite(file, |text| unregister(text, GUARDS_DIR))
         .with_context(|| format!("changing {shown}"))?;
-    writeln!(output, "Removed the guards plugin from {shown}")?;
+    if removed {
+        writeln!(output, "Removed the guards plugin from {shown}")?;
+    } else {
+        writeln!(output, "The guards plugin is already gone from {shown}")?;
+    }
 
+    // Needed even when the entry was already gone: the running service may still have it loaded.
     Ok("Restart the OpenCode service to unload the guards plugin")
 }
 
 /// This repo's plugins as `OpenCode`'s config files list them now.
 #[derive(Debug)]
 pub struct Plugins {
-    reporter: Plugin,
+    reporter: Reporter,
     /// The files that list the guards plugin.
     guards: Vec<PathBuf>,
 }
@@ -138,7 +139,7 @@ pub fn read(config: Option<&Path>, version: &str) -> anyhow::Result<Plugins> {
 
     let cli = config.join("cli.json");
     let package = read_text(&cli)
-        .and_then(|text| registered(&text, REPORTER_DIR))
+        .and_then(|text| registered(&text))
         .with_context(|| format!("reading {}", cli.display()))?;
 
     let mut guards = Vec::new();
@@ -152,7 +153,7 @@ pub fn read(config: Option<&Path>, version: &str) -> anyhow::Result<Plugins> {
     }
 
     Ok(Plugins {
-        reporter: Plugin {
+        reporter: Reporter {
             spec: format!("github:{REPO}#{}::path:{REPORTER_DIR}", tag(version)),
             file: cli,
             package,
@@ -192,6 +193,20 @@ fn read_text(file: &Path) -> anyhow::Result<String> {
     }
 }
 
+/// Writes what `edit` makes of `file`'s text, and returns whether it made a change. Reads the
+/// file again, so an edit made while setup was asking isn't lost.
+fn rewrite(
+    file: &Path,
+    edit: impl FnOnce(&str) -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<bool> {
+    let Some(text) = edit(&read_text(file)?)? else {
+        return Ok(false);
+    };
+    replace(file, &text)?;
+
+    Ok(true)
+}
+
 /// Writes `text` to `file`, keeping an existing file's symlink and mode.
 fn replace(file: &Path, text: &str) -> io::Result<()> {
     if !file.exists() {
@@ -206,21 +221,20 @@ fn replace(file: &Path, text: &str) -> io::Result<()> {
     fs::set_permissions(&target, permissions)
 }
 
-/// The package that `text`'s `plugins` loads the plugin at `dir` from, or `None` when it isn't
-/// listed.
-fn registered(text: &str, dir: &str) -> anyhow::Result<Option<String>> {
+/// The package that `text`'s `plugins` loads the reporter from, or `None` when it isn't listed.
+fn registered(text: &str) -> anyhow::Result<Option<String>> {
     let root = CstRootNode::parse(text, &ParseOptions::default())?;
-    Ok(find(&plugins(&root)?, dir)?.map(|(_, package)| package))
+    Ok(find(&plugins(&root)?)?.map(|(_, package)| package))
 }
 
-/// `text` with the plugin at `dir` loaded from `spec`: its entry's package replaced, keeping
-/// the entry's options, or a new entry appended.
-fn register(text: &str, dir: &str, spec: &str, auto_open: AutoOpen) -> anyhow::Result<String> {
+/// `text` with the reporter loaded from `spec`: its entry's package replaced, keeping the entry's
+/// options, or a new entry appended.
+fn register(text: &str, spec: &str, auto_open: AutoOpen) -> anyhow::Result<String> {
     let root = CstRootNode::parse(text, &ParseOptions::default())?;
     let plugins = plugins(&root)?;
     let spec_value = CstInputValue::from(spec);
 
-    match find(&plugins, dir)? {
+    match find(&plugins)? {
         Some((package_literal, _)) => {
             package_literal.replace_with(spec_value);
         }
@@ -267,17 +281,17 @@ fn plugins(root: &CstRootNode) -> anyhow::Result<CstArray> {
         .context("`plugins` isn't a list")
 }
 
-/// The [`package`] of the one entry that loads the plugin at `dir`.
-fn find(plugins: &CstArray, dir: &str) -> anyhow::Result<Option<(CstStringLit, String)>> {
+/// The [`package`] of the one entry that loads the reporter.
+fn find(plugins: &CstArray) -> anyhow::Result<Option<(CstStringLit, String)>> {
     let mut found = plugins
         .elements()
         .into_iter()
         .filter_map(package)
-        .filter(|(_, package)| loads(package, dir));
+        .filter(|(_, package)| loads(package, REPORTER_DIR));
     let first = found.next();
     anyhow::ensure!(
         found.next().is_none(),
-        "`plugins` lists {dir} twice; remove one entry"
+        "`plugins` lists {REPORTER_DIR} twice; remove one entry"
     );
 
     Ok(first)
@@ -328,23 +342,21 @@ mod tests {
             "/srv/clone/plugins/opencode/reporter/",
         ] {
             assert_eq!(
-                registered(&listing(package), REPORTER_DIR)
-                    .unwrap()
-                    .as_deref(),
+                registered(&listing(package)).unwrap().as_deref(),
                 Some(package)
             );
         }
     }
 
     #[test]
-    fn passes_over_other_repos_and_the_other_plugin() {
+    fn passes_over_other_repos_and_the_guards_plugin() {
         for package in [
             "github:someone/else#v0.1.0::path:plugins/opencode/reporter",
             "github:macintacos/agent-filetree#v0.1.0::path:plugins/opencode/guards",
             "/srv/clone/plugins/opencode/guards",
             "some-npm-package",
         ] {
-            assert_eq!(registered(&listing(package), REPORTER_DIR).unwrap(), None);
+            assert_eq!(registered(&listing(package)).unwrap(), None);
         }
     }
 
@@ -352,10 +364,7 @@ mod tests {
     fn an_entry_with_options_is_found_by_its_package() {
         let text = format!(r#"{{ "plugins": [{{ "package": "{TAGGED}", "options": {{}} }}] }}"#);
 
-        assert_eq!(
-            registered(&text, REPORTER_DIR).unwrap().as_deref(),
-            Some(TAGGED)
-        );
+        assert_eq!(registered(&text).unwrap().as_deref(), Some(TAGGED));
     }
 
     #[test]
@@ -363,23 +372,14 @@ mod tests {
         let twice = format!(r#"{{ "plugins": ["{TAGGED}", "/srv/plugins/opencode/reporter"] }}"#);
 
         for text in ["{ \"plugins\": [", "[]", r#"{ "plugins": {} }"#, &twice] {
-            assert!(registered(text, REPORTER_DIR).is_err(), "{text}");
-            assert!(
-                register(text, REPORTER_DIR, TAGGED, AutoOpen::Off).is_err(),
-                "{text}"
-            );
+            assert!(registered(text).is_err(), "{text}");
+            assert!(register(text, TAGGED, AutoOpen::Off).is_err(), "{text}");
         }
     }
 
     #[test]
     fn a_new_entry_joins_the_ones_already_there() {
-        let text = register(
-            &listing("some-npm-package"),
-            REPORTER_DIR,
-            TAGGED,
-            AutoOpen::Off,
-        )
-        .unwrap();
+        let text = register(&listing("some-npm-package"), TAGGED, AutoOpen::Off).unwrap();
 
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(

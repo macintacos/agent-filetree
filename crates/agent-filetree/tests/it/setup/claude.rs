@@ -205,6 +205,7 @@ fn a_first_install_adds_the_marketplace_and_installs() {
     assert_eq!(ran.questions(), 2, "{}", ran.screen);
     assert_eq!(changes(&ran.commands), [ADD, INSTALL]);
     assert!(ran.screen.contains("Restart Claude Code"), "{}", ran.screen);
+    assert!(ran.screen.contains("Type /filetree"), "{}", ran.screen);
 }
 
 #[test]

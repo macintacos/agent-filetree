@@ -571,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_of_the_users_own_is_not_told() {
+    fn a_denied_call_is_not_told() {
         let refused = Activity {
             reason: Some("Permission denied: edit".into()),
             at: NOW_MS,

@@ -37,6 +37,8 @@ const HOOK_POLL: Duration = Duration::from_millis(100);
 const CONTEXT_SESSION: &str = "00000000-0000-4000-8000-0000000c0de5";
 // Never written to disk, so only the context section can name it.
 const SELECTED: &str = "quince.txt";
+/// The file the refused shell command would create.
+const REFUSED: &str = "refused.txt";
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
 #[derive(Debug)]
@@ -125,7 +127,7 @@ fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
     let output = run_turn(
         turn_env,
         &[
-            "Run the shell command: touch refused.txt".as_ref(),
+            format!("Run the shell command: touch {REFUSED}").as_ref(),
             "--allowedTools".as_ref(),
             "Read".as_ref(),
         ],
@@ -138,13 +140,10 @@ fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
         );
     };
     anyhow::ensure!(
-        !turn_env.scratch.project.join("refused.txt").exists(),
-        "the refused shell command ran: refused.txt exists"
+        !turn_env.scratch.project.join(REFUSED).exists(),
+        "the refused shell command ran: {REFUSED} exists"
     );
-    wait_for_turn_end(
-        &session_file(&turn_env.scratch.state, &session_id),
-        "refused.txt",
-    )?;
+    wait_for_turn_end(&session_file(&turn_env.scratch.state, &session_id), REFUSED)?;
     println!("ok: the refused shell call sent no end record, and its turn's end closed it");
 
     Ok(())

@@ -125,6 +125,26 @@ fn guards_listed_in_both_files_are_removed_from_each() {
 }
 
 #[test]
+fn a_removal_that_finds_the_guards_entry_gone_says_so() {
+    let machine = machine();
+    machine.write_config("opencode.json", LISTS_GUARDS);
+    symlink("opencode.json", machine.config("opencode.jsonc")).unwrap();
+
+    let ran = machine.setup("n\ny\ny\n");
+
+    ran.result.as_ref().unwrap();
+    assert_eq!(parsed(&machine, "opencode.json"), json!({ "plugins": [] }));
+    let screen = &ran.screen;
+    assert_eq!(
+        screen.matches("Removed the guards plugin").count(),
+        1,
+        "{screen}"
+    );
+    assert_eq!(screen.matches("already gone").count(), 1, "{screen}");
+    assert!(screen.contains("Restart the OpenCode service"), "{screen}");
+}
+
+#[test]
 fn guards_listed_twice_in_one_file_are_both_removed() {
     let machine = machine();
     machine.write_config(
@@ -153,6 +173,7 @@ fn guards_can_be_removed_with_the_reporter_declined() {
     assert_eq!(ran.questions(), 2, "{}", ran.screen);
     assert_eq!(parsed(&machine, "opencode.json"), json!({ "plugins": [] }));
     assert!(!machine.config("cli.json").exists());
+    assert!(!ran.screen.contains("/filetree"), "{}", ran.screen);
 }
 
 #[test]
@@ -225,6 +246,7 @@ fn next_steps_name_only_what_changed() {
     let screen = machine.setup("y\nn\nn\n").screen;
 
     assert!(screen.contains("Start a new OpenCode TUI"), "{screen}");
+    assert!(screen.contains("Type /filetree"), "{screen}");
     assert!(!screen.contains("Restart the OpenCode service"), "{screen}");
 }
 

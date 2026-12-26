@@ -425,7 +425,10 @@ impl Family {
         self.end_running(at);
     }
 
-    /// Ends a call whose start is folded after its turn's end, which only ends the calls it finds.
+    /// Ends a call whose start is folded after its turn's end, because [`Self::end_turn`] ends only
+    /// the calls folded before it.
+    // ponytail: scans every line and touch per late start, and misses a start stamped after its
+    // turn's end or first in its session; the next turn end closes those.
     fn end_late_start(&mut self, activity: &Activity) {
         if activity.phase != Phase::Started {
             return;
