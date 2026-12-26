@@ -9,7 +9,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use super::saturate;
+use super::{MARGIN, saturate};
 use crate::app::App;
 
 /// Lays `ground` under what `area` already holds, in bold on the band and on a picked item, keeping
@@ -163,6 +163,29 @@ fn end_rows(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &Glyphs) {
 pub(super) fn lay_control(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
     lay(buf, area, shades, ground);
     buf.set_style(area, Modifier::BOLD);
+}
+
+/// Rounds the ground of a button in `cells`, which stays inside them.
+pub(super) fn round_button(app: &mut App, cells: Rect) {
+    app.round(Rounded {
+        sides: Sides::Flush,
+        ..Rounded::rows(cells, Ground::Plain)
+    });
+}
+
+/// On a touchscreen, puts a ground under the control whose glyph `cells` hold and the blank cell at
+/// each side of it, so that it looks like something to tap with no pointer to light it. Returns the
+/// cells of that ground, or `cells` on a computer.
+pub(super) fn raise_control(frame: &mut Frame, app: &mut App, cells: Rect) -> Rect {
+    if !app.is_on_touchscreen() || cells.is_empty() {
+        return cells;
+    }
+    let button = cells.outer(MARGIN).intersection(frame.area());
+
+    tint(frame.buffer_mut(), button, &app.shades(), Ground::Hover);
+    round_button(app, button);
+
+    button
 }
 
 /// Lights a button in `area`, whatever that lies on.

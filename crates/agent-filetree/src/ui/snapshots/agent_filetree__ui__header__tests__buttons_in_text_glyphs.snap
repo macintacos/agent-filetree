@@ -1,0 +1,9 @@
+---
+source: crates/agent-filetree/src/ui/header.rs
+expression: "top_rows(&mut app, 34)"
+---
+[
+    "agent-filetree",
+    "  N      -      a      p      i",
+    " sort   fold   auto   peek   info",
+]

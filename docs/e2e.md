@@ -290,11 +290,11 @@ command." Look for:
 
 ## A phone
 
-Skip this section if you have no iPhone with Rex on it.
+Skip this section if you have no iPhone or iPad with Rex on it.
 
-1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo. In Rex's iPhone app,
-   open the Mac's session, then the window with the companion. Tap the tree once, because
-   the first touch after a Mac counts as a mouse's.
+1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo. In Rex's app on the
+   iPhone or iPad, open the Mac's session, then the window with the companion. Tap the
+   tree once, because the first touch after a Mac counts as a mouse's.
 2. Put your thumb anywhere on the tree and move it slowly down. Look for: the highlight
    going down one row for each row you cross, and rows still showing below it at the
    bottom of the screen. Flick. Look for: the highlight running on, then slowing to a
@@ -308,10 +308,17 @@ Skip this section if you have no iPhone with Rex on it.
    different item. Look for: `copy path` running, not the item you tapped, with the menu
    closing and `copied 1 path` in the footer. Open the menu again and tap twice beside it.
    Look for: the menu closing, and nothing else.
-5. Back on the Mac, click a row. Look for: that row opening. Scroll slowly on the
+5. Open a folder, then tap `fold` under the top row. Look for: every folder closing, the
+   button saying `open`, and `expand every folder zR` under the buttons. Tap just above
+   the `?` at the bottom. Look for: the list of keys, over the buttons. Tap the `?` at the
+   bottom again. Look for: the tree and the buttons. Open the companion in a new pane with
+   `/filetree`. Look for: the buttons before you touch that pane.
+6. Back on the Mac, click a row. Look for: that row opening. Scroll slowly on the
    trackpad. Look for: the rows staying under your fingers, and the highlight staying on
-   its row. Flick. Look for: the rows running on, then slowing to a stop.
-6. Run `rm file-*.txt` in the scratch repo.
+   its row. Flick. Look for: the rows running on, then slowing to a stop. Look for: no
+   buttons under the top row. Rest the pointer on the top row. Look for: the five icons in
+   the branch's place.
+7. Run `rm file-*.txt` in the scratch repo.
 
 ## The look and the agent's pane
 

@@ -305,6 +305,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use agent_filetree::launch::Launch;
+    use agent_filetree::rex::Device;
     use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::layout::Rect;
 
@@ -513,6 +514,15 @@ mod tests {
             assert_eq!(app.menu_button(), Some((2, button)), "{x}");
             assert_eq!(app.hovered_row(), Some(2), "{x}");
         }
+    }
+
+    #[test]
+    fn a_touchscreen_has_the_button_on_the_cursors_row_before_any_touch() {
+        let mut app = mouse_app();
+
+        app.device_found(Device::Touchscreen);
+
+        assert_eq!(app.menu_button(), Some((0, MenuButton::Resting)));
     }
 
     /// The fixture app on a phone, its cursor swiped to `ROW`, drawn since.

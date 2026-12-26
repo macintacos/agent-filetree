@@ -13,9 +13,10 @@ reviewer read the departure as intended.
   crowd every row. The footer shows `?` alone, unless `[footer] key_hint` is off, and `?`
   opens the keys sheet. The pointer brings the others: the header's toggles and the corner
   show their key while the pointer is on them, and a row's menu lists its keys.
-- **Hidden controls: the header's toggles show only under the pointer.** The default keeps
-  a control in view. Five toggles would take 15 of 34 cells from the project and its
-  branch. Each one also has a key, which the keys sheet lists.
+- **Hidden controls: on a computer, the header's toggles show only under the pointer.**
+  The default keeps a control in view. Five toggles would take 15 of 34 cells from the
+  project and its branch. Each one also has a key, which the keys sheet lists. On a
+  touchscreen they are always in view.
 - **Icons without words: work that went well.** The default pairs an icon with a word. A
   feed line shows the call's glyph alone, because the verb took 12 cells from the name.
   Trouble keeps its word.

@@ -3,6 +3,8 @@ source: crates/agent-filetree/src/ui/menu.rs
 expression: terminal.backend()
 ---
 " agent-filetree                   "
+"   N      -     a      p     i    "
+"  sort  fold   auto  peek   info  "
 "                                  "
 " + .git                           "
 " - crates                         "
@@ -21,8 +23,6 @@ expression: terminal.backend()
 " @ link-out -> /etc/hosts         "
 " . modified.rs                    "
 " . README.md                      "
-"                                  "
-"                                  "
 "                                  "
 "                                  "
 " ?                              ^ "

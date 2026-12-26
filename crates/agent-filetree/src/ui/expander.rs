@@ -42,6 +42,14 @@ pub fn target(app: &App, row: Rect) -> Option<Rect> {
     Some(Rect { x, width, ..row })
 }
 
+/// The cells of the glyph that `Glyph::Last` puts at the end of its `target`.
+pub(super) fn glyph(target: Rect) -> Rect {
+    let width = target.width.saturating_sub(2);
+    let x = target.right() - width;
+
+    Rect { x, width, ..target }
+}
+
 /// Draws it at the end of `row` and returns what that leaves of the row.
 pub(super) fn draw(buf: &mut Buffer, app: &App, row: Rect) -> Rect {
     let (Some(line), Some(target)) = (line(app, Glyph::Last), target(app, row)) else {

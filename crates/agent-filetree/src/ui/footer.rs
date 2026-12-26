@@ -12,7 +12,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::search::{self, PromptLine};
-use super::{corner, cut_end, join, page, saturate};
+use super::{corner, cut_end, ground, join, page, saturate};
 use crate::app::{App, HELP, MAX_MARKS, MENU, Notice, Target};
 
 /// The blank cells after the help key and before the corner's words.
@@ -114,9 +114,12 @@ fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime) ->
             ..row
         };
         frame.render_widget(lead, area);
-        // A palette's own rows take the clicks while it is open.
-        if is_help_key && !app.is_palette_open() {
-            app.place_target(area, Target::Key(&HELP));
+        // A palette's own rows take the clicks while it is open, but a finger has no key to close
+        // the sheet with.
+        let closes_sheet = app.is_help_open() && app.is_on_touchscreen();
+        if is_help_key && (!app.is_palette_open() || closes_sheet) {
+            let button = ground::raise_control(frame, app, area);
+            app.place_target(button, Target::Key(&HELP));
         }
     }
     if facts.width() == 0 {
@@ -270,18 +273,19 @@ mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::opencode::{ContextDone, ContextError};
     use agent_filetree::pane_paste::PasteError;
+    use agent_filetree::rex::{Device, News};
     use agent_filetree::theme::Ink;
     use agent_filetree_core::{Activity, Kind, Phase};
     use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::style::Color;
 
     use super::{Said, say};
-    use crate::app::touch::tests::double_tap_at;
+    use crate::app::touch::tests::{double_tap_at, touch_at};
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, click_at, mouse_at, move_to, press, render_sized, row_text, typed,
-        van_helsing_shades,
+        app_with_an_edit, app_with_config, click_at, mouse_at, move_to, press, render_sized,
+        row_text, typed, van_helsing_shades,
     };
 
     fn footer(app: &mut App, width: u16) -> String {
@@ -570,5 +574,79 @@ mod tests {
                 assert_eq!(app.is_help_open(), is_help_open, "{keys} at {column}");
             }
         }
+    }
+
+    #[test]
+    fn a_fingertip_beside_the_help_key_or_the_activitys_icon_presses_it() {
+        // In the pane's cells, whose first and last columns are margins.
+        for (at, opens_help, opens_activity) in [
+            ((1, 11), true, false),
+            ((4, 10), true, false),
+            ((5, 10), false, false),
+            ((4, 9), false, false),
+            ((34, 10), false, true),
+            ((34, 9), false, false),
+        ] {
+            let mut app = typed("");
+            footer(&mut app, 34);
+
+            touch_at(&mut app, at, 0);
+
+            assert_eq!(
+                (app.is_help_open(), app.is_feed_shown()),
+                (opens_help, opens_activity),
+                "{at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tap_anywhere_on_the_help_keys_ground_opens_the_keys_and_the_next_closes_them() {
+        for x in 0..3 {
+            let mut app = typed("");
+            footer(&mut app, 34);
+
+            for is_open in [true, false] {
+                touch_at(&mut app, (x, 11), 0);
+                footer(&mut app, 34);
+
+                assert_eq!(app.is_help_open(), is_open, "{x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fingertip_on_a_call_beside_the_help_key_goes_to_the_call() {
+        let mut app = app_with_an_edit("A");
+        let edits = (2..9).map(|id| Activity {
+            paths: vec![PathBuf::from(test_fs::ROOT).join("README.md")],
+            ..test_fs::activity(&id.to_string(), Kind::Write, Phase::Succeeded)
+        });
+        let followed = AppEvent::Followed(Followed::Activity(edits.collect()));
+        flow_for_event(&mut app, followed, &test_fs::fixture_fs());
+        let terminal = render_sized(&mut app, 34, 12);
+        assert!(row_text(&terminal, 10).contains("README.md"));
+
+        touch_at(&mut app, (2, 10), 0);
+
+        assert!(app.is_feed_active() && !app.is_help_open());
+    }
+
+    #[test]
+    fn on_a_touchscreen_the_help_key_and_the_icon_lie_on_grounds_of_their_own() {
+        let mut app = typed("");
+        app.set_shades(&van_helsing_shades());
+        let hover = Color::Rgb(0x1c, 0x1d, 0x1f);
+        let lit = |app: &mut App| -> Vec<u16> {
+            let terminal = render_sized(app, 34, 12);
+            let buffer = terminal.backend().buffer();
+            (0..34).filter(|&x| buffer[(x, 11)].bg == hover).collect()
+        };
+        assert!(lit(&mut app).is_empty(), "a computer");
+
+        let found = AppEvent::Rex(News::Device(Device::Touchscreen));
+        flow_for_event(&mut app, found, &test_fs::fixture_fs());
+
+        assert_eq!(lit(&mut app), [0, 1, 32, 33]);
     }
 }

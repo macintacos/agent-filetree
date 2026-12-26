@@ -3,6 +3,8 @@ source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
 "agent-filetree                          "
+"   N       -       a        p       i   "
+" sort    fold     auto    peek    info  "
 "+ .git                                  "
 "- crates                                "
 " - core                                 "
@@ -11,6 +13,4 @@ expression: terminal.backend()
 " . Cargo.toml                           "
 "+ docs                                  "
 ". a-file-name-longer-~n-thirty-cells.txt"
-"* AGENTS.md                             "
-". CLAUDE.md                             "
 "?                                      ^"

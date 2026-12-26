@@ -1,0 +1,9 @@
+---
+source: crates/agent-filetree/src/ui/header.rs
+expression: "top_rows(&mut app, 34)"
+---
+[
+    "agent-filetree",
+    "  \u{f15d}      \u{eac5}      \u{f13ac}      \u{ec00}      \u{f178c}",
+    " sort   fold   auto   peek   info",
+]

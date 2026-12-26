@@ -390,7 +390,7 @@ mod tests {
 
         let mut expected = vec![Area::Item; 9];
         expected[0] = Area::Row;
-        assert_eq!(card(&app, &terminal), (5, expected));
+        assert_eq!(card(&app, &terminal), (7, expected));
         insta::assert_snapshot!(terminal.backend());
     }
 

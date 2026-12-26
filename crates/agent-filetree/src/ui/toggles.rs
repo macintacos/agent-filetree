@@ -1,11 +1,12 @@
-//! The header's toggles: a glyph each for the state it is in, and what a click on one does.
+//! The header's toggles: a glyph each for the state it is in, and what a click on one does. On a
+//! touchscreen they are a bar of buttons under the header.
 
-use agent_filetree::theme::{Ink, Switch};
+use agent_filetree::theme::{Ground, Ink, Switch};
 use agent_filetree::tree::SortOrder;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 
 use super::{cut_end, ground};
 use crate::app::{App, ColumnChoice, Target, Toggle};
@@ -23,6 +24,83 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, strip: Rect) {
     if let Some((toggle, cells)) = app.hovered_toggle() {
         let ground = app.control_ground(Target::Toggle(toggle));
         ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
+    }
+}
+
+/// The rows of the bar of buttons: an icon over its label.
+const BAR_ROWS: u16 = 2;
+/// The most cells a button's label takes, so that all five fit a pane 26 columns wide.
+const LABEL_CELLS: u16 = 4;
+/// The fewest rows a pane has for the bar.
+const LEAST_WITH_BAR: u16 = 12;
+
+/// The rows the bar takes in a pane `height` rows tall: none on a computer, whose pointer brings the
+/// toggles up in the header.
+pub(super) fn bar_rows(app: &App, height: u16) -> u16 {
+    if app.is_on_touchscreen() && height >= LEAST_WITH_BAR {
+        BAR_ROWS
+    } else {
+        0
+    }
+}
+
+/// Draws the toggles in `bar` as buttons side by side, each a labelled icon on a ground of its own,
+/// and places a target on each that takes the row `below` too, where nothing else has a tap.
+pub(super) fn draw_bar(frame: &mut Frame, app: &mut App, bar: Rect, below: Rect) {
+    if bar.is_empty() {
+        return;
+    }
+    let buttons: [Rect; Toggle::ALL.len()] =
+        Layout::horizontal([Constraint::Fill(1); Toggle::ALL.len()])
+            .spacing(1)
+            .areas(bar);
+    let shades = app.shades();
+    let has_labels = buttons.iter().all(|cells| cells.width >= LABEL_CELLS);
+
+    for (toggle, cells) in Toggle::ALL.into_iter().zip(buttons) {
+        let height = cells.height + below.height.min(1);
+        app.place_target(Rect { height, ..cells }, Target::Toggle(toggle));
+
+        let mut text = Text::from(Line::from(glyph(app, toggle)));
+        if has_labels {
+            text.push_line(Span::styled(label(app, toggle), label_style(app, toggle)));
+        }
+        frame.render_widget(text.centered(), cells);
+
+        if app.is_hovered(Target::Toggle(toggle)) {
+            ground::light_button(frame.buffer_mut(), cells, &shades);
+        } else {
+            ground::tint(frame.buffer_mut(), cells, &shades, Ground::Hover);
+        }
+        ground::round_button(app, cells);
+    }
+}
+
+/// `toggle`'s label in the bar, at most `LABEL_CELLS` wide.
+fn label(app: &App, toggle: Toggle) -> &'static str {
+    match toggle {
+        Toggle::Sort => "sort",
+        Toggle::Folds if app.tree().has_open_folder() => "fold",
+        Toggle::Folds => "open",
+        Toggle::AutoCollapse => "auto",
+        Toggle::Preview => "peek",
+        Toggle::Details => "info",
+    }
+}
+
+/// A switch that is off recedes, as its glyph does.
+fn label_style(app: &App, toggle: Toggle) -> Style {
+    let is_off = match toggle {
+        Toggle::Sort | Toggle::Folds => false,
+        Toggle::AutoCollapse => !app.is_auto_collapse_on(),
+        Toggle::Preview => !app.keeps_peek(),
+        Toggle::Details => !app.are_details_shown(),
+    };
+
+    if is_off {
+        Style::new().fg(app.shades().ink(Ink::Dim))
+    } else {
+        Style::new()
     }
 }
 

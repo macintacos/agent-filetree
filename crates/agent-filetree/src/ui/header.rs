@@ -24,15 +24,16 @@ const LEAST_BRANCH: usize = 6;
 const GAP: usize = 2;
 
 /// Draws the header in `row` and places what the pointer can rest on there: the project, then
-/// its branch and the repo's state, or the toggles while the pointer is on the row.
-pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect) {
+/// its branch and the repo's state, or, unless a bar under it has them, the toggles while the
+/// pointer is on the row.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, has_bar: bool) {
     let project = app.main_checkout().map_or_else(
         || root_name(app.project()),
         |name| printable(OsStr::new(name)),
     );
     app.place_target(row, Target::Header);
 
-    if app.is_header_hovered() {
+    if app.is_header_hovered() && !has_bar {
         draw_toggles(frame, app, &project, row);
     } else {
         draw_resting(frame, app, &project, row);
@@ -262,12 +263,14 @@ mod tests {
     use std::time::Duration;
 
     use agent_filetree::git_status::{Branch, GitRead, Head, Repo};
+    use agent_filetree::rex::{Device, News};
     use agent_filetree::theme::{GlyphSet, Ink};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::Phase;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
     use ratatui::style::{Color, Modifier};
 
+    use crate::app::touch::tests::touch_at;
     use crate::app::{App, AppEvent, Flow, Toggle, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
     use crate::ui::tests::{
@@ -1089,6 +1092,151 @@ mod tests {
 
             let rows = [resting, row_text(&terminal, 0), row_text(&terminal, 1)];
             insta::assert_debug_snapshot!(format!("header_in_{name}_glyphs"), rows);
+        }
+    }
+
+    /// `app` once Rex says a finger uses its pane.
+    fn on_a_tablet(mut app: App) -> App {
+        let found = AppEvent::Rex(News::Device(Device::Touchscreen));
+        flow_for_event(&mut app, found, &test_fs::fixture_fs());
+        app
+    }
+
+    /// The header of `app` and the two rows under it, in a pane 24 rows tall.
+    fn top_rows(app: &mut App, width: u16) -> [String; 3] {
+        let terminal = render_sized(app, width, 24);
+        [0, 1, 2].map(|y| row_text(&terminal, y).trim_end().to_owned())
+    }
+
+    #[test]
+    fn on_a_touchscreen_the_toggles_are_labelled_buttons_before_any_touch() {
+        let mut app = on_a_tablet(on_main(None, 5));
+        hide_details(&mut app);
+
+        assert_eq!(
+            top_rows(&mut app, 34),
+            [
+                "agent-filetree git main  5 changed",
+                "  N      -      a      p      i",
+                " sort   fold   auto   peek   info",
+            ]
+        );
+        assert_eq!(
+            top_rows(&mut app, 26),
+            [
+                "agent-filetree git main",
+                " N     -    a     p    i",
+                "sort fold  auto peek  info",
+            ]
+        );
+        assert_eq!(
+            top_rows(&mut app, 23),
+            ["agent-filetree git main", " N    -    a   p    i", ""]
+        );
+    }
+
+    #[test]
+    fn draws_a_touchscreens_buttons_in_every_glyph_set() {
+        for (set, name) in [
+            (GlyphSet::Nerd, "nerd"),
+            (GlyphSet::Plain, "plain"),
+            (GlyphSet::Text, "text"),
+        ] {
+            let mut app = on_a_tablet(app_with_glyphs(test_fs::fixture(), set, ""));
+
+            insta::assert_debug_snapshot!(
+                format!("buttons_in_{name}_glyphs"),
+                top_rows(&mut app, 34)
+            );
+        }
+    }
+
+    #[test]
+    fn a_tap_anywhere_on_a_button_does_what_its_key_does() {
+        for (index, key) in [(0, "og"), (1, "zM"), (2, "zA"), (3, "P"), (4, "I")] {
+            for (x, y) in [(0, 1), (5, 1), (0, 2), (5, 2), (3, 3)] {
+                let [mut tapped, mut pressed] = [(); 2].map(|()| on_a_tablet(typed("")));
+                render_sized(&mut tapped, 34, 24);
+
+                // Past the pane's margin.
+                touch_at(&mut tapped, (1 + 7 * index + x, y), 0);
+                press(&mut pressed, key);
+                for app in [&mut tapped, &mut pressed] {
+                    press(app, "<Esc>");
+                }
+
+                let [tapped, pressed] =
+                    [tapped, pressed].map(|mut app| render_sized(&mut app, 34, 24));
+                assert_eq!(
+                    tapped.backend().buffer(),
+                    pressed.backend().buffer(),
+                    "{key} at {x}, {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_tapped_button_says_what_the_next_tap_does() {
+        let mut app = on_a_tablet(typed(""));
+        render_sized(&mut app, 40, 24);
+
+        touch_at(&mut app, (3, 1), 0);
+
+        let terminal = render_sized(&mut app, 40, 24);
+        assert_eq!(row_text(&terminal, 3).trim(), "sort: git -> modified om");
+    }
+
+    #[test]
+    fn a_button_is_a_ground_of_its_own_and_steps_up_while_a_finger_holds_it() {
+        let mut app = on_a_tablet(on_main(None, 5));
+        app.set_shades(&van_helsing_shades());
+        let (rest, held) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x2c, 0x2e, 0x2f));
+        let grounds = |app: &mut App| {
+            let terminal = render_sized(app, 34, 24);
+            [0, 5, 6, 7].map(|x| terminal.backend().buffer()[(x, 1)].bg)
+        };
+
+        assert_eq!(grounds(&mut app), [rest, rest, Color::Reset, rest]);
+
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), 2, 1);
+
+        assert_eq!(grounds(&mut app), [held, held, Color::Reset, rest]);
+    }
+
+    #[test]
+    fn a_search_opens_under_the_buttons_and_a_list_over_them() {
+        let mut searching = on_a_tablet(typed("g/x<CR>"));
+        let terminal = render_sized(&mut searching, 34, 24);
+        assert!(row_text(&terminal, 2).contains("sort   fold"));
+        assert!(row_text(&terminal, 3).starts_with("g/x"));
+
+        let mut listing = on_a_tablet(typed("?"));
+        assert!(!top_rows(&mut listing, 34).concat().contains("sort   fold"));
+    }
+
+    #[test]
+    fn a_pane_of_few_rows_has_no_buttons_and_a_tap_on_its_header_shows_the_toggles() {
+        let mut app = on_a_tablet(typed(""));
+        for (height, has_buttons) in [(11, false), (12, true), (15, true)] {
+            let terminal = render_sized(&mut app, 34, height);
+            assert_eq!(
+                row_text(&terminal, 2).contains("sort"),
+                has_buttons,
+                "{height}"
+            );
+        }
+
+        render_sized(&mut app, 34, 11);
+        touch_at(&mut app, (3, 0), 0);
+        assert!(row_text(&render_sized(&mut app, 34, 11), 0).contains("N  -  a  p  i"));
+    }
+
+    #[test]
+    fn a_touchscreens_pane_of_any_size_draws() {
+        let mut app = on_a_tablet(on_main(Some((1, 1)), 5));
+        for (width, height) in (1..=40).flat_map(|w| (1..=26).map(move |h| (w, h))) {
+            render_sized(&mut app, width, height);
         }
     }
 }
