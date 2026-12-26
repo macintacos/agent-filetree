@@ -325,21 +325,22 @@ Rex the command answers that it needs Rex.
 The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
-over terminal input, an `AppEvent` channel and a frame tick that runs only while something
-animates. The terminal holds its picture while a frame is drawn, because a new size wipes
-the screen before the frame is laid out. SIGTERM, SIGHUP and the `--parent-pid` watch quit
-through that channel. Terminal input comes from a thread of its own
-(`event_loop::spawn_input`), because crossterm's read spins once the terminal hangs up and
-would starve that channel. crossterm reads a colour reply as key presses, so that thread
-also passes every event through `terminal_colours::ReplyFilter`, which takes those keys
-out of the input and gives the colours they carry, sent on as `AppEvent::TerminalColours`
-(see Terminal colours below). `opencode::follow_session`, following `--service-file` or
-the default service file, reports what it hears through it as `AppEvent::Followed`,
-wrapping a `follow::Followed` from `src/follow.rs`, connection changes included. A new
-event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
-holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
-ends the loop with an error. The input thread is the exception: it can't be joined, so it
-sends to the channel directly. The log goes to
+over terminal input, an `AppEvent` channel, a frame tick that runs only while something
+animates, and a faster one that runs only while the tree or a page glides. Wheel turns
+that have already arrived share one frame. The terminal holds its picture while a frame is
+drawn, because a new size wipes the screen before the frame is laid out. SIGTERM, SIGHUP
+and the `--parent-pid` watch quit through that channel. Terminal input comes from a thread
+of its own (`event_loop::spawn_input`), because crossterm's read spins once the terminal
+hangs up and would starve that channel. crossterm reads a colour reply as key presses, so
+that thread also passes every event through `terminal_colours::ReplyFilter`, which takes
+those keys out of the input and gives the colours they carry, sent on as
+`AppEvent::TerminalColours` (see Terminal colours below). `opencode::follow_session`,
+following `--service-file` or the default service file, reports what it hears through it
+as `AppEvent::Followed`, wrapping a `follow::Followed` from `src/follow.rs`, connection
+changes included. A new event source adds an `AppEvent` variant, spawns its producer into
+the loop's `JoinSet` holding a `Sender` clone, and maps the variant in `flow_for_event`; a
+producer that fails ends the loop with an error. The input thread is the exception: it
+can't be joined, so it sends to the channel directly. The log goes to
 `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 `Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
@@ -510,6 +511,35 @@ As with the menu, the first frame that draws the tree starts its clock
 the text of the drawn rows back toward their grounds with `Shades::risen`. It is off
 without `App::is_shimmer_on`, and while the terminal's colours are unknown.
 
+`src/app/glide.rs` draws the tree's way to where a jump took it, and the tree's or a
+page's way to where the wheel scrolled it. The view itself moves at once, so keys and
+requests see where it rests, and `App::glide`, called last in `App::advance`, works out
+how far from there the frame shows it. `App::drawn_offset` and `App::drawn_cursor` are
+what a view draws and what the pointer is tested against, and `App::offset` and
+`App::cursor` are where the tree rests. `App::drawn_page_offset` and `App::page_offset`
+are the same two for a page.
+
+A jump runs on a clock, over `theme::GLIDES`. These start no glide: a finger's swipe, a
+single step, a row held in place as others come or go, a change of the tree's height, and
+anything without `App::is_shimmer_on`.
+
+A scroll has no clock, because the next turn can come at any time. `Coast` keeps how many
+rows are left to show, adds each turn to them, and has `theme::coasted` shrink them by the
+time since the last frame. `Glide` holds the tree's, and `Page` in `src/app/page.rs` holds
+a page's beside its `View`. Only whole rows are drawn, and no constant says which scroll
+is fast. Turns that come one at a time show at once, because less than a row is left by
+the first frame, while quick ones add up. Without `App::is_shimmer_on`, every scroll shows
+at once.
+
+`Coast` drops what is left when anything but the wheel or a refresh of the rows has moved
+the view since, and a jump then sets out from where the last frame drew the tree.
+`App::refresh_rows` carries a scroll in progress on with `App::carry_coast`, so a call or
+a new file doesn't cut it short. As the rows go by, `App::glide` records the one now under
+the pointer with `App::rest_pointer`, so the next frame's `App::note_shift` sees no shift
+and the hover stays. While a page is drawn short of its rest,
+`App::drawn_page_cursor_rows` keeps the cursor the wheel drags at the edge of what is
+drawn.
+
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
 file the shown family touched, other than by a search, until `FOLLOW_FOR` (3 s) after its
@@ -527,8 +557,9 @@ than on the root itself, that shimmers (`app::shimmer_of`, which the tree view s
 a menu or a new root's tree still opening in the frame on screen, so the frame that clears
 them is always drawn. One sleep wakes the loop at `App::next_wake(now)`, the soonest of
 the next auto-collapse, the next second a row counts for a running call while the shimmer
-is off, a due move to the agent's directory and a file waiting for the cursor, so nothing
-runs while nothing is lit, opening or waiting.
+is off, a due move to the agent's directory, a file waiting for the cursor and the end of
+a tap's wait for a second. A glide has a faster tick of its own, which runs only while
+`App::is_gliding()`, so nothing runs while nothing is lit, opening, gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
@@ -657,6 +688,39 @@ and each focus gained. A mouse event that came while that mouse was in use is it
 then a click is a press just now with the pointer still in place. Any other came from
 another machine's Rex, whose button nothing reports, and then a click is a focus soon
 after a move.
+
+Rex's iPhone app sends what a finger does as mouse input. Measured with
+1.0.4-preview.2506, it sends:
+
+- one turn of the wheel for each row a finger crosses, on the cell the finger is on, and
+  after a flick more turns on the last cell, slower and slower, for about three seconds
+- a press and its release at once for a tap, for a finger held in place, and for a tap
+  with three fingers
+- nothing for a tap or a drag with two fingers, or for a sideways swipe
+- no moves
+
+A mouse reports a move to a cell before it presses or turns the wheel there. So
+`App::note_pointing` takes a press or a turn with no such move for a finger's, but only
+while Rex says the pane is on a phone (`TouchInput::device`): some terminals report no
+moves at all. The question is due at the start. `App::ask_device` makes it due again on a
+new size, on a focus and on such a press or turn from a computer, once for each cell.
+While an answer is on its way, it waits for that answer and is then asked once more.
+`App::take_device_question` hands it to the loop. When the answer names another device,
+`App::device_found` forgets the mouse's last cell and the pointer, so a touch on that cell
+is a finger's, and input is a mouse's until the next touch.
+
+`src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
+finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.
+`App::swipe` moves the cursor of the tree or of an open menu by one, the way the finger
+goes, or scrolls what else is there. `App::tap` keeps a tap on the tree or on an open menu
+as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
+`App::next_wake` covers the end of that wait. When it is up, the event loop calls
+`App::finish_tap`, and `App::act_on_tap` does what one tap asks. `CursorState::Tapped`
+lights the row meanwhile. While a menu is open, `App::reachable_at` gives a finger the
+menu's highlighted item wherever it is. A swipe takes the pointer away, and
+`App::menu_button_row` in `src/app/mouse.rs` then gives the menu's button to the cursor's
+row. `App::turn` there picks `App::wheel` or `App::swipe`, which share `App::scrolled_at`
+and `App::scroll`.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies
@@ -949,21 +1013,26 @@ from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `P
 runs rex through `rex::run`, which waits and returns why it failed.
 
 Rex: `rex::Link` (`src/rex/link.rs`) is one thread that runs `rex` for the companion's own
-pane, so the loop never waits on it. `App` queues each `rex::Request`, `Workers::submit`
-hands them over, and what Rex answers comes back as `AppEvent::Rex`. Each call, a paste's
+pane, so the loop never waits on it. `App` queues each `rex::Request` but `FindDevice`,
+`Workers::submit` hands them over, and what Rex answers comes back as `AppEvent::Rex`.
+`Workers::submit_rex` sends `FindDevice` when `App::take_device_question` says to, because
+many events raise that question and one answer settles them all. Each call, a paste's
 included, runs in its own process group, which is killed after `rex::CALL_LIMIT`, 5 s, and
 the call then fails like any other. `Request::Locate` reads `session.view`, which
 `src/rex/place.rs` turns into the pane's `Place`: its window, its share of the window's
-width, whether it is zoomed and whether it has the focus. The loop asks once at start,
-after focus reporting is on, so a companion opened beside the agent draws out of focus at
-once; a focus change the terminal reports outranks the answer. Zooming goes by window,
-because `rex zoom -b` also focuses the pane and shows its window. `Unzoom` first checks
-that the companion's pane is the one zoomed, and answers with the place the pane has after
-it. `Float` wraps its program in a shell that focuses the companion's pane once the
-program is done, because Rex picks the next pane by its place in the layout; one that
-can't open comes back as `News::FloatFailed` for the footer. While a look is open, the
-thread reads the agent's `program_status` every second (`STATUS_POLL`), and
-`src/rex/status.rs` picks the record to show.
+width, whether it is zoomed and whether it has the focus. The loop asks for the place once
+at start, after focus reporting is on, so a companion opened beside the agent draws out of
+focus at once; a focus change the terminal reports outranks the answer.
+`Request::FindDevice` finds the pane's owner in `session.view`, the Rex app the user last
+used the pane from, and `src/rex/device.rs` reads from `client.inspect` whether that app
+runs on iOS. A phone becomes the owner only with its first touch, so that touch is still a
+mouse's. Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its
+window. `Unzoom` first checks that the companion's pane is the one zoomed, and answers
+with the place the pane has after it. `Float` wraps its program in a shell that focuses
+the companion's pane once the program is done, because Rex picks the next pane by its
+place in the layout; one that can't open comes back as `News::FloatFailed` for the footer.
+While a look is open, the thread reads the agent's `program_status` every second
+(`STATUS_POLL`), and `src/rex/status.rs` picks the record to show.
 
 The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`

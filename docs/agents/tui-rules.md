@@ -9,10 +9,13 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 
 - **Render only the visible rows.** A repo can hold many thousands of files, so each frame
   draws the rows on screen and nothing more.
-- **Animate only while something is lit, opening or fading in.** A row is lit while it
-  shows live activity, and the shimmer redraws only then. A menu redraws only until it is
-  open, and a tree on a new root only until its rows are at full strength. When none of
-  these holds, the companion stops redrawing.
+- **Animate only while something is lit, opening, gliding or fading in.** A row is lit
+  while it shows live activity, and the shimmer redraws only then. A menu redraws only
+  until it is open. After a jump or a fast scroll, the tree or the page redraws only until
+  it rests. On a new root, the tree redraws only until its rows are at full strength. When
+  none of these holds, the companion stops redrawing. Never glide what a finger's swipe
+  moves, because the user's finger is already moving it. Never glide a single step,
+  because it is pressed over and over, or a row held in place as others come or go.
 - **Strip or escape control characters before rendering.** Any text that comes from the
   repo or the agent can carry C0 and C1 control characters, OSC sequences or CSI
   sequences, which would let it move the cursor or rewrite the terminal. That covers file

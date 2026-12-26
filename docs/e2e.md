@@ -280,6 +280,39 @@ command." Look for:
    on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
    Look for: the branch back.
 
+## A jump
+
+1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo, so its tree is
+   longer than the screen.
+2. In the companion, press `G`, then `gg`. Look for: the rows and the cursor gliding
+   there, fast and then slower. Press `j`. Look for: the cursor moving at once.
+3. Run `rm file-*.txt` in the scratch repo.
+
+## A phone
+
+Skip this section if you have no iPhone with Rex on it.
+
+1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo. In Rex's iPhone app,
+   open the Mac's session, then the window with the companion. Tap the tree once, because
+   the first touch after a Mac counts as a mouse's.
+2. Put your thumb anywhere on the tree and move it slowly down. Look for: the highlight
+   going down one row for each row you cross, and rows still showing below it at the
+   bottom of the screen. Flick. Look for: the highlight running on, then slowing to a
+   stop.
+3. With a file highlighted, tap another row. Look for: the highlighted row lighting up at
+   once, then its peek, and the highlight where it was. Tap the peek. Look for: the file's
+   page. Tap the page's top row. Look for: the tree.
+4. Tap twice, quickly. Look for: the highlighted row's menu, with the peek or the folder
+   never opening or closing, and `tap to run, tap twice to close` in the footer. Swipe to
+   `copy path`. Look for: the menu's highlight moving, and the tree's staying. Tap a
+   different item. Look for: `copy path` running, not the item you tapped, with the menu
+   closing and `copied 1 path` in the footer. Open the menu again and tap twice beside it.
+   Look for: the menu closing, and nothing else.
+5. Back on the Mac, click a row. Look for: that row opening. Scroll slowly on the
+   trackpad. Look for: the rows staying under your fingers, and the highlight staying on
+   its row. Flick. Look for: the rows running on, then slowing to a stop.
+6. Run `rm file-*.txt` in the scratch repo.
+
 ## The look and the agent's pane
 
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree

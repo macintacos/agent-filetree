@@ -191,6 +191,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 pub(super) fn heard(app: &mut App, news: News) -> Flow {
     match news {
         News::Place(place) => app.place_found(place),
+        News::Device(device) => app.device_found(device),
         News::ZoomFailed if let Stage::Widening { asked, .. } = app.look.stage => {
             app.go_without_room(asked);
             Flow::Redraw

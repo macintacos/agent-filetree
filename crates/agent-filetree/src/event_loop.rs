@@ -4,6 +4,7 @@ use std::io;
 use std::iter;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
@@ -17,7 +18,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
-use agent_filetree::rex::{HostMouse, Link, News};
+use agent_filetree::rex::{HostMouse, Link, News, Request};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::theme::Ground;
@@ -25,13 +26,14 @@ use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
-use crossterm::event::{self, Event};
+use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use crossterm::style::Print;
 use crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, WindowSize, window_size,
 };
 use crossterm::{execute, queue};
-use futures_util::{Stream, StreamExt};
+use futures_util::stream::Peekable;
+use futures_util::{FutureExt, Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
@@ -44,6 +46,8 @@ use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_m
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
+/// A glide's frame: at `FRAME`'s length it would show in four steps.
+const GLIDE_FRAME: Duration = Duration::from_millis(16);
 const PARENT_POLL: Duration = Duration::from_secs(2);
 /// How often a pane without the focus asks for the terminal's colours, which can change with the
 /// system's appearance at any moment.
@@ -69,8 +73,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
     /// a peek or a page waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
-    /// queues the launch, the context send or clear, the paste and the Rex requests a key asked
-    /// for, and tells the context sinks which session shows.
+    /// queues the launch, the context send or clear and the paste a key asked for, and what `app`
+    /// asks of Rex, and tells the context sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -113,6 +117,9 @@ impl Workers {
         for request in app.take_rex_requests() {
             self.rex.submit(request);
         }
+        if app.take_device_question() {
+            self.rex.submit(Request::FindDevice);
+        }
     }
 
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
@@ -145,8 +152,8 @@ impl Workers {
     }
 }
 
-/// Draws `app`, then redraws only when input, an event, an animation frame, a due
-/// auto-collapse or a due move to the agent's directory asks for it, until one of them asks to
+/// Draws `app`, then redraws only when input, an event, an animation frame, the end of a tap's wait
+/// or anything else due by `App::next_wake` asks for it, until one of them asks to
 /// quit, a producer in `producers` fails, or the terminal hangs up mid-draw. Before each draw,
 /// `App::advance` brings reveal, follow and auto-collapse up to the frame's time, then the
 /// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
@@ -159,14 +166,17 @@ impl Workers {
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
-    mut input: impl Stream<Item = io::Result<Event>> + Unpin,
+    input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
     workers: &mut Workers,
     mut corners: Option<&mut Corners>,
 ) -> anyhow::Result<()> {
+    let mut input = input.peekable();
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut glide_tick = interval(GLIDE_FRAME);
+    glide_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut colour_tick = interval(COLOUR_POLL);
     colour_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     // Kept between resizes, because asking for it opens the terminal's device.
@@ -199,28 +209,13 @@ pub async fn run(
         }
         let wake_in = app.next_wake(SystemTime::now());
         let flow = tokio::select! {
-            input = input.next() => match input {
-                Some(input) => {
-                    let input = input.context("reading terminal input")?;
-                    if matches!(input, Event::Resize(..)) {
+            first = input.next() => match first {
+                Some(first) => {
+                    let first = first.context("reading terminal input")?;
+                    if matches!(first, Event::Resize(..)) {
                         window = window_size().ok();
                     }
-                    let now = SystemTime::now();
-                    if matches!(input, Event::Mouse(_) | Event::FocusGained) {
-                        app.set_host_mouse(HostMouse::read());
-                    }
-                    let click = (input == Event::FocusGained)
-                        .then(|| app.focusing_click(now))
-                        .flatten();
-
-                    iter::once(input)
-                        .chain(click.into_iter().flatten().map(Event::Mouse))
-                        .fold(Flow::Continue, |flow, input| {
-                            match flow_for_terminal(app, input, now) {
-                                Flow::Continue => flow,
-                                flow => flow,
-                            }
-                        })
+                    flow_with_ready_turns(app, first, &mut input)
                 }
                 None => Flow::Quit,
             },
@@ -238,8 +233,10 @@ pub async fn run(
                 app.rebuilt(built.context("waiting for the build").flatten())
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
+            _ = glide_tick.tick(), if app.is_gliding() => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
-                Flow::Redraw
+                // Not in `App::advance`, which runs after the clipboard is taken below.
+                app.finish_tap(SystemTime::now(), &RealFs).max(Flow::Redraw)
             }
             _ = colour_tick.tick(), if app.polls_colours() => {
                 app.request_colours();
@@ -263,18 +260,67 @@ pub async fn run(
     }
 }
 
-/// Notes `input`, then does what it asks.
-fn flow_for_terminal(app: &mut App, input: Event, now: SystemTime) -> Flow {
+/// Does what `first` asks, then what the wheel turns right behind it in `input` ask.
+fn flow_with_ready_turns(
+    app: &mut App,
+    first: Event,
+    input: &mut Peekable<impl Stream<Item = io::Result<Event>> + Unpin>,
+) -> Flow {
+    let mut flow = flow_for_terminal(app, first);
+    while let Some(turn) = next_ready_turn(input) {
+        flow = flow.max(flow_for_terminal(app, turn));
+    }
+
+    flow
+}
+
+/// The wheel's next turn, when it is the next input and already here. A flick can send many between
+/// two frames, and one frame can show them all.
+fn next_ready_turn(
+    input: &mut Peekable<impl Stream<Item = io::Result<Event>> + Unpin>,
+) -> Option<Event> {
+    let is_turn = |input: &io::Result<Event>| {
+        matches!(
+            input,
+            Ok(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::ScrollDown | MouseEventKind::ScrollUp,
+                ..
+            }))
+        )
+    };
+
+    Pin::new(input)
+        .next_if(is_turn)
+        .now_or_never()
+        .flatten()?
+        .ok()
+}
+
+/// Does what `input` asks, and what the click that gave the pane the focus asks with it.
+fn flow_for_terminal(app: &mut App, input: Event) -> Flow {
+    let now = SystemTime::now();
+    if matches!(input, Event::Mouse(_) | Event::FocusGained) {
+        app.set_host_mouse(HostMouse::read());
+    }
+    let click = (input == Event::FocusGained)
+        .then(|| app.focusing_click(now))
+        .flatten();
+
+    iter::once(input)
+        .chain(click.into_iter().flatten().map(Event::Mouse))
+        .fold(Flow::Continue, |flow, input| {
+            flow.max(flow_after_noting(app, input, now))
+        })
+}
+
+fn flow_after_noting(app: &mut App, input: Event, now: SystemTime) -> Flow {
     let noted = app.note_input(&input, now);
     let flow = match input {
         Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
         input => flow_for_input(app, &input, &RealFs),
     };
 
-    match flow {
-        Flow::Continue => noted,
-        flow => flow,
-    }
+    noted.max(flow)
 }
 
 /// Installs the companion from `checkout` with its own build task, run by path because mise refuses
@@ -651,10 +697,13 @@ mod tests {
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
     use agent_filetree::terminal_colours::ReplyFilter;
+    use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::ScanDone;
-    use crossterm::event::{Event, KeyCode, KeyEvent};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    use futures_util::{FutureExt, StreamExt, stream};
     use nix::pty::openpty;
     use nix::unistd::Pid;
+    use ratatui::layout::Rect;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
     use tokio::time::timeout;
@@ -664,10 +713,11 @@ mod tests {
     use tokio::sync::watch;
 
     use super::{
-        ContextSinks, PARENT_POLL, forward, hung_up, next_events, spawn_parent_watch,
-        spawn_scan_results,
+        ContextSinks, PARENT_POLL, flow_with_ready_turns, forward, hung_up, next_events,
+        spawn_parent_watch, spawn_scan_results,
     };
-    use crate::app::AppEvent;
+    use crate::app::{App, AppEvent, Flow};
+    use crate::test_fs;
 
     struct Rig {
         sinks: ContextSinks,
@@ -843,6 +893,47 @@ mod tests {
 
         let once_dead = timeout(PARENT_POLL, events.recv()).await;
         assert_matches!(once_dead, Ok(Some(AppEvent::ParentExited)));
+    }
+
+    const WHEEL_TURN: Event = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 5,
+        row: 2,
+        modifiers: KeyModifiers::NONE,
+    });
+
+    /// The fixture app, five tree rows tall.
+    fn drawn_app() -> App {
+        let mut app = App::new(test_fs::fixture(), GlyphSet::Text, test_fs::sections(""));
+        app.set_viewport(5);
+        app.set_areas(Rect::new(0, 1, 40, 5), None);
+        app
+    }
+
+    #[test]
+    fn wheel_turns_that_wait_share_a_frame_up_to_the_next_key() {
+        let mut app = drawn_app();
+        let key = Event::Key(KeyCode::Char('j').into());
+        let waiting = [WHEEL_TURN, WHEEL_TURN, key.clone(), WHEEL_TURN];
+        let mut input = stream::iter(waiting.map(Ok)).peekable();
+
+        let flow = flow_with_ready_turns(&mut app, WHEEL_TURN, &mut input);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(app.offset(), 3);
+        let next = input.next().now_or_never().flatten();
+        assert_matches!(next, Some(Ok(event)) if event == key);
+    }
+
+    #[test]
+    fn a_wheel_turn_behind_the_quit_key_leaves_it_a_quit() {
+        let mut app = drawn_app();
+        let mut input = stream::iter([Ok(WHEEL_TURN)]).peekable();
+
+        let quit = Event::Key(KeyCode::Char('q').into());
+        let flow = flow_with_ready_turns(&mut app, quit, &mut input);
+
+        assert_eq!(flow, Flow::Quit);
     }
 
     #[test]

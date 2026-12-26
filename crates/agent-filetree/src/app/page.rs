@@ -7,6 +7,7 @@ use std::ops::Range;
 use agent_filetree::preview::{Content, LineKind, PAGER_MIN_WIDTH, PatchLine};
 use ratatui::text::{Line, Span};
 
+use super::glide::Coast;
 use super::indent::{Depths, Unit};
 use super::step::Direction;
 use super::view::{self, View};
@@ -456,6 +457,8 @@ pub(super) enum Landing {
 #[derive(Debug, Clone)]
 pub(super) struct Page {
     pub(super) view: View,
+    /// The wheel's way to where `view` rests.
+    pub(super) coast: Coast,
     rows: Rows,
     /// What comes before the code in `rows`, kept because working it out reads a whole diff.
     gutter: Gutter,
@@ -469,6 +472,7 @@ impl Page {
     pub(super) fn new() -> Self {
         Self {
             view: View::new(),
+            coast: Coast::default(),
             rows: Rows::default(),
             gutter: Gutter::default(),
             laid_for: None,
@@ -569,6 +573,28 @@ impl Page {
     /// The rows of the line under the cursor.
     pub(super) fn cursor_rows(&self) -> Range<usize> {
         self.rows.line_around(self.view.cursor())
+    }
+
+    /// The first row the frame being drawn shows.
+    pub(super) fn drawn_offset(&self) -> usize {
+        self.view
+            .offset()
+            .saturating_add_signed(self.coast.rows_to_go())
+    }
+
+    /// The rows that frame lights for the cursor, which stays at the edge of what it shows while
+    /// the wheel drags it there.
+    pub(super) fn drawn_cursor_rows(&self) -> Range<usize> {
+        let to_go = self.coast.rows_to_go();
+        let first = self.view.offset();
+        let last = first + self.view.height().get() - 1;
+        let edge = if to_go < 0 { first } else { last };
+
+        let cursor = self.view.cursor();
+        if to_go == 0 || cursor != edge {
+            return self.cursor_rows();
+        }
+        self.rows.line_around(cursor.saturating_add_signed(to_go))
     }
 
     /// Moves the cursor to line `number` of the file it is in, or to the nearest that shows, centred

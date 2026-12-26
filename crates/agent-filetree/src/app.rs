@@ -13,6 +13,7 @@ mod folds;
 mod follow;
 mod frame_clock;
 mod git;
+mod glide;
 mod grep;
 pub(crate) mod hands;
 mod help;
@@ -43,6 +44,7 @@ mod shimmer;
 mod sort;
 mod step;
 mod toggles;
+pub(crate) mod touch;
 mod view;
 pub(crate) mod wrap;
 mod yank;
@@ -168,6 +170,7 @@ pub struct App {
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
     mouse: mouse::Mouse,
+    touch: touch::TouchInput,
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
@@ -202,6 +205,7 @@ pub struct App {
     main_checkout: Option<String>,
     /// Times the tree coming up on a new root; `None` until the first re-root.
     arrival: Option<frame_clock::FrameClock>,
+    glide: glide::Glide,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
@@ -289,6 +293,8 @@ pub enum CursorState {
     Keys,
     /// To the row's open menu.
     MenuOpen,
+    /// To the cursor, whose row a finger has just tapped.
+    Tapped,
     /// To another region or pane.
     Away,
 }
@@ -300,7 +306,16 @@ impl CursorState {
         match self {
             Self::Keys => Ground::Band,
             Self::MenuOpen => Ground::Open,
+            Self::Tapped => Ground::Picked,
             Self::Away => Ground::Hover,
+        }
+    }
+
+    /// Whether the keys act on the row, or on its open menu.
+    pub fn has_keys(self) -> bool {
+        match self {
+            Self::Keys | Self::MenuOpen | Self::Tapped => true,
+            Self::Away => false,
         }
     }
 }
@@ -341,6 +356,7 @@ impl App {
             notice: None,
             clipboard: None,
             mouse: mouse::Mouse::default(),
+            touch: touch::TouchInput::default(),
             glyphs,
             time_zone: TimeZone::UTC,
             shades: Shades::default(),
@@ -367,6 +383,7 @@ impl App {
             repo: None,
             main_checkout: None,
             arrival: None,
+            glide: glide::Glide::default(),
             context_job: None,
             paste: None,
             attached_by_session: HashMap::new(),
@@ -424,14 +441,18 @@ impl App {
         self.view.cursor()
     }
 
+    /// The first line of the tree where it rests, for keys and requests. Anything that maps to the
+    /// screen takes `drawn_offset`.
     pub fn offset(&self) -> usize {
         self.view.offset()
     }
 
-    /// Records how many lines the tree view shows, scrolling so the cursor stays on screen.
+    /// Records how many lines the tree view shows, scrolling so the cursor stays on screen. A new
+    /// height shows at once, because the frame being drawn has it.
     pub fn set_viewport(&mut self, height: usize) {
         self.view.set_height(height, self.tree_lines());
         self.lay_out_peek();
+        self.keep_rest();
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
@@ -519,8 +540,8 @@ impl App {
         self.cursor_state().ground()
     }
 
-    /// The tree's cursor, whose keys are away while the feed, the page or a palette has them,
-    /// unless a press is on its row.
+    /// The tree's cursor: tapped while a finger's tap on its row waits for a second. Otherwise its
+    /// keys are away while the feed, the page or a palette has them, unless a press is on its row.
     pub fn tree_cursor_state(&self) -> CursorState {
         if self.menu.is_some() {
             return CursorState::MenuOpen;
@@ -529,7 +550,9 @@ impl App {
         let has_keys = !self.is_palette_shown()
             && !self.is_feed_active()
             && self.active_region() == Region::Tree;
-        if has_keys || self.is_row_pressed() {
+        if self.is_tap_waiting() {
+            CursorState::Tapped
+        } else if has_keys || self.is_row_pressed() {
             self.cursor_state()
         } else {
             CursorState::Away
@@ -660,21 +683,22 @@ impl App {
     }
 
     /// Whether a row shimmers, a menu opens or a tree comes up on a new root at `now`, which is
-    /// what arms the frame tick.
+    /// what arms the frame tick. A glide has a faster one, armed by `App::is_gliding`.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.any_lit(now) || self.is_menu_opening(now) || self.is_arriving(now)
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
     /// the tree's due move to the agent's directory, the agent's next file, the end of a
-    /// resting pointer's hover, a change in what the corner or a running call's row says, or a page
-    /// saying that it is loading; `None` while none waits.
+    /// resting pointer's hover, the end of a tap's wait for a second, a change in what the corner or
+    /// a running call's row says, or a page saying that it is loading; `None` while none waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         [
             self.next_collapse(now),
             self.next_agent_move(now),
             self.next_follow(now),
             self.next_hover_end(now),
+            self.next_tap_end(now),
             self.next_agent_change(now),
             self.next_running_count(now),
             self.next_slow_page(now),
@@ -775,10 +799,11 @@ impl App {
     /// wheel scrolled stays where it is.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         let moves_cursor = keep.is_some() && keep != self.cursor_node();
+        let has_jumped = self.has_jumped();
         let lines = self.tree_lines();
         let pointed = self
             .row_under_pointer()
-            .map(|row| (self.rows[row].id, lines.line_of(row) - self.offset()));
+            .map(|row| (self.rows[row].id, lines.line_of(row) - self.drawn_offset()));
 
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
@@ -807,7 +832,11 @@ impl App {
             if let Some((id, line)) = pointed
                 && let Some(row) = self.rows.iter().position(|row| row.id == id)
             {
-                self.view.hold(row, line, lines);
+                let is_held = self.hold_row(row, line);
+                self.carry_coast();
+                if is_held && !has_jumped {
+                    self.keep_rest();
+                }
             }
         }
         self.close_stale_menu();
@@ -956,8 +985,9 @@ pub enum AppEvent {
     Rex(rex::News),
 }
 
-/// What the loop does after one input, event or frame tick.
-#[derive(Debug, PartialEq, Eq)]
+/// What the loop does after one input, event or frame tick. A later variant outranks an earlier
+/// one, so `max` merges two.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Flow {
     /// Nothing visible changed.
     Continue,
@@ -967,20 +997,20 @@ pub enum Flow {
     Quit,
 }
 
-/// A key press clears the hover and the notice, and goes to `flow_for_key`; losing focus clears
-/// the hover, dims the cursor and hands it back to the agent; gaining it lights the cursor and
-/// requests the terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize
-/// redraws, asking again for a shown diff its pager drew to the old width, and opens or closes
-/// the look the new width is for; anything else, mouse events included (the loop sends those to
-/// `flow_for_mouse`), is ignored.
+/// A key press does what a waiting tap asks, clears the hover and the notice, and goes to
+/// `flow_for_key`; losing focus clears the hover, dims the cursor and hands it back to the agent;
+/// gaining it lights the cursor, has Rex asked what device the pane is on and requests the
+/// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, has
+/// Rex asked that too, asks again for a shown diff its pager drew to the old width, and opens or
+/// closes the look the new width is for; anything else, mouse events included (the loop sends those
+/// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
+            let tap_flow = app.act_on_tap(fs);
             let hint_flow = app.move_pointer(None);
-            match clearing_notice(app, |app| flow_for_key(app, key, fs)) {
-                Flow::Continue => hint_flow,
-                flow => flow,
-            }
+            let key_flow = clearing_notice(app, |app| flow_for_key(app, key, fs));
+            tap_flow.max(hint_flow).max(key_flow)
         }
         Event::FocusLost => {
             app.focus_source = FocusSource::Terminal;
@@ -992,10 +1022,12 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             app.focus_source = FocusSource::Terminal;
             app.request_colours();
             app.unzoom_again();
+            app.ask_device();
             app.set_pane_focus(PaneFocus::Focused)
         }
         &Event::Resize(columns, _) => {
             app.resize_look(columns);
+            app.ask_device();
             app.refresh_diff();
             Flow::Redraw
         }

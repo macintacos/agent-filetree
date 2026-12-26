@@ -441,13 +441,24 @@ impl App {
     }
 
     /// The page on screen: inspect's while it is open, else the file's.
-    fn page(&self) -> &Page {
+    pub(super) fn page(&self) -> &Page {
         if self.inspected().is_some() {
             &self.inspect.page
         } else if let Some(held) = &self.preview.held {
             &held.page
         } else {
             &self.preview.page
+        }
+    }
+
+    /// As [`Self::page`]. `page_mut` skips a held page instead, because no key acts on one.
+    pub(super) fn shown_page_mut(&mut self) -> &mut Page {
+        if self.inspected().is_some() {
+            &mut self.inspect.page
+        } else if let Some(held) = &mut self.preview.held {
+            &mut held.page
+        } else {
+            &mut self.preview.page
         }
     }
 
@@ -475,12 +486,26 @@ impl App {
     }
 
     /// The rows of the line under the page's cursor.
+    #[cfg(test)]
     pub fn page_cursor_rows(&self) -> Range<usize> {
         self.page().cursor_rows()
     }
 
+    /// The rows the frame being drawn lights for the page's cursor, which stays at the edge of what
+    /// that frame shows while the wheel drags it there.
+    pub fn drawn_page_cursor_rows(&self) -> Range<usize> {
+        self.page().drawn_cursor_rows()
+    }
+
+    /// The first row of the page once it rests.
+    #[cfg(test)]
     pub fn page_offset(&self) -> usize {
         self.page().view.offset()
+    }
+
+    /// The first row the frame being drawn shows of the page.
+    pub fn drawn_page_offset(&self) -> usize {
+        self.page().drawn_offset()
     }
 
     /// The number, in its file, of the line under the page's cursor.
@@ -961,12 +986,14 @@ impl App {
             before.row_from(offset)
         };
 
+        let has_jumped = self.has_jumped();
         change(self);
 
-        let after = self.tree_lines();
-        if after != before {
+        if self.tree_lines() != before {
             let line = before.line_of(row).saturating_sub(offset);
-            self.view.hold(row, line, after);
+            if self.hold_row(row, line) && !has_jumped {
+                self.keep_rest();
+            }
         }
     }
 

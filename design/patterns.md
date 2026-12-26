@@ -131,8 +131,47 @@ header and the root's path are at full strength at once, because they say what c
 Without the terminal's colours, with `NO_COLOR` or with `[shimmer] enabled = false`, the
 rows are at rest from the start, and only the header and the path say it.
 
-The touch motion above, a menu opening and this are the only animations. Nothing else
-moves unless the user moves it, apart from counts of seconds.
+## A jump
+
+When the view or the cursor goes more than a row in one step, `app/glide.rs` draws both on
+their way there over 150 ms, fast and then slower. The first frame is already part of the
+way, so the user sees at once that the key worked. Another jump sets out from where the
+tree is drawn.
+
+- **A single step** of `j` or `k` shows at once, because it is pressed over and over.
+- **A row held in place** as others come or go stays still, and a new height of the tree
+  shows at once.
+- **The wheel** has its own way to rest; see [A scroll](#a-scroll).
+- **A finger on a phone** moves the cursor directly, one row for each it crosses, with
+  three rows shown past the cursor.
+- **A long jump** crosses one screen of rows at most.
+- **A click** goes to the row drawn under the pointer, even during a glide.
+- **With `[shimmer] enabled = false`,** nothing glides.
+
+## A scroll
+
+A turn of the wheel scrolls one row, because Rex sends one for each row that a trackpad's
+fingers cross. During a fast scroll of the tree or a page, `app/glide.rs` draws the view a
+few rows short of where it rests. It closes that distance about 0.2 seconds after the last
+turn, fast and then slower.
+
+- **A fast scroll** is one whose turns come quickly enough to add up to a row or more
+  still to show. No constant sets the speed.
+- **A slow scroll** shows each row at once, because less than a row is left to show by the
+  first frame.
+- **The tree's cursor** stays on its row, and the row under the pointer lights up as it
+  comes.
+- **A page's cursor** stays on its row until the edge of what is drawn reaches it, then
+  stays at that edge.
+- **Rows that come or go** during a fast scroll don't cut it short.
+- **Anything else that moves the view** shows at once, or glides from where the view is
+  drawn.
+- **The feed, a list and a finger's swipe** show each row at once.
+- **With `[shimmer] enabled = false`,** every scroll shows each row at once.
+
+The light on a row the agent touches, a menu opening, a tree on a new root, a jump's glide
+and a fast scroll's slowing are the only animations. Nothing else moves unless the user
+moves it, apart from counts of seconds.
 
 ## Header
 
@@ -395,12 +434,16 @@ match is cyan and underlined.
 it where there is no room below. The row and the menu share one outline, so they read as
 one card. The row lies on `Open` and the items on the stronger `Menu`. The item `<CR>`
 runs is bold, on a pill of `Picked` three quarters of a cell in from each side. The menu
-grows out of its row, and closes at once.
+grows out of its row, and closes at once. On a phone, a swipe moves that pill, a tap
+anywhere runs the item on it, and a double tap closes the menu. The footer says so while
+the menu is open. The pill goes out while a tap waits to see whether a second comes, so
+the user sees that the tap arrived. A tapped row of the tree lies on `Picked` for as long.
 
-`Glyphs::menu` is its button, at the right end of the row under the pointer. Lit, it lies
-on the menu's own ground. It takes its two cells from the row's facts, then from the
-middle of the name, and never from the name's end. After a click on it, the footer says
-that a right-click or `m` opens the menu too.
+`Glyphs::menu` is its button, at the right end of the row under the pointer, or of the
+cursor's row after a tap or a swipe. A mouse presses it on the row's last three cells, and
+a finger on the last six. Lit, it lies on the menu's own ground. It takes its two cells
+from the row's facts, then from the middle of the name, and never from the name's end.
+After a click on it, the footer says that a right-click or `m` opens the menu too.
 
 ## Prompts
 

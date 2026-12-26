@@ -15,7 +15,7 @@ use ratatui::layout::{Position, Rect};
 use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
-use super::mouse::{DOUBLE_CLICK, Target};
+use super::mouse::{DOUBLE_CLICK, Target, WHEEL_ROWS};
 use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{self, SWITCH_REGION};
 use super::view::{Direction, View};
@@ -558,11 +558,11 @@ impl App {
         Flow::Redraw
     }
 
-    /// Scrolls the feed `rows` rows; one that doesn't hold the keys follows its newest line again
-    /// once that is back on screen.
-    pub(super) fn wheel_feed(&mut self, direction: Direction, rows: usize) -> Flow {
+    /// Scrolls the feed by a turn of the wheel; one that doesn't hold the keys follows its newest
+    /// line again once that is back on screen.
+    pub(super) fn wheel_feed(&mut self, direction: Direction) -> Flow {
         let (view, len) = self.feed_view();
-        view.scroll(direction, rows, len);
+        view.scroll(direction, WHEEL_ROWS, len);
         let is_at_newest = view.offset() + view.height().get() >= len;
 
         if !self.is_feed_active() {
@@ -679,7 +679,7 @@ pub(super) mod tests {
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::preview::{self, Content, PreviewDone, PreviewKind};
-    use agent_filetree::rex::Request;
+    use agent_filetree::rex::{Device, Request};
     use agent_filetree::theme::Ink;
     use agent_filetree_core::{Activity, FEED_LINES, Kind, Outcome, Phase};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -1569,7 +1569,7 @@ pub(super) mod tests {
         advance(&mut app, now);
         assert_eq!(
             app.hovered_feed_line(),
-            Some(5),
+            Some(7),
             "the wheel lights what it brings"
         );
     }
@@ -1622,19 +1622,38 @@ pub(super) mod tests {
         };
 
         mouse(&mut app, MouseEventKind::ScrollUp, FIRST_LINE, now);
-        assert_eq!(app.feed_offset(), 1);
-        assert_eq!(next(&mut app, "a"), 1);
+        assert_eq!(app.feed_offset(), 3);
+        assert_eq!(next(&mut app, "a"), 3);
 
         mouse(&mut app, MouseEventKind::ScrollDown, RULE, now);
         assert_eq!(app.feed_offset(), 4);
         assert_eq!(next(&mut app, "b"), 4);
 
-        mouse(&mut app, MouseEventKind::ScrollDown, FIRST_LINE, now);
+        for _ in 0..2 {
+            mouse(&mut app, MouseEventKind::ScrollDown, FIRST_LINE, now);
+        }
         assert_eq!(app.feed_offset(), 6);
         assert_eq!(next(&mut app, "c"), 7);
 
         assert_eq!(app.offset(), 0);
         assert!(!app.is_feed_active());
+    }
+
+    #[test]
+    fn a_finger_scrolls_the_feed_a_line_at_a_time_and_lights_none() {
+        let mut app = app_with_open_feed(12);
+        let newest = app.feed_offset();
+        app.device_found(Device::Touchscreen);
+
+        mouse(
+            &mut app,
+            MouseEventKind::ScrollUp,
+            FIRST_LINE,
+            test_fs::now(),
+        );
+
+        assert_eq!(app.feed_offset(), newest - 1);
+        assert_eq!(app.hovered_target(), None);
     }
 
     #[test]

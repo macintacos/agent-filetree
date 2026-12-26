@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Context;
 use serde_json::{Value, json};
 
-use super::{AgentStatus, OwnBlock, Place, Window, place, status};
+use super::{AgentStatus, Device, OwnBlock, Place, Window, device, place, status};
 use crate::worker::Worker;
 
 /// What the companion asks of Rex.
@@ -16,6 +16,8 @@ use crate::worker::Worker;
 pub enum Request {
     /// Where the companion's pane sits, answered with [`News::Place`].
     Locate,
+    /// What device the user has the companion's pane on, answered with [`News::Device`].
+    FindDevice,
     /// Fill `Window` with its focused pane, which must be the companion's.
     Zoom(Window),
     /// Put the window's layout back, if the companion's pane still fills the window; answered with
@@ -46,6 +48,8 @@ pub struct Float {
 pub enum News {
     /// Where the pane sits; `None` outside Rex, or when Rex could not say.
     Place(Option<Place>),
+    /// What device the pane is used on; a computer when Rex could not say.
+    Device(Device),
     /// The pane did not get to fill its window.
     ZoomFailed,
     /// There is no agent's pane to go to.
@@ -150,6 +154,13 @@ impl Desk {
                     .ok();
                 self.tell(News::Place(place));
             }
+            Request::FindDevice => {
+                let device = self.device().unwrap_or_else(|error| {
+                    tracing::info!(error = format!("{error:#}"), "device not found");
+                    Device::Computer
+                });
+                self.tell(News::Device(device));
+            }
             Request::Zoom(window) => {
                 if let Err(error) = self.zoom(&window, true) {
                     tracing::warn!(error = format!("{error:#}"), "zooming the pane failed");
@@ -208,11 +219,21 @@ impl Desk {
         own.to_str().context("a block id is not UTF-8")
     }
 
-    fn locate(&self) -> anyhow::Result<Place> {
+    /// The view of the session that holds the companion's pane.
+    fn view(&self) -> anyhow::Result<Vec<u8>> {
         // A block id names its session wherever a session goes.
-        let view = self.ask(&["api", "call", "-s", self.own_id()?, "session.view"])?;
+        self.ask(&["api", "call", "-s", self.own_id()?, "session.view"])
+    }
 
-        place::find(&view, self.own()?)
+    fn locate(&self) -> anyhow::Result<Place> {
+        place::find(&self.view()?, self.own()?)
+    }
+
+    fn device(&self) -> anyhow::Result<Device> {
+        let owner = place::owner(&self.view()?, self.own()?)?.context("no app owns the pane")?;
+        let params = json!({"client_id": owner}).to_string();
+
+        device::parse(&self.ask(&["api", "call", "client.inspect", &params])?)
     }
 
     /// Zooms `window`'s focused pane, or puts the layout back. By window rather than by pane,
@@ -303,9 +324,10 @@ mod tests {
     /// Long enough for a loaded machine to start a script.
     const LIMIT: Duration = Duration::from_secs(20);
 
-    /// A folder holding a fake `rex` that answers `session.view` and `program_status` with the
-    /// files `view` and `status` in it, fails when there is no such file, and otherwise adds a
-    /// line with its arguments to `calls` and takes `next` for its `view`, if there is one.
+    /// A folder holding a fake `rex` that answers `session.view`, `program_status` and
+    /// `client.inspect` of `client:phone` with the files `view`, `status` and `client` in it, and
+    /// fails when there is no such file or for another client. For anything else it adds a line
+    /// with its arguments to `calls` and takes `next` for its `view`, if there is one.
     struct FakeRex(tempfile::TempDir);
 
     impl FakeRex {
@@ -313,7 +335,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let script = format!(
                 "#!/bin/sh\ncd '{}'\ncase \"$*\" in\n*session.view*) cat view;;\n\
-                 *program_status*) cat status;;\n*) echo \"$*\" >> calls\n[ ! -e next ] || mv next view;;\nesac\n",
+                 *program_status*) cat status;;\n\
+                 *client.inspect*'\"client_id\":\"client:phone\"'*) cat client;;\n\
+                 *client.inspect*) exit 1;;\n\
+                 *) echo \"$*\" >> calls\n[ ! -e next ] || mv next view;;\nesac\n",
                 dir.path().display()
             );
             fs::write(dir.path().join("rex"), script).unwrap();
@@ -385,6 +410,28 @@ mod tests {
     }
 
     #[test]
+    fn the_device_is_that_of_the_app_that_owns_the_pane() {
+        let rex = FakeRex::new();
+        let mut window = window_of("window:w", "block:tree", None);
+        rex.answers("client", r#"{"client": {"info": {"platform": "ios"}}}"#);
+
+        rex.answers("view", view("window:w", &[window.clone()]));
+        assert_eq!(
+            rex.run([Request::FindDevice]),
+            [News::Device(Device::Computer)],
+            "no app owns it"
+        );
+
+        window["layers"][0]["blocks"] =
+            json!([{"block_id": "block:tree", "owner": "client:phone"}]);
+        rex.answers("view", view("window:w", &[window]));
+        assert_eq!(
+            rex.run([Request::FindDevice]),
+            [News::Device(Device::Touchscreen)]
+        );
+    }
+
+    #[test]
     fn outside_rex_every_request_fails_without_running_rex() {
         let rex = FakeRex::new();
         rex.shows_the_tree("block:tree", Some("block:tree"));
@@ -392,6 +439,7 @@ mod tests {
 
         for request in [
             Request::Locate,
+            Request::FindDevice,
             Request::Zoom(window()),
             Request::Unzoom,
             Request::GoToAgent,
@@ -410,6 +458,7 @@ mod tests {
             answers.iter().collect::<Vec<_>>(),
             [
                 News::Place(None),
+                News::Device(Device::Computer),
                 News::ZoomFailed,
                 News::Place(None),
                 News::NoAgentPane,

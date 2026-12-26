@@ -951,6 +951,29 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
 }
 
 #[test]
+fn a_tap_on_a_phone_acts_with_no_input_after_it() {
+    let bin = tempfile::tempdir().unwrap();
+    let mut view: serde_json::Value = serde_json::from_str(&rex_view("block:T", None)).unwrap();
+    view["windows"][0]["layers"][0]["blocks"] =
+        serde_json::json!([{"block_id": "block:T", "owner": "client:phone"}]);
+    fs::write(bin.path().join("view"), view.to_string()).unwrap();
+    fs::write(
+        bin.path().join("client"),
+        r#"{"client":{"info":{"platform":"ios"}}}"#,
+    )
+    .unwrap();
+    let (mut companion, _) = start_from_origin_pane(bin.path(), "block:T");
+    companion.wait_for(ROOT_FILE);
+    companion.wait_for_log("Device(Touchscreen)", LIMIT);
+
+    // The cursor is on the folder, so a tap on the blank rows below opens that.
+    companion.press(b"\x1b[<0;10;15M\x1b[<0;10;15m");
+
+    // Not `lines.txt`, whose last letter is already on screen, in the row it takes the place of.
+    companion.wait_for("lines");
+}
+
+#[test]
 fn the_header_shows_its_toggles_under_the_pointer_and_drops_them_on_focus_loss() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);
@@ -1284,8 +1307,8 @@ fn start_from_origin_pane(bin: &Path, own_block: &str) -> (Companion, PathBuf) {
 }
 
 /// A `PATH` whose `rex` appends each argument to the returned file, one per line. It prints the
-/// files `view` and `status` in `bin` for a session's layout and an agent's status instead, and
-/// fails when there is no such file.
+/// files `view`, `status` and `client` in `bin` for a session's layout, an agent's status and an
+/// app instead, and fails when there is no such file.
 fn recording_rex(bin: &Path) -> (String, PathBuf) {
     let calls = bin.join("rex-calls");
     let search_path = path_with_fake(
@@ -1293,7 +1316,8 @@ fn recording_rex(bin: &Path) -> (String, PathBuf) {
         "rex",
         &format!(
             "case \"$*\" in\n*session.view*) exec cat '{0}/view';;\n\
-             *program_status*) exec cat '{0}/status';;\nesac\n\
+             *program_status*) exec cat '{0}/status';;\n\
+             *client.inspect*) exec cat '{0}/client';;\nesac\n\
              for arg in \"$@\"; do echo \"$arg\" >> '{1}'; done",
             bin.display(),
             calls.display()

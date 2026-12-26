@@ -27,7 +27,7 @@ mod tree_view;
 
 pub(crate) use expander::target as expander_target;
 pub(crate) use feed::shown_paths;
-pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
+pub(crate) use tree_view::{ICON_WIDTH, indent, row_end};
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -150,7 +150,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             ..tree_rows
         };
         (
-            tree.y + saturate(line.saturating_sub(app.offset())),
+            tree.y + saturate(line.saturating_sub(app.drawn_offset())),
             columns,
         )
     };
@@ -262,13 +262,13 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
     let badges = app.shown_badges();
-    let cursor = app.shown_cursor();
+    let cursor = app.drawn_cursor();
 
     frame.render_widget(
         TreeView {
             tree: app.tree(),
             rows: app.rows(),
-            offset: app.offset(),
+            offset: app.drawn_offset(),
             lines: app.tree_lines(),
             cursor,
             hovered: app.hovered_row(),
@@ -486,7 +486,9 @@ pub(crate) mod tests {
     use agent_filetree::corners::{Rounded, Sides};
     use agent_filetree::follow::{Followed, SessionIds, Target};
 
-    use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse};
+    use crate::app::{
+        App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse, touch,
+    };
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -820,7 +822,7 @@ pub(crate) mod tests {
         };
 
         assert_eq!(turn_wheel(&mut app), Flow::Redraw);
-        assert_eq!(app.page_offset(), 3);
+        assert_eq!(app.page_offset(), 1);
 
         press(&mut app, "<Esc>");
         render_pane(&mut app, 100, 16);
@@ -939,6 +941,50 @@ pub(crate) mod tests {
     #[test]
     fn draws_the_four_regions() {
         let terminal = render(&mut typed("A"));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_menu_button_on_the_cursors_row_after_a_swipe() {
+        let mut app = app(test_fs::fixture());
+        render(&mut app);
+        touch::tests::swipe(&mut app, (20, 2), 5);
+
+        let terminal = render(&mut app);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_tapped_row_lights_up_until_the_tap_acts() {
+        let mut app = app(test_fs::fixture());
+        app.set_shades(&van_helsing_shades());
+        render(&mut app);
+        touch::tests::swipe(&mut app, (20, 2), 5);
+        let ground_of = |app: &mut App| render(app).backend().buffer()[(20, 4)].bg;
+        let lit = |ground| van_helsing_shades().on(ground, Color::Reset).unwrap().bg;
+        let before = ground_of(&mut app);
+
+        touch::tests::touch_at(&mut app, (20, 2), 0);
+
+        assert_eq!(Some(ground_of(&mut app)), lit(Ground::Picked));
+        app.finish_tap(
+            test_fs::now() + Duration::from_secs(1),
+            &test_fs::fixture_fs(),
+        );
+        assert_eq!(ground_of(&mut app), before);
+    }
+
+    #[test]
+    fn draws_the_tree_partway_through_a_glide() {
+        let mut app = app(test_fs::fixture());
+        render(&mut app);
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        press(&mut app, "G");
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        let terminal = render(&mut app);
 
         insta::assert_snapshot!(terminal.backend());
     }

@@ -46,6 +46,10 @@ impl View {
         self.height
     }
 
+    pub(super) fn is_wheeled(&self) -> bool {
+        self.is_wheeled
+    }
+
     /// Records how many lines show, at least 1.
     pub(super) fn set_height(&mut self, height: usize, lines: impl Into<RowLines>) {
         self.height = NonZeroUsize::new(height).unwrap_or(NonZeroUsize::MIN);

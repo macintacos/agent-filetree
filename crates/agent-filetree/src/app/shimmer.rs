@@ -19,8 +19,9 @@ use super::corner::next_count;
 use super::row_lines::LineAt;
 use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
-/// `[shimmer]`: whether rows the agent touches shimmer, whether a row's menu grows open, and whether
-/// the tree's rows fade in on a new root.
+/// `[shimmer]`: whether rows the agent touches shimmer, whether a row's menu grows open, whether
+/// the tree glides to where a jump goes, whether a fast scroll slows to its rest, and whether the
+/// tree's rows fade in on a new root.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shimmer {
@@ -292,6 +293,8 @@ impl App {
         self.note_cascades(now);
         self.note_shift(now);
         self.note_named(now);
+        // Last, because it measures how far the steps above moved the view.
+        self.glide(now);
     }
 
     /// The shown family's touches under the root whose calls run at `now` or ended within
@@ -456,7 +459,8 @@ impl App {
         }
     }
 
-    /// Whether the rows the agent touches shimmer, whether a row's menu grows open, and whether the
+    /// Whether the rows the agent touches shimmer, whether a row's menu grows open, whether the
+    /// tree glides to where a jump goes, whether a fast scroll slows to its rest, and whether the
     /// tree's rows fade in on a new root.
     pub fn is_shimmer_on(&self) -> bool {
         self.sections.shimmer.enabled

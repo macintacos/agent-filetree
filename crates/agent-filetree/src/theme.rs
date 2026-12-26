@@ -705,7 +705,8 @@ pub enum Ground {
     Open,
     /// The items of an open menu, raised above its row, and that row's button while it is lit.
     Menu,
-    /// The item under the cursor of an open menu.
+    /// The item under the cursor of an open menu, and a row of the tree that a finger has just
+    /// tapped.
     Picked,
     /// A line a diff adds.
     Added,
@@ -1086,6 +1087,26 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
     let left = 1000 - u64::try_from(spent).unwrap_or(1000).min(1000);
 
     1000 - left.pow(3) / 1000_u64.pow(2)
+}
+
+/// How long the tree's scroll and its cursor take to reach where a jump sent them.
+pub const GLIDES: Duration = Duration::from_millis(150);
+
+/// How much of its way a glide has gone at `age`, in thousandths.
+#[must_use]
+pub fn glided(age: Duration) -> u64 {
+    ease_out(age, GLIDES)
+}
+
+/// How long what a fast scroll has yet to show takes to shrink to about a third. The view rests
+/// about twice that after the wheel does.
+const COASTS: Duration = Duration::from_millis(90);
+
+/// How many of `rows` still to go are left `age` later. The more there are, the more go, so a wheel
+/// that keeps turning keeps the view at one speed.
+#[must_use]
+pub fn coasted(rows: f64, age: Duration) -> f64 {
+    rows * (-age.div_duration_f64(COASTS)).exp()
 }
 
 /// How long, at most, after the first row of a tree on a new root the last starts to come up.

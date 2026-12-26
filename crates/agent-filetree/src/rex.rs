@@ -12,11 +12,13 @@ use anyhow::Context;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
+mod device;
 mod host_mouse;
 mod link;
 mod place;
 mod status;
 
+pub use device::Device;
 pub use host_mouse::HostMouse;
 pub use link::{Blocks, Float, Link, News, Request};
 pub use place::{Focus, Place, Share, Side, Window};

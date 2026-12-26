@@ -45,7 +45,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
         })
         .collect();
     let lines = app.tree_lines();
-    for (line, area) in (app.offset()..lines.len()).zip(tree.rows()) {
+    for (line, area) in (app.drawn_offset()..lines.len()).zip(tree.rows()) {
         if let Some(LineAt::Block(index)) = lines.at(line)
             && let Some(&(row, indent)) = rows.get(index)
         {
@@ -67,7 +67,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
 pub(super) fn card(app: &App, tree: Rect) -> Option<Rect> {
     let (row, lines) = (app.peek_row()?, app.tree_lines());
     let [top, bottom] = [row, row + 1]
-        .map(|row| saturate(lines.line_of(row).saturating_sub(app.offset())))
+        .map(|row| saturate(lines.line_of(row).saturating_sub(app.drawn_offset())))
         .map(|line| tree.y.saturating_add(line).min(tree.bottom()));
 
     Some(Rect {
