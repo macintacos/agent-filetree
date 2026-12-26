@@ -173,7 +173,7 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
         Some(plugin) if plugin.ask(version, terminal)? => Some(plugin),
         _ => None,
     };
-    let takes_auto_open = opencode.iter().any(opencode::Plugin::takes_auto_open)
+    let takes_auto_open = opencode.iter().any(opencode::Change::takes_auto_open)
         || claude.as_ref().is_some_and(claude::Plugin::takes_auto_open);
     let auto_open = if takes_auto_open
         && terminal.ask(
@@ -239,8 +239,8 @@ impl Failures {
 /// Checks that agents will run this version of `agent-filetree`: the first one on `PATH`.
 fn check_path(env: &Env, command: RunCommand) -> anyhow::Result<()> {
     let advice = format!(
-        "The Claude Code plugin runs agent-filetree before every tool call, and a failure\n\
-         blocks the call. Put this folder first on your PATH, then run setup again:\n  {}",
+        "The Claude Code plugin runs agent-filetree at every tool call, and the tree\n\
+         misses the calls it can't run for. Put this folder first on your PATH, then run setup again:\n  {}",
         folder_for_path(&env.exe).display()
     );
 
@@ -363,14 +363,17 @@ fn report_programs(env: &Env, output: &mut dyn Write) -> anyhow::Result<Agents> 
     })
 }
 
+/// Prints `steps`, each once: two changes can need the same one.
 fn report_next(steps: &[&str], output: &mut dyn Write) -> io::Result<()> {
     if steps.is_empty() {
         return writeln!(output, "Nothing changed.");
     }
 
     writeln!(output, "\nNext:")?;
-    for step in steps {
-        writeln!(output, "  {step}")?;
+    for (i, step) in steps.iter().enumerate() {
+        if !steps[..i].contains(step) {
+            writeln!(output, "  {step}")?;
+        }
     }
     writeln!(output, "  Type /filetree to open the file tree")
 }
