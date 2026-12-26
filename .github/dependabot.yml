@@ -15,7 +15,6 @@ updates:
   - package-ecosystem: bun
     directories:
       - /plugins/opencode/reporter
-      - /plugins/opencode/guards
       - /plugins/claude
     schedule:
       interval: weekly

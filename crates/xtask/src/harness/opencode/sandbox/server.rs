@@ -1,4 +1,4 @@
-//! The server set-up: the sandbox layout, the serve command, the guards config, the
+//! The server set-up: the sandbox layout, the serve command, the server's config, the
 //! command env and the service-file JSON.
 
 use std::ffi::OsString;
@@ -44,12 +44,12 @@ pub struct Layout {
 
 impl Layout {
     /// Makes a 0700 `opencode-sandbox.*` temp root in `base` with 0700 config, state and
-    /// project dirs, and writes `repo`'s guards config 0600. Dropping the `TempDir` removes it.
+    /// project dirs, and writes the server's config 0600. Dropping the `TempDir` removes it.
     ///
     /// # Errors
     ///
     /// Fails when a dir or the config file cannot be made.
-    pub fn create(base: &Path, repo: &Path) -> anyhow::Result<(tempfile::TempDir, Self)> {
+    pub fn create(base: &Path) -> anyhow::Result<(tempfile::TempDir, Self)> {
         let temp = tempfile::Builder::new()
             .prefix("opencode-sandbox.")
             .permissions(std::fs::Permissions::from_mode(0o700))
@@ -71,7 +71,7 @@ impl Layout {
         }
 
         let config_file = config_home.join("opencode/opencode.jsonc");
-        write_private(&config_file, &guards_config(repo))?;
+        write_private(&config_file, &server_config())?;
 
         let project_dir = root
             .join("project")
@@ -92,12 +92,10 @@ impl Layout {
     }
 }
 
-/// The server's config: `repo`'s guards plugin, with skills denied so the model calls
-/// tools; the `opencode` test target relies on it.
-#[must_use]
-pub fn guards_config(repo: &Path) -> String {
-    let guards = repo.join("plugins/opencode/guards");
-    serde_json::json!({ "plugins": [guards], "permission": { "skill": "deny" } }).to_string()
+/// The server's config. The `opencode` test target relies on both permissions: skills are
+/// denied so the model calls tools, and a shell command asks so that a turn refuses it.
+fn server_config() -> String {
+    serde_json::json!({ "permission": { "skill": "deny", "shell": "ask" } }).to_string()
 }
 
 /// `opencode serve --port 0` in the project dir, in its own process group, with the
@@ -131,22 +129,6 @@ pub(super) fn listening_url(log: &str) -> Option<&str> {
         })
 }
 
-// keep in sync with id in plugins/opencode/guards/index.ts
-const GUARDS_ID: &str = "agent-filetree-guards";
-
-/// Whether `/api/plugin`'s answer lists the guards plugin as active.
-pub(super) fn guards_active(plugins_json: &str) -> bool {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(plugins_json) else {
-        return false;
-    };
-
-    json["data"].as_array().is_some_and(|plugins| {
-        plugins
-            .iter()
-            .any(|plugin| plugin["id"] == GUARDS_ID && plugin["state"]["status"] == "active")
-    })
-}
-
 /// The sandbox's service file, in the shape of the shared service's.
 pub(super) fn service_file_json(
     id: &str,
@@ -178,10 +160,6 @@ pub(super) fn command_env(
         (
             "OPENCODE_SANDBOX_SERVICE_FILE",
             layout.service_file.clone().into(),
-        ),
-        (
-            "OPENCODE_SANDBOX_STATE_HOME",
-            layout.state_home.clone().into(),
         ),
         ("OPENCODE_PASSWORD", password.expose().into()),
         (
@@ -272,23 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn guards_active_needs_the_guards_plugin_active() {
-        let plugins = |id: &str, status: &str| {
-            serde_json::json!({"data": [
-                {"id": "other", "state": {"status": "active"}},
-                {"id": id, "state": {"status": status}},
-            ]})
-            .to_string()
-        };
-
-        assert!(guards_active(&plugins("agent-filetree-guards", "active")));
-        assert!(!guards_active(&plugins("agent-filetree-guards", "loading")));
-        assert!(!guards_active(&plugins("elsewhere", "active")));
-        assert!(!guards_active("not json"));
-        assert!(!guards_active("{}"));
-    }
-
-    #[test]
     fn the_service_file_names_the_server() {
         let json: serde_json::Value = serde_json::from_str(&service_file_json(
             "id",
@@ -321,7 +282,6 @@ mod tests {
                     "OPENCODE_SANDBOX_SERVICE_FILE",
                     "/tmp/root/state/opencode/service.json".into()
                 ),
-                ("OPENCODE_SANDBOX_STATE_HOME", "/tmp/root/state".into()),
                 ("OPENCODE_PASSWORD", password().expose().into()),
                 (
                     "OPENCODE_CLI_CONFIG_CONTENT",

@@ -198,7 +198,7 @@ fn reports_every_module_when_architecture_is_missing() {
         [
             "the landscape names docs/ARCHITECTURE.md, which does not exist",
             "crates/core is not named in docs/ARCHITECTURE.md",
-            "plugins/opencode/guards is not named in docs/ARCHITECTURE.md",
+            "plugins/opencode/reporter is not named in docs/ARCHITECTURE.md",
         ]
     );
 }

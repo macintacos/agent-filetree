@@ -20,14 +20,14 @@ echo '{"type":"error","timestamp":1,"sessionID":"ses_1","error":{"type":"provide
 exit 1
 "#;
 
-/// Answers the guards check, an empty session list, the provider list in
+/// Answers an empty plugin list, an empty session list, the provider list in
 /// `$RECORD/providers` and an event stream that only connects; records each call's argv and
 /// stdin.
 const CURL: &str = r#"printf '%s\n' "$*" >>"$RECORD/curl-argv"
 cat >>"$RECORD/curl-stdin"
 for url; do :; done
 case "$url" in
-*/api/plugin*) echo '{"data":[{"id":"agent-filetree-guards","state":{"status":"active"}}]}' ;;
+*/api/plugin*) echo '{"data":[]}' ;;
 */api/session*) echo '{"data":[]}' ;;
 */api/provider*) cat "$RECORD/providers" ;;
 */api/event*)

@@ -12,9 +12,7 @@ fn plugin_directories(root: &Path) -> String {
     format!(
         "\nPlugin directories:\n\n\
          {root}/plugins/opencode/reporter\n  \
-         TUI plugin: add it to \"plugins\" in your global cli.json or OPENCODE_CLI_CONFIG_CONTENT\n\n\
-         {root}/plugins/opencode/guards\n  \
-         server plugin: add it to \"plugins\" in your global opencode.jsonc\n"
+         TUI plugin: add it to \"plugins\" in your global cli.json or OPENCODE_CLI_CONFIG_CONTENT\n"
     )
 }
 
@@ -47,7 +45,7 @@ mod tests {
     fn plugin_directories_names_each_plugin_and_its_config() {
         assert_eq!(
             plugin_directories(Path::new("/repo")),
-            "\nPlugin directories:\n\n/repo/plugins/opencode/reporter\n  TUI plugin: add it to \"plugins\" in your global cli.json or OPENCODE_CLI_CONFIG_CONTENT\n\n/repo/plugins/opencode/guards\n  server plugin: add it to \"plugins\" in your global opencode.jsonc\n"
+            "\nPlugin directories:\n\n/repo/plugins/opencode/reporter\n  TUI plugin: add it to \"plugins\" in your global cli.json or OPENCODE_CLI_CONFIG_CONTENT\n"
         );
     }
 }

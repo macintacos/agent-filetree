@@ -187,8 +187,6 @@ The command sees these variables:
 - `OPENCODE_SANDBOX_URL`: the server's URL, `http://127.0.0.1:<port>`.
 - `OPENCODE_SANDBOX_DIR`: the sandbox project dir. Run clients from here.
 - `OPENCODE_SANDBOX_SERVICE_FILE`: the path to the service file.
-- `OPENCODE_SANDBOX_STATE_HOME`: the server's `XDG_STATE_HOME`, where the guards plugin
-  finds guard files.
 - `OPENCODE_PASSWORD`: the server password, which `opencode --server` reads.
 - `OPENCODE_CLI_CONFIG_CONTENT`: a config that loads this repo's reporter plugin.
 

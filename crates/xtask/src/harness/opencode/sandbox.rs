@@ -28,10 +28,8 @@ mod teardown;
 
 use crate::harness::opencode;
 use crate::harness::opencode::client::{Api, Curl, Password, plugin_list_target};
-pub use server::{Layout, guards_config};
-use server::{
-    command_env, guards_active, listening_url, serve_command, service_file_json, uuid_v4,
-};
+pub use server::Layout;
+use server::{command_env, listening_url, serve_command, service_file_json, uuid_v4};
 use teardown::{Server, Teardown, delete_sessions, stop_server};
 
 /// `text` with the password replaced by `<redacted>`.
@@ -64,7 +62,7 @@ pub fn run(repo: &Path, command: &[OsString]) -> anyhow::Result<ExitCode> {
     let signal = register_signals()?;
 
     let password = Password::from_bytes(&random()?);
-    let (temp, layout) = Layout::create(&std::env::temp_dir(), repo)?;
+    let (temp, layout) = Layout::create(&std::env::temp_dir())?;
     let mut sandbox = Sandbox {
         repo: repo.to_owned(),
         version,
@@ -130,10 +128,10 @@ impl Sandbox {
         };
         self.url = Some(url.clone());
 
-        match poll(&signal, || self.guards_ready(&url))? {
+        match poll(&signal, || self.plugins_listed(&url))? {
             Wait::Ready(()) => {}
             Wait::TimedOut => anyhow::bail!(self.start_failure(&format!(
-                "guards plugin did not report active within {timeout} s"
+                "server did not list its plugins within {timeout} s"
             ))),
             Wait::Signalled(status) => return Ok(status),
         }
@@ -186,10 +184,10 @@ impl Sandbox {
         Ok(listening_url(&String::from_utf8_lossy(&log_text)).map(str::to_owned))
     }
 
-    /// `Some` once the guards plugin is active; fails if the server has exited.
-    fn guards_ready(&mut self, url: &str) -> anyhow::Result<Option<()>> {
+    /// `Some` once the server lists its plugins; fails if the server has exited.
+    fn plugins_listed(&mut self, url: &str) -> anyhow::Result<Option<()>> {
         if !self.server_running() {
-            anyhow::bail!(self.start_failure("server exited before the guards plugin was active"));
+            anyhow::bail!(self.start_failure("server exited before it listed its plugins"));
         }
 
         let curl = Curl {
@@ -198,7 +196,7 @@ impl Sandbox {
         };
         Ok(curl
             .get(&plugin_list_target(&self.layout.project_dir))
-            .is_ok_and(|plugins| guards_active(&plugins))
+            .is_ok()
             .then_some(()))
     }
 
