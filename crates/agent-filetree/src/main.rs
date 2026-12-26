@@ -76,7 +76,7 @@ const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        // clap exits 2 on a usage error, and any non-zero exit blocks Claude Code's tool call.
+        // clap exits 2 on a usage error, but `hook` must always exit 0.
         Err(e) if e.use_stderr() && env::args_os().nth(1).is_some_and(|arg| arg == "hook") => {
             let _ = e.print();
             return hook();
@@ -153,8 +153,9 @@ fn setup() -> anyhow::Result<()> {
     )
 }
 
-/// Runs `agent-filetree hook`. Always exits 0: `PreToolUse` runs with `onFailure: "block"`, so
-/// any non-zero exit blocks Claude Code's tool call.
+/// Runs `agent-filetree hook`. Always exits 0: the plugin of 0.0.2 and earlier, which stays
+/// installed until `setup` runs again, runs `PreToolUse` with `onFailure: "block"`, so any
+/// non-zero exit blocks Claude Code's tool call.
 fn hook() -> ExitCode {
     let mut input = Vec::new();
     if let Err(e) = io::stdin().read_to_end(&mut input) {
@@ -163,9 +164,6 @@ fn hook() -> ExitCode {
     }
 
     let state_home = agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"));
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute());
     let project_dir = env::var_os("CLAUDE_PROJECT_DIR")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute());
@@ -173,17 +171,12 @@ fn hook() -> ExitCode {
         &input,
         &agent_filetree::claude::hook::Env {
             state_home: state_home.as_deref(),
-            home: home.as_deref(),
             project_dir: project_dir.as_deref(),
             now: SystemTime::now(),
-            git: agent_filetree::commits::run_git,
         },
     );
 
-    if let Some(stdout) = handled.stdout {
-        let _ = writeln!(io::stdout(), "{stdout}");
-    }
-    if let Some(e) = handled.error {
+    if let Err(e) = handled {
         let _ = writeln!(io::stderr(), "agent-filetree hook: {e:#}");
     }
 
@@ -257,10 +250,7 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
             sessions_dir: claude::sessions_dir(&state_home),
             pane,
         },
-        Stores {
-            sources,
-            state_home,
-        },
+        sources,
     );
     match &result {
         Ok(()) => tracing::info!("exiting"),
@@ -352,19 +342,7 @@ fn spawn_follower(
     context
 }
 
-/// Where the companion finds recent folders, and the state directory its guard files live
-/// under.
-#[derive(Debug)]
-struct Stores {
-    sources: Sources,
-    state_home: PathBuf,
-}
-
-fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow::Result<()> {
-    let Stores {
-        sources,
-        state_home,
-    } = stores;
+fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -434,7 +412,6 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
             cli.pane.clone(),
             events_tx.clone(),
         ),
-        state_home,
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -851,7 +828,6 @@ mod tests {
         ("gc", "clear_context"),
         ("gr", "references"),
         ("Enter", "open_page"),
-        ("x", "toggle_guard"),
         ("n", "search_next"),
         ("Esc", "clear_marks"),
         ("g/", "grep"),

@@ -264,7 +264,7 @@ fn denied_calls_reach_the_feed_with_their_reason() {
         ..record("r", "c1", Phase::Started)
     };
     let denied = Activity {
-        reason: Some("guarded".into()),
+        reason: Some("Permission denied: edit".into()),
         phase: Phase::Denied,
         at: 1,
         ..started.clone()
@@ -280,7 +280,7 @@ fn denied_calls_reach_the_feed_with_their_reason() {
     assert_eq!(
         outcomes,
         [&Outcome::Denied {
-            reason: Some("guarded".into())
+            reason: Some("Permission denied: edit".into())
         }]
     );
     assert!(family(&store).badges.is_empty());
@@ -647,6 +647,65 @@ fn a_turn_end_ends_the_calls_still_running() {
     assert_eq!(touch.badge, None);
     assert_eq!(outcomes(&store, "r"), [Outcome::Unknown]);
     assert_eq!(family(&store).feed[0].badge, None);
+}
+
+#[test]
+fn a_start_folded_after_its_turn_end_is_over() {
+    let mut store = fold(&[started_write("r", "c0", "/w/b", 0)]);
+    store.turn_ended("r", 5);
+
+    store.apply(&started_write("r", "c1", "/w/a", 1));
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert_eq!(outcomes(&store, "r")[1], Outcome::Unknown);
+    assert_eq!(family(&store).feed[1].badge, None);
+    assert_eq!((touch.ended_at(), touch.badge), (5, None));
+}
+
+#[test]
+fn a_start_folded_after_an_opencode_turn_end_keeps_running() {
+    let started = |call, path, at| Activity {
+        agent: Agent::Opencode,
+        ..started_write("r", call, path, at)
+    };
+    let mut store = fold(&[started("c0", "/w/b", 0)]);
+    store.turn_ended("r", 5);
+
+    store.apply(&started("c1", "/w/a", 1));
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert!(touch.is_running(5));
+    assert_eq!(touch.badge, Some(Badge::Edited));
+    assert_eq!(outcomes(&store, "r")[1], Outcome::InProgress);
+}
+
+#[test]
+fn a_later_start_folded_after_a_turn_end_keeps_running() {
+    let mut store = fold(&[started_write("r", "c0", "/w/b", 0)]);
+    store.turn_ended("r", 5);
+
+    store.apply(&started_write("r", "c1", "/w/a", 9));
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert!(touch.is_running(9));
+    assert_eq!(touch.badge, Some(Badge::Edited));
+    assert_eq!(outcomes(&store, "r")[1], Outcome::InProgress);
+}
+
+#[test]
+fn an_end_after_a_start_folded_past_its_turn_end_still_counts() {
+    let started = started_write("r", "c1", "/w/a", 1);
+    let mut store = fold(&[started_write("r", "c0", "/w/b", 0)]);
+    store.turn_ended("r", 5);
+    store.apply(&started);
+    assert_eq!(outcomes(&store, "r")[1], Outcome::Unknown);
+
+    store.apply(&ended(&started, 3));
+
+    assert_eq!(outcomes(&store, "r")[1], Outcome::Succeeded);
+    assert_eq!(family(&store).feed[1].badge, Some(Badge::Edited));
+    assert_eq!(touch_of(&store, "r", "/w/a").badge, Some(Badge::Edited));
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Edited, 3));
 }
 
 #[test]

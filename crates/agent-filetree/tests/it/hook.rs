@@ -2,11 +2,10 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::hook::{Env, Payload, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
-use agent_filetree::git_status::GitRunner;
 use agent_filetree_core::{Activity, Badge, GitAction, Phase};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -87,115 +86,20 @@ fn ignores_events_no_module_handles() {
     assert_eq!(map(payload.clone()), []);
 
     let state = tempfile::tempdir().unwrap();
-    let handled = handle(
+    handle(
         &serde_json::to_vec(&payload).unwrap(),
         &env(state.path(), SystemTime::now()),
-    );
-    assert!(
-        handled.stdout.is_none() && handled.error.is_none(),
-        "{handled:?}"
-    );
+    )
+    .unwrap();
     assert!(is_empty(state.path()));
 }
 
 fn env(state_home: &Path, now: SystemTime) -> Env<'_> {
     Env {
         state_home: Some(state_home),
-        home: None,
         project_dir: None,
         now,
-        git: agent_filetree::commits::run_git,
     }
-}
-
-#[test]
-fn an_edit_asks_git_nothing_until_a_guard_file_exists() {
-    let state = tempfile::tempdir().unwrap();
-    let project = tempfile::tempdir().unwrap();
-    let guard_dir = agent_filetree::guards::guard_dir(state.path());
-    let decision_on = |file: &Path, git| {
-        let payload = json!({
-            "hook_event_name": "PreToolUse",
-            "session_id": "s1",
-            "cwd": project.path(),
-            "tool_name": "Edit",
-            "tool_use_id": "t1",
-            "tool_input": { "file_path": file },
-        });
-        let env = Env {
-            git,
-            ..env(state.path(), SystemTime::now())
-        };
-        handle(&serde_json::to_vec(&payload).unwrap(), &env).stdout
-    };
-    let unasked: GitRunner = |_, args| panic!("git {args:?}");
-
-    assert_eq!(decision_on(Path::new("/usr/a"), unasked), None);
-    let denied = decision_on(&guard_dir.join("probe.json"), unasked).unwrap();
-    assert!(denied.contains("guard directory"), "{denied}");
-
-    let guards_of_root = agent_filetree::guards::guard_file(state.path(), "/");
-    fs::create_dir_all(&guard_dir).unwrap();
-    fs::write(guards_of_root, r#"{"version":1,"paths":["usr"]}"#).unwrap();
-    let denied = decision_on(Path::new("/usr/a"), |_, _| Ok(b"/\n".to_vec())).unwrap();
-    assert!(denied.contains("is guarded"), "{denied}");
-}
-
-#[test]
-fn guards_follow_the_project_directory_not_the_calls_cwd() {
-    let state = tempfile::tempdir().unwrap();
-    let project = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(project.path()).unwrap();
-    fs::create_dir(root.join("sub")).unwrap();
-    let file = agent_filetree::guards::guard_file(state.path(), root.to_str().unwrap());
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, r#"{"version":1,"paths":["secret"]}"#).unwrap();
-    let payload = serde_json::to_vec(&json!({
-        "hook_event_name": "PreToolUse",
-        "session_id": "s1",
-        "cwd": root.join("sub"),
-        "tool_name": "Edit",
-        "tool_use_id": "t1",
-        "tool_input": { "file_path": root.join("secret/x") },
-    }))
-    .unwrap();
-
-    let handled = handle(
-        &payload,
-        &Env {
-            project_dir: Some(&root),
-            ..env(state.path(), SystemTime::now())
-        },
-    );
-
-    let printed: Value = serde_json::from_str(&handled.stdout.unwrap()).unwrap();
-    assert_eq!(printed["hookSpecificOutput"]["permissionDecision"], "deny");
-}
-
-#[test]
-fn a_failed_append_still_returns_the_decision() {
-    let state = tempfile::tempdir().unwrap();
-    let project = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(project.path()).unwrap();
-    let file = agent_filetree::guards::guard_file(state.path(), root.to_str().unwrap());
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, r#"{"version":1,"paths":["secret"]}"#).unwrap();
-    fs::write(sessions_dir(state.path()), "").unwrap();
-    let payload = serde_json::to_vec(&json!({
-        "hook_event_name": "PreToolUse",
-        "session_id": "s1",
-        "cwd": project.path(),
-        "tool_name": "Edit",
-        "tool_use_id": "t1",
-        "tool_input": { "file_path": "secret/a.txt" },
-    }))
-    .unwrap();
-
-    let handled = handle(&payload, &env(state.path(), SystemTime::now()));
-
-    assert!(handled.error.is_some(), "{handled:?}");
-    let printed: Value = serde_json::from_str(&handled.stdout.unwrap()).unwrap();
-    assert_eq!(printed["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
 #[test]
@@ -359,7 +263,7 @@ fn handle_writes_nothing_for_a_session_id_that_is_not_plain() {
         &pre_tool_use("../escape"),
         &env(state.path(), SystemTime::now()),
     );
-    assert!(handled.error.is_some());
+    assert!(handled.is_err());
     assert!(is_empty(state.path()));
 }
 
@@ -375,8 +279,7 @@ fn handle_appends_the_activity_and_prunes_on_create() {
         .set_modified(now - Duration::from_hours(8 * 24))
         .unwrap();
 
-    let handled = handle(&pre_tool_use("s1"), &env(state.path(), now));
-    assert!(handled.error.is_none(), "{handled:?}");
+    handle(&pre_tool_use("s1"), &env(state.path(), now)).unwrap();
 
     let id = SessionId::try_from("s1".to_owned()).unwrap();
     let written = fs::read_to_string(session_file(&dir, &id)).unwrap();
@@ -400,8 +303,7 @@ fn stop_and_user_prompt_submit_append_a_turn_end() {
 
         let handled = handle(payload.to_string().as_bytes(), &env(state.path(), now));
 
-        assert!(handled.error.is_none(), "{event}: {handled:?}");
-        assert!(handled.stdout.is_none(), "{event}: {handled:?}");
+        assert!(handled.is_ok(), "{event}: {handled:?}");
         assert_eq!(
             session_lines(state.path(), "s1"),
             [json!({ "turnEndedAt": 42 })],
@@ -436,11 +338,7 @@ fn text_written(project: &Path, event: &str, fields: &Value) -> String {
         )
     };
 
-    let handled = handle(payload.to_string().as_bytes(), &env);
-    assert!(
-        handled.stdout.is_none() && handled.error.is_none(),
-        "{handled:?}"
-    );
+    handle(payload.to_string().as_bytes(), &env).unwrap();
 
     let id = SessionId::try_from("s1".to_owned()).unwrap();
     let file = session_file(&sessions_dir(state.path()), &id);
@@ -599,11 +497,11 @@ fn a_tool_event_appends_no_turn_end() {
     let state = tempfile::tempdir().unwrap();
     let payload = post("Read", json!({ "file_path": "/work/a.rs" }), json!({}));
 
-    let handled = handle(
+    handle(
         payload.to_string().as_bytes(),
         &env(state.path(), SystemTime::now()),
-    );
-    assert!(handled.error.is_none(), "{handled:?}");
+    )
+    .unwrap();
 
     let written = session_lines(state.path(), "s1");
     assert_ne!(written, [] as [Value; 0]);
@@ -700,197 +598,4 @@ fn the_hook_exits_0_on_a_bad_payload() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"");
     assert_ne!(output.stderr, b"");
-}
-
-/// A project directory with a guard file under `homes`.
-struct Project {
-    dir: TempDir,
-}
-
-impl Project {
-    fn new(homes: &Homes, guard_file: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
-        let file = agent_filetree::guards::guard_file(homes.state.path(), root.to_str().unwrap());
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, guard_file).unwrap();
-
-        Self { dir }
-    }
-
-    fn guarding(homes: &Homes, guards: &[&str]) -> Self {
-        Self::new(homes, &json!({ "version": 1, "paths": guards }).to_string())
-    }
-
-    fn pre_tool_use(&self, tool: &str, input: Value) -> Vec<u8> {
-        let mut payload = json!({
-            "hook_event_name": "PreToolUse",
-            "session_id": "s1",
-            "cwd": self.dir.path(),
-            "tool_name": tool,
-            "tool_use_id": "t1",
-        });
-        payload["tool_input"] = input;
-
-        serde_json::to_vec(&payload).unwrap()
-    }
-}
-
-/// The `(permissionDecision, permissionDecisionReason)` a hook printed.
-fn decision(output: &Output) -> (String, String) {
-    assert!(output.status.success(), "{output:?}");
-    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let specific = &printed["hookSpecificOutput"];
-    assert_eq!(specific["hookEventName"], "PreToolUse");
-
-    (
-        specific["permissionDecision"].as_str().unwrap().to_owned(),
-        specific["permissionDecisionReason"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-    )
-}
-
-fn written(homes: &Homes) -> Vec<Activity> {
-    let id = SessionId::try_from("s1".to_owned()).unwrap();
-    fs::read_to_string(session_file(&sessions_dir(homes.state.path()), &id))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-#[test]
-fn a_guarded_edit_is_denied_and_recorded() {
-    for (tool, key) in [
-        ("Edit", "file_path"),
-        ("Write", "file_path"),
-        ("NotebookEdit", "notebook_path"),
-    ] {
-        let homes = Homes::new();
-        let project = Project::guarding(&homes, &["secret"]);
-
-        let output = homes.run_hook(
-            &[],
-            &project.pre_tool_use(tool, json!({ key: "secret/plan.txt" })),
-        );
-
-        let (effect, reason) = decision(&output);
-        assert_eq!(effect, "deny", "{tool}");
-        assert!(reason.starts_with("agent-filetree: secret/"), "{reason}");
-        let lines = written(&homes);
-        let [.., started, denied] = lines.as_slice() else {
-            panic!("{lines:?}");
-        };
-        assert_eq!(
-            (started.phase, denied.phase),
-            (Phase::Started, Phase::Denied)
-        );
-        assert_eq!(started.call_id, denied.call_id);
-        assert_eq!(denied.reason.as_deref(), Some(reason.as_str()));
-    }
-}
-
-#[test]
-fn an_edit_in_the_guard_directory_is_denied() {
-    let homes = Homes::new();
-    let project = Project::guarding(&homes, &[]);
-    let probe = homes.state.path().join("agent-filetree/guards/probe.json");
-
-    let output = homes.run_hook(
-        &[],
-        &project.pre_tool_use("Write", json!({ "file_path": probe })),
-    );
-
-    let (effect, reason) = decision(&output);
-    assert_eq!(effect, "deny");
-    assert!(reason.contains("guard directory"), "{reason}");
-}
-
-#[test]
-fn a_bash_command_naming_a_guard_asks() {
-    let homes = Homes::new();
-    let project = Project::guarding(&homes, &["secret"]);
-
-    let output = homes.run_hook(
-        &[],
-        &project.pre_tool_use("Bash", json!({ "command": "cat secret/plan.txt" })),
-    );
-
-    let (effect, reason) = decision(&output);
-    assert_eq!(effect, "ask");
-    assert!(
-        reason.ends_with("is guarded, and this command names it"),
-        "{reason}"
-    );
-    assert!(written(&homes).iter().all(|a| a.phase != Phase::Denied));
-}
-
-#[test]
-fn an_invalid_guard_file_asks_before_an_edit() {
-    let homes = Homes::new();
-    let project = Project::new(&homes, r#"{"version":2,"paths":[]}"#);
-
-    let output = homes.run_hook(
-        &[],
-        &project.pre_tool_use("Edit", json!({ "file_path": "a.txt" })),
-    );
-
-    let (effect, reason) = decision(&output);
-    assert_eq!(effect, "ask");
-    assert!(reason.contains("the guard file is invalid ("), "{reason}");
-}
-
-#[test]
-fn an_unguarded_edit_prints_nothing() {
-    let homes = Homes::new();
-    let project = Project::guarding(&homes, &["secret"]);
-
-    let output = homes.run_hook(
-        &[],
-        &project.pre_tool_use("Edit", json!({ "file_path": "open/a.txt" })),
-    );
-
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"");
-}
-
-#[test]
-fn a_search_of_a_guarded_folder_is_allowed_and_names_it() {
-    for tool in ["Grep", "Glob"] {
-        let homes = Homes::new();
-        let project = Project::guarding(&homes, &["secret"]);
-
-        let output = homes.run_hook(
-            &[],
-            &project.pre_tool_use(tool, json!({ "pattern": "x", "path": "secret" })),
-        );
-
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, b"", "{tool}");
-        let lines = written(&homes);
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert_eq!(lines[0].phase, Phase::Started);
-        assert_eq!(lines[0].paths, [project.dir.path().join("secret")]);
-    }
-}
-
-#[test]
-fn handling_a_guarded_pre_tool_use_payload_takes_under_100_ms() {
-    let homes = Homes::new();
-    let project = Project::guarding(&homes, &["secret"]);
-    let payload = project.pre_tool_use("Edit", json!({ "file_path": "secret/plan.txt" }));
-
-    // Best of three, so a cold first exec doesn't flake it.
-    let fastest = (0..3)
-        .map(|_| {
-            let start = Instant::now();
-            assert!(homes.run_hook(&[], &payload).status.success());
-            start.elapsed()
-        })
-        .min()
-        .unwrap();
-
-    assert!(fastest < Duration::from_millis(100), "{fastest:?}");
 }

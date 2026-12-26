@@ -74,6 +74,18 @@ fn rejected(activity: &[Activity]) -> Vec<&Activity> {
         .collect()
 }
 
+/// The error message `call`'s `session.tool.failed` event holds in the recording.
+fn recorded_error(jsonl: &str, call: &str) -> String {
+    let failed = lines(jsonl)
+        .find(|event| event["type"] == "session.tool.failed" && event["data"]["id"] == call)
+        .unwrap();
+
+    failed["data"]["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 fn phase_paths(activity: &[Activity], phase: Phase) -> Vec<(Vec<PathBuf>, Option<WriteKind>)> {
     activity
         .iter()
@@ -153,7 +165,7 @@ fn a_patch_whose_files_name_no_path_still_succeeds_with_its_started_paths() {
 }
 
 #[test]
-fn a_guard_rejection_is_denied_with_its_message() {
+fn a_rejected_permission_is_denied_with_its_message_and_a_declined_shell_call_fails() {
     let edit = replay(&mut Adapter::default(), S5_EDIT);
     let edit = rejected(&edit);
     assert_eq!(edit.len(), 1);
@@ -162,7 +174,7 @@ fn a_guard_rejection_is_denied_with_its_message() {
     assert_eq!(edit[0].phase, Phase::Denied);
     assert_eq!(
         edit[0].reason.as_deref(),
-        Some(r#"agent-filetree: "GUARD.md" is guarded; do not modify it."#)
+        Some(recorded_error(S5_EDIT, "call_ddf1994f65744775802f40fcabbeb3a7").as_str())
     );
     assert_eq!(edit[0].error, None);
 
@@ -184,7 +196,10 @@ fn a_guard_rejection_is_denied_with_its_message() {
             (
                 "patch",
                 Phase::Denied,
-                Some(r#"agent-filetree: "secret/" is guarded; do not modify it."#),
+                Some(
+                    recorded_error(S5_WRITE_SHELL, "call_217a41ce94e3467c8dc1d92846cd332f")
+                        .as_str()
+                ),
                 None
             ),
             (

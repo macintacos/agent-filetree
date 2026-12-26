@@ -1,5 +1,5 @@
 //! `agent-filetree setup`: registers the plugins with the agents, at the tag of the binary that
-//! runs it.
+//! runs it, and removes one that agent-filetree no longer ships.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -135,7 +135,8 @@ impl Terminal<'_> {
     }
 }
 
-/// Checks the installed binary, asks which plugins to register, and registers them.
+/// Checks the installed binary, then registers the plugins and removes the one agent-filetree no
+/// longer ships, asking before each change.
 ///
 /// # Errors
 ///
@@ -173,7 +174,7 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
         Some(plugin) if plugin.ask(version, terminal)? => Some(plugin),
         _ => None,
     };
-    let takes_auto_open = opencode.iter().any(opencode::Plugin::takes_auto_open)
+    let takes_auto_open = opencode.iter().any(opencode::Change::takes_auto_open)
         || claude.as_ref().is_some_and(claude::Plugin::takes_auto_open);
     let auto_open = if takes_auto_open
         && terminal.ask(
@@ -187,13 +188,22 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
 
     writeln!(terminal.output)?;
     let mut next_steps = Vec::new();
-    for plugin in &opencode {
-        next_steps.extend(failures.keep(OPENCODE, plugin.apply(auto_open, terminal.output)));
+    let mut registered = false;
+    for change in &opencode {
+        let step = failures.keep(OPENCODE, change.apply(auto_open, terminal.output));
+        registered |= step.is_some() && matches!(change, opencode::Change::Register(_));
+        next_steps.extend(step);
     }
     if let Some(plugin) = claude {
         let install = claude::Install { version, auto_open };
-        let applied = plugin.apply(install, command, terminal.output);
-        next_steps.extend(failures.keep(CLAUDE_CODE, applied));
+        let step = failures.keep(CLAUDE_CODE, plugin.apply(install, command, terminal.output));
+        registered |= step.is_some();
+        next_steps.extend(step);
+    }
+    // Each config file the discontinued plugin leaves needs the same restart.
+    next_steps.dedup();
+    if registered {
+        next_steps.push("Type /filetree to open the file tree");
     }
 
     // A failed half may have changed something, so only its error can say what.
@@ -239,8 +249,9 @@ impl Failures {
 /// Checks that agents will run this version of `agent-filetree`: the first one on `PATH`.
 fn check_path(env: &Env, command: RunCommand) -> anyhow::Result<()> {
     let advice = format!(
-        "The Claude Code plugin runs agent-filetree before every tool call, and a failure\n\
-         blocks the call. Put this folder first on your PATH, then run setup again:\n  {}",
+        "The Claude Code plugin runs agent-filetree at every tool call. When it can't,\n\
+         the tree misses the call.\n\
+         Put this folder first on your PATH, then run setup again:\n  {}",
         folder_for_path(&env.exe).display()
     );
 
@@ -363,6 +374,7 @@ fn report_programs(env: &Env, output: &mut dyn Write) -> anyhow::Result<Agents> 
     })
 }
 
+/// Prints what the user does next.
 fn report_next(steps: &[&str], output: &mut dyn Write) -> io::Result<()> {
     if steps.is_empty() {
         return writeln!(output, "Nothing changed.");
@@ -372,7 +384,8 @@ fn report_next(steps: &[&str], output: &mut dyn Write) -> io::Result<()> {
     for step in steps {
         writeln!(output, "  {step}")?;
     }
-    writeln!(output, "  Type /filetree to open the file tree")
+
+    Ok(())
 }
 
 #[cfg(test)]

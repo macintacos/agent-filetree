@@ -9,7 +9,7 @@ use std::process::{Child, Command, Output, Stdio};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use xtask::harness::opencode::sandbox::{Layout, guards_config};
+use xtask::harness::opencode::sandbox::Layout;
 
 use crate::support::stub;
 
@@ -21,7 +21,7 @@ fn mode(path: &Path) -> u32 {
 fn the_layout_is_private_to_the_user() {
     let base = tempfile::tempdir().unwrap();
 
-    let (_root, layout) = Layout::create(base.path(), Path::new("/repo")).unwrap();
+    let (_root, layout) = Layout::create(base.path()).unwrap();
 
     for dir in [
         &layout.root,
@@ -44,23 +44,16 @@ fn the_layout_is_private_to_the_user() {
 }
 
 #[test]
-fn the_config_loads_the_guards_and_denies_skills() {
+fn the_config_denies_skills_and_asks_before_shell_commands() {
     let base = tempfile::tempdir().unwrap();
 
-    let (_root, layout) = Layout::create(base.path(), Path::new("/repo")).unwrap();
+    let (_root, layout) = Layout::create(base.path()).unwrap();
 
     let config: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&layout.config_file).unwrap()).unwrap();
     assert_eq!(
         config,
-        serde_json::json!({
-            "plugins": ["/repo/plugins/opencode/guards"],
-            "permission": {"skill": "deny"},
-        })
-    );
-    assert_eq!(
-        fs::read_to_string(&layout.config_file).unwrap(),
-        guards_config(Path::new("/repo"))
+        serde_json::json!({"permission": {"skill": "deny", "shell": "ask"}})
     );
 }
 
@@ -68,7 +61,7 @@ fn the_config_loads_the_guards_and_denies_skills() {
 fn the_project_dir_is_canonical() {
     let base = tempfile::tempdir().unwrap();
 
-    let (_root, layout) = Layout::create(base.path(), Path::new("/repo")).unwrap();
+    let (_root, layout) = Layout::create(base.path()).unwrap();
 
     assert_eq!(
         layout.project_dir.canonicalize().unwrap(),
@@ -89,14 +82,21 @@ fi
 exec sleep 600
 "#;
 
-/// Answers the guards check, lists one session in `$RECORD/dir` until it is deleted, and
-/// records each call's argv, stdin, pid and process group.
+/// Answers the plugin list, failing once when `$RECORD/plugins-fail-once` exists; lists one
+/// session in `$RECORD/dir` until it is deleted; and records each call's argv, stdin, pid and
+/// process group.
 const CURL: &str = r#"printf '%s\n' "$*" >>"$RECORD/curl-argv"
 cat >>"$RECORD/curl-stdin"
 echo "$(ps -o pgid= -p $$ | tr -d ' ') $$" >>"$RECORD/curl-groups"
 for url; do :; done
 case "$url" in
-*/api/plugin*) echo '{"data":[{"id":"agent-filetree-guards","state":{"status":"active"}}]}' ;;
+*/api/plugin*)
+	if [ -e "$RECORD/plugins-fail-once" ]; then
+		rm "$RECORD/plugins-fail-once"
+		exit 22
+	fi
+	echo '{"data":[]}'
+	;;
 */api/session/*) : >"$RECORD/deleted" ;;
 */api/session*)
 	if [ -e "$RECORD/dir" ] && [ ! -e "$RECORD/deleted" ]; then
@@ -221,12 +221,23 @@ fn the_command_gets_the_sandbox_env() {
         "OPENCODE_SANDBOX_URL=http://127.0.0.1:1",
         "OPENCODE_SANDBOX_DIR=",
         "OPENCODE_SANDBOX_SERVICE_FILE=",
-        "OPENCODE_SANDBOX_STATE_HOME=",
         "OPENCODE_PASSWORD=",
         "OPENCODE_CLI_CONFIG_CONTENT=",
     ] {
         assert!(env.contains(name), "{name} missing from {env}");
     }
+}
+
+#[test]
+fn the_command_waits_until_the_server_lists_its_plugins() {
+    let case = Case::new();
+    fs::write(case.path("record/plugins-fail-once"), "").unwrap();
+
+    let output = case.run(&["command", "true"]);
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let polls = case.record("curl-argv").matches("/api/plugin").count();
+    assert_eq!(polls, 2);
 }
 
 #[test]

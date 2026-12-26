@@ -180,10 +180,9 @@ change with it. Its pointer file says when and how to edit it.
   rendering, keys, theme or views. It holds the rendering, keymap, theme and snapshot
   rules. A new snapshot rule also changes `docs/agents/testing-rules.md`. See
   [agent-rules](references/agent-rules.md).
-- **`docs/agents/opencode-integration.md`**: rules for the OpenCode adapter and plugins,
+- **`docs/agents/opencode-integration.md`**: rules for the OpenCode adapter and plugin,
   read by agents changing either. It holds the event model, path resolution, plugin
-  loading, guards, context and private servers. See
-  [agent-rules](references/agent-rules.md).
+  loading, context and private servers. See [agent-rules](references/agent-rules.md).
 - **`docs/agents/testing-rules.md`**: rules for tests and fixtures, read by agents writing
   either. It holds the scrub, snapshot and test-server rules. A new mise task for tests
   also changes `docs/DEVELOPMENT.md`. See [agent-rules](references/agent-rules.md).
@@ -235,9 +234,9 @@ it matches. It gates:
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,
   `crates/agent-filetree/src/launch.rs`, `crates/agent-filetree/src/preview.rs`,
   `crates/agent-filetree/src/tree/filter.rs`. Described in `docs/config.md`
-- the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
-  format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`. Described in
-  `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`, `docs/install.md`
+- the OpenCode plugin, `/filetree`, its keybind and plugin options:
+  `plugins/opencode/*/*.ts`. Described in `docs/reference.md`, `docs/behaviour.md`,
+  `docs/config.md`, `docs/install.md`
 - the Claude Code plugin, `/filetree`, its options, its hooks, its Focus mod and its
   marketplace entry: `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
   `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`.

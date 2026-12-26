@@ -147,7 +147,7 @@ fn stops_when_agent_filetree_is_not_on_path() {
     machine.exe = machine.path("elsewhere/agent-filetree");
     fs::remove_file(machine.path("bin/agent-filetree")).unwrap();
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     let folder = machine.path("elsewhere");
     assert!(ran.error().contains(folder.to_str().unwrap()));
@@ -164,7 +164,7 @@ fn passes_over_a_file_on_path_that_is_not_executable() {
     )
     .unwrap();
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     assert!(ran.result.is_err());
     assert!(ran.commands.is_empty(), "{:?}", ran.commands);
@@ -183,7 +183,7 @@ fn stops_when_path_finds_a_mise_shim() {
     )
     .unwrap();
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     let error = ran.error();
     assert!(error.contains("shim"), "{error}");
@@ -214,7 +214,7 @@ fn stops_when_started_through_a_mise_shim() {
         ..machine.env()
     };
 
-    let ran = machine.setup_in(&env, "\n\n\n");
+    let ran = machine.setup_in(&env, "\n\n");
 
     let error = ran.error();
     let folder = format!("\n  {}\n", machine.path("bin").display());
@@ -235,7 +235,7 @@ fn carries_on_from_a_shim_when_path_holds_none() {
         ..machine.env()
     };
 
-    machine.setup_in(&env, "\n\n\n").result.unwrap();
+    machine.setup_in(&env, "\n\n").result.unwrap();
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn carries_on_when_the_shell_finds_the_binary_before_the_shim() {
         ..machine.env()
     };
 
-    machine.setup_in(&env, "\n\n\n").result.unwrap();
+    machine.setup_in(&env, "\n\n").result.unwrap();
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn stops_when_path_finds_another_version() {
     machine.version_output = "agent-filetree 0.0.9\n".into();
     machine.exe = machine.path("elsewhere/agent-filetree");
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     let error = ran.error();
     assert!(error.contains(machine.path("bin/agent-filetree").to_str().unwrap()));
@@ -297,7 +297,7 @@ fn stops_when_the_version_is_not_released() {
     let mut machine = Machine::with(&["opencode"]);
     machine.git = (2, "");
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     let error = ran.error();
     assert!(error.contains("v0.1.0 isn't released"), "{error}");
@@ -316,7 +316,7 @@ fn shows_what_git_said_when_github_cannot_be_reached() {
     let mut machine = Machine::with(&["opencode"]);
     machine.git = (128, "fatal: could not resolve host\n");
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     let error = ran.error();
     assert!(error.contains("fatal: could not resolve host"), "{error}");
@@ -326,7 +326,7 @@ fn shows_what_git_said_when_github_cannot_be_reached() {
 
 #[test]
 fn stops_when_there_is_no_agent_to_set_up() {
-    let ran = Machine::with(&["rex"]).setup("\n\n\n");
+    let ran = Machine::with(&["rex"]).setup("\n\n");
 
     let error = ran.error();
     assert!(
@@ -337,8 +337,8 @@ fn stops_when_there_is_no_agent_to_set_up() {
 
 #[test]
 fn warns_without_rex_and_carries_on() {
-    let without_rex = Machine::with(&["opencode"]).setup("\n\n\n");
-    let with_rex = Machine::with(&["opencode", "rex"]).setup("\n\n\n");
+    let without_rex = Machine::with(&["opencode"]).setup("\n\n");
+    let with_rex = Machine::with(&["opencode", "rex"]).setup("\n\n");
 
     without_rex.result.unwrap();
     with_rex.result.unwrap();

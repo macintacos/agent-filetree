@@ -303,6 +303,7 @@ impl Store {
         family.record(activity);
         family.light(activity);
         family.mark(activity);
+        family.end_late_start(activity);
     }
 
     /// The family rooted at `root_session_id`, once it has activity.
@@ -418,16 +419,33 @@ impl Family {
         }
     }
 
-    /// Records the turn's end. In a Claude Code family it also sets every call still in progress
-    /// that started by `at` to `Unknown` with no badge, and ends each touch with no recorded end
-    /// that started by `at` and still runs at `at`, at `at`, with no badge: a call with no end
-    /// record by its turn's end is taken as refused or interrupted; a late end record still sets
-    /// its outcome and badge.
-    // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
-    // agent if that shows.
+    /// Records the turn's end, and ends the calls it left running.
     fn end_turn(&mut self, at: u64) {
         self.turn_ends.insert(at);
+        self.end_running(at);
+    }
 
+    /// Ends a call whose start is folded after its turn's end, because [`Self::end_turn`] ends only
+    /// the calls folded before it.
+    // ponytail: scans every line and touch per late start, and misses a start stamped after its
+    // turn's end or first in its session; the next turn end closes those.
+    fn end_late_start(&mut self, activity: &Activity) {
+        if activity.phase != Phase::Started {
+            return;
+        }
+
+        if let Some(&ended) = self.turn_ends.range(activity.at..).next() {
+            self.end_running(ended);
+        }
+    }
+
+    /// In a Claude Code family, sets every call still in progress that started by `at` to
+    /// `Unknown` with no badge, and ends each touch with no recorded end that started by `at` and
+    /// still runs at `at`, at `at`, with no badge: a call with no end record by its turn's end is
+    /// taken as refused or interrupted; a late end record still sets its outcome and badge.
+    // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
+    // agent if that shows.
+    fn end_running(&mut self, at: u64) {
         // OpenCode ends a refused or interrupted call itself, so one still running at its root's
         // turn end is a background subagent's.
         if self.agent == Agent::Opencode {

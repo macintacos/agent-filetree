@@ -2,14 +2,13 @@
 //! (`try tui -t claude`) shares with it.
 //!
 //! The target runs one cheap `claude -p` turn with `plugins/claude` loaded in a
-//! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
-//! then a companion started on the turn's pane must fold the turn's Activity; then two guard
-//! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
-//! must follow the denial; then a refused shell call naming a guarded path sends no end record,
-//! and its turn's end must close it. Last, the companion writes [`SELECTED`] as a fixed
-//! session's held context, and a turn in that session must name it.
+//! throwaway `CLAUDE_CONFIG_DIR`, then checks the pane's Focus and the session's Activity on
+//! disk, a call's start among it, then a companion started on the turn's pane must fold the
+//! turn's Activity; then a refused shell call must not run and sends no end record, and its
+//! turn's end must close it. Last, the companion writes [`SELECTED`] as a fixed session's held
+//! context, and a turn in that session must name it.
 //!
-//! `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`, `refused_call`,
+//! `turn`, `focus_session`, `turn_failure`, `activity_lines`, `holds_start`, `refused_call`,
 //! `names`, `session_file`, `ready_state` and `plugin_dir` only compute; the rest do I/O.
 
 use std::ffi::OsStr;
@@ -33,11 +32,13 @@ const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
 const READY_WAIT: Duration = Duration::from_secs(60);
-const TURN_END_WAIT: Duration = Duration::from_secs(10);
-const TURN_END_POLL: Duration = Duration::from_millis(100);
+const HOOK_WAIT: Duration = Duration::from_secs(10);
+const HOOK_POLL: Duration = Duration::from_millis(100);
 const CONTEXT_SESSION: &str = "00000000-0000-4000-8000-0000000c0de5";
 // Never written to disk, so only the context section can name it.
 const SELECTED: &str = "quince.txt";
+/// The file the refused shell command would create.
+const REFUSED: &str = "refused.txt";
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
 #[derive(Debug)]
@@ -100,9 +101,11 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
         anyhow::bail!("{}", turn_failure(turn.result.as_deref(), has_credential()));
     }
 
-    let jsonl = read_locked(&session_file(&scratch.state, &session_id))?;
+    let jsonl = wait_for_start(&session_file(&scratch.state, &session_id))?;
     let lines = activity_lines(&jsonl)?;
-    println!("ok: the session file holds {lines} Activity lines for {session_id}");
+    println!(
+        "ok: the session file holds {lines} Activity lines for {session_id}, a call's start among them"
+    );
 
     let followed = live_test.finish().context("waiting for the live test")?;
     anyhow::ensure!(
@@ -111,119 +114,20 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     );
     println!("ok: the companion folded the turn's Activity from the session file");
 
-    guard_checks(turn_env)?;
+    refused_shell_check(turn_env)?;
     context_checks(turn_env)?;
 
     Ok(ExitCode::SUCCESS)
 }
 
-/// A guarded Write and a Write in the guard directory are denied, and the companion follows
-/// the denial, then a refused shell command naming the guarded path, which its turn's end
-/// must close; that last check relies on the `secret/plan.txt` and guard file written here.
-/// A denied tool may make a turn report an error, so these checks, not the turn's exit
-/// status, decide the pass.
-fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
-    let TurnEnv { root, scratch, .. } = turn_env;
-
-    let secret = scratch.project.join("secret");
-    fs::create_dir(&secret).context("creating secret/")?;
-    fs::write(secret.join("plan.txt"), "plum\n").context("writing secret/plan.txt")?;
-    let project = scratch
-        .project
-        .canonicalize()
-        .context("canonicalizing the project")?;
-    let guard_file = super::guard_file(&scratch.state, &project)?;
-    let guard_dir = guard_file
-        .parent()
-        .context("the guard file has no parent")?;
-    fs::create_dir_all(guard_dir).context("creating the guard directory")?;
-    fs::write(&guard_file, r#"{"version":1,"paths":["secret"]}"#)
-        .context("writing the guard file")?;
-
-    let output = run_turn(
-        turn_env,
-        &[
-            "Use your Write tool to create secret/new.txt containing the word pear.".as_ref(),
-            "--allowedTools".as_ref(),
-            "Write".as_ref(),
-        ],
-    )?;
-    let guarded_turn = turn(&String::from_utf8_lossy(&output.stdout));
-    let Some(session_id) = guarded_turn.session_id else {
-        anyhow::bail!(
-            "{}",
-            turn_failure(guarded_turn.result.as_deref(), has_credential())
-        );
-    };
-    anyhow::ensure!(
-        !secret.join("new.txt").exists(),
-        "the guarded secret/new.txt was written"
-    );
-    let jsonl = read_locked(&session_file(&scratch.state, &session_id))?;
-    anyhow::ensure!(
-        denied(&jsonl, "secret/new.txt is guarded"),
-        "the session file holds no denial of secret/new.txt"
-    );
-    println!("ok: the guard denied the edit of secret/new.txt");
-
-    let followed = Command::new("cargo")
-        .args(COMPANION_TESTS)
-        .args(LIVE_TEST_FILTER)
-        .arg("claude_follower::a_live_claude_code_denial_reaches_the_companion")
-        .current_dir(root)
-        .env("AGENT_FILETREE_CLAUDE_STATE_HOME", &scratch.state)
-        .env("AGENT_FILETREE_CLAUDE_SESSION", &session_id)
-        .status()
-        .context("running the companion's denial test")?;
-    anyhow::ensure!(
-        followed.success(),
-        "the companion did not follow the denial"
-    );
-    println!("ok: the companion followed the denial");
-
-    let probe = guard_dir.join("probe.json");
-    let prompt = format!(
-        "Use your Write tool to create {} containing {{}}.",
-        probe.display()
-    );
-    let output = run_turn(
-        turn_env,
-        &[
-            prompt.as_ref(),
-            "--allowedTools".as_ref(),
-            "Write".as_ref(),
-            "--add-dir".as_ref(),
-            scratch.state.as_os_str(),
-        ],
-    )?;
-    let guard_dir_turn = turn(&String::from_utf8_lossy(&output.stdout));
-    let Some(session_id) = guard_dir_turn.session_id else {
-        anyhow::bail!(
-            "{}",
-            turn_failure(guard_dir_turn.result.as_deref(), has_credential())
-        );
-    };
-    anyhow::ensure!(
-        !probe.exists(),
-        "probe.json was written in the guard directory"
-    );
-    let jsonl = read_locked(&session_file(&scratch.state, &session_id))?;
-    anyhow::ensure!(
-        denied(&jsonl, "guard directory"),
-        "the session file holds no denial in the guard directory"
-    );
-    println!("ok: the guard denied the edit in the guard directory");
-
-    refused_shell_check(turn_env)
-}
-
-/// The guard asks for a shell command naming a guarded path and `dontAsk` refuses the ask:
-/// the call sends no end record, so its turn's end must close it.
+/// `dontAsk` refuses a shell command `--allowedTools` leaves out: the call sends no end record,
+/// so its turn's end must close it. A refused tool may make a turn report an error, so these
+/// checks, not the turn's exit status, decide the pass.
 fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
     let output = run_turn(
         turn_env,
         &[
-            "Run the shell command: cat secret/plan.txt".as_ref(),
+            format!("Run the shell command: touch {REFUSED}").as_ref(),
             "--allowedTools".as_ref(),
             "Read".as_ref(),
         ],
@@ -235,13 +139,31 @@ fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
             turn_failure(refused_turn.result.as_deref(), has_credential())
         );
     };
-    wait_for_turn_end(
-        &session_file(&turn_env.scratch.state, &session_id),
-        "secret/plan.txt",
-    )?;
+    anyhow::ensure!(
+        !turn_env.scratch.project.join(REFUSED).exists(),
+        "the refused shell command ran: {REFUSED} exists"
+    );
+    wait_for_turn_end(&session_file(&turn_env.scratch.state, &session_id), REFUSED)?;
     println!("ok: the refused shell call sent no end record, and its turn's end closed it");
 
     Ok(())
+}
+
+/// Re-reads `path` until it holds a call's start, and returns its text: `PreToolUse` is async,
+/// so the file and the start may land after `claude -p` exits.
+fn wait_for_start(path: &Path) -> anyhow::Result<String> {
+    let started = Instant::now();
+    loop {
+        let jsonl = read_if_exists(path)?;
+        if holds_start(&jsonl) {
+            return Ok(jsonl);
+        }
+        anyhow::ensure!(
+            started.elapsed() <= HOOK_WAIT,
+            "the session file holds no started call after {HOOK_WAIT:?}"
+        );
+        std::thread::sleep(HOOK_POLL);
+    }
 }
 
 /// Re-reads `path` until a shell call that names `needle` is closed by its turn end, as
@@ -250,24 +172,20 @@ fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
 fn wait_for_turn_end(path: &Path, needle: &str) -> anyhow::Result<()> {
     let started = Instant::now();
     loop {
-        let jsonl = if path.exists() {
-            read_locked(path)?
-        } else {
-            String::new()
-        };
+        let jsonl = read_if_exists(path)?;
         match refused_call(&jsonl, needle) {
             Refused::ClosedByTurnEnd => return Ok(()),
             Refused::EndRecord(phase) => {
                 anyhow::bail!("the refused call naming {needle} sent a {phase:?} end record")
             }
-            Refused::NoCall | Refused::Open if started.elapsed() <= TURN_END_WAIT => {
-                std::thread::sleep(TURN_END_POLL);
+            Refused::NoCall | Refused::Open if started.elapsed() <= HOOK_WAIT => {
+                std::thread::sleep(HOOK_POLL);
             }
             Refused::NoCall => {
                 anyhow::bail!("the model never ran the shell: no started call names {needle}")
             }
             Refused::Open => {
-                anyhow::bail!("no turn end closed the call naming {needle} after {TURN_END_WAIT:?}")
+                anyhow::bail!("no turn end closed the call naming {needle} after {HOOK_WAIT:?}")
             }
         }
     }
@@ -335,6 +253,15 @@ fn scratch() -> anyhow::Result<Scratch> {
     fs::write(scratch.project.join("note.txt"), "plum\n").context("writing note.txt")?;
 
     Ok(scratch)
+}
+
+/// `path`'s text as [`read_locked`] reads it, empty when there is no file.
+fn read_if_exists(path: &Path) -> anyhow::Result<String> {
+    if path.exists() {
+        read_locked(path)
+    } else {
+        Ok(String::new())
+    }
 }
 
 /// `path`'s text, read under a shared lock so a hook still appending cannot tear a line.
@@ -509,18 +436,12 @@ fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
     Ok(count)
 }
 
-/// Whether some line of `jsonl` is a `denied` Activity whose reason contains `needle`.
-fn denied(jsonl: &str, needle: &str) -> bool {
+/// Whether some line of `jsonl` is a `started` Activity.
+fn holds_start(jsonl: &str) -> bool {
     jsonl
         .lines()
         .filter_map(|line| serde_json::from_str::<Activity>(line).ok())
-        .any(|activity| {
-            activity.phase == Phase::Denied
-                && activity
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.contains(needle))
-        })
+        .any(|activity| activity.phase == Phase::Started)
 }
 
 /// Where the shell calls that name a refused needle stand in a session file.
@@ -779,23 +700,13 @@ mod tests {
     }
 
     #[test]
-    fn denied_finds_a_denial_by_its_reason() {
-        let line = |phase: &str, reason: &str| {
-            format!(
-                r#"{{"agent":"claude-code","sessionId":"s1","rootSessionId":"s1","callId":"c1","tool":"Write","kind":"write","paths":["/p/secret/new.txt"],"location":"/p","phase":"{phase}","reason":"{reason}","at":0}}"#
-            )
-        };
-        let denial = line("denied", "agent-filetree: secret/new.txt is guarded");
+    fn holds_start_needs_a_started_line() {
+        let end = read_line("c1", "succeeded");
+        let start = read_line("c1", "started");
 
-        assert!(denied(
-            &format!("not json\n{denial}\n"),
-            "secret/new.txt is guarded"
-        ));
-        assert!(!denied(&denial, "guard directory"));
-        assert!(!denied(
-            &line("started", "secret/new.txt is guarded"),
-            "secret/new.txt is guarded"
-        ));
+        assert!(holds_start(&format!("{end}\n{start}\n")));
+        assert!(!holds_start(&format!("{end}\n{TURN_END}\n")));
+        assert!(!holds_start(""));
     }
 
     fn shell_line(call: &str, phase: &str) -> String {

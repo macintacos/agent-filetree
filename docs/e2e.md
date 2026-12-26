@@ -10,11 +10,9 @@ the companion without `--service-file`, so it always follows your own service, a
 
 ## Before you start
 
-- From a checkout of the branch you're checking, run `mise run build`, and point both
-  plugin entries (the reporter in `cli.json`, the guards plugin in `opencode.json` or
-  `opencode.jsonc`) at that checkout's `plugins/opencode/` directories, as
-  [From a clone](install.md#from-a-clone) shows. Restart your OpenCode service so it loads
-  that guards plugin.
+- From a checkout of the branch you're checking, run `mise run build`, and point the
+  reporter's entry in `cli.json` at that checkout's `plugins/opencode/reporter` directory,
+  as [From a clone](install.md#from-a-clone) shows.
 - Set the reporter's `autoOpen` option to `true`, as
   [Plugin options](config.md#plugin-options) shows.
 - Leave `[editor] command` at its default, `nvim`.
@@ -142,17 +140,6 @@ command." Look for:
   agent's last git call and its age, such as `pushed now`;
 - the ahead count, such as `⇡1`, leaving the header after the push;
 - the line counts and the header's `changed` count clearing.
-
-## A guard denial
-
-1. Expand `src`, move the cursor to src/main.rs and press `x`. Look for: the row's lock,
-   and `1 guarded` in the footer.
-2. Ask the agent to add a comment to the top of src/main.rs. If OpenCode asks to run a
-   shell command on src/main.rs, reject it. Look for: the edit denied, the row flashing,
-   and a feed line reading `main.rs  guarded`, the word in red.
-3. Press `A` to close the activity, and ask again. Look for: `main.rs · guarded` in the
-   corner. Press `A`, then `A` again. Look for: the corner no longer saying it.
-4. Press `x` again to unguard it, and `A` to open the activity.
 
 ## An edit outside the project
 
@@ -334,8 +321,8 @@ the release.
 
 2. Set `autoOpen` back if you changed it.
 
-3. If you ran the installer, point the plugin entries back at your checkout if you want
-   them there. To remove the Claude Code plugin, run
+3. If you ran the installer, point the reporter's entry back at your checkout if you want
+   it there. To remove the Claude Code plugin, run
    `claude plugin marketplace remove agent-filetree`.
 
 4. Remove the directory the setup's `pwd` printed:

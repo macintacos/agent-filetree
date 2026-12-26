@@ -346,7 +346,7 @@ struct Chunk {
 
 /// The next [`PIECE`] of the file at `path` from `offset`, or from 0 when it is now shorter than
 /// `offset`; `None` when there is no file. Holds a shared lock only while reading, since the
-/// hook's `append` waits on the exclusive lock in Claude Code's synchronous `PreToolUse`.
+/// hook's `append` waits on the exclusive lock.
 fn read_from(path: &Path, offset: u64) -> io::Result<Option<Chunk>> {
     let mut file = match File::open(path) {
         Ok(file) => file,

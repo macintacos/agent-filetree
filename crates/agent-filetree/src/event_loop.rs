@@ -8,12 +8,10 @@ use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::{self, context::ContextFile};
-use agent_filetree::commits;
 use agent_filetree::corners::Corners;
 use agent_filetree::follow::Followed;
 use agent_filetree::git_status::{Attention, GitReader};
 use agent_filetree::grep::{Grepper, Progress};
-use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
@@ -65,8 +63,6 @@ pub struct Workers {
     pub context: ContextSinks,
     pub paster: Paster,
     pub rex: Link,
-    /// Where `guards::open` finds guard files.
-    pub state_home: PathBuf,
 }
 
 impl Workers {
@@ -120,11 +116,10 @@ impl Workers {
     }
 
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
-    /// queues the git read and opens the guards a re-root asked for. Returns whether the tree moved.
+    /// queues the git read a re-root asked for. Returns whether the tree moved.
     fn start_turn(&mut self, app: &mut App) -> bool {
         let has_moved = app.make_agent_move(SystemTime::now(), &RealFs);
         self.submit_git(app);
-        self.submit_guards(app);
 
         has_moved
     }
@@ -148,18 +143,6 @@ impl Workers {
             self.git.submit(app.root().to_path_buf());
         }
     }
-
-    /// Opens the guards `app` asked for and writes the toggle it queued, here on the loop.
-    // ponytail: one small file write, and one `git rev-parse` per re-root, block the loop; move
-    // both to a worker thread if a slow disk or git stalls the UI.
-    fn submit_guards(&self, app: &mut App) {
-        if let Some(root) = app.take_guards_request() {
-            app.guards_opened(guards::open(&root, &self.state_home, commits::run_git));
-        }
-        if let Some(job) = app.take_guard_toggle() {
-            app.guards_toggled(guards::toggle(&job));
-        }
-    }
 }
 
 /// Draws `app`, then redraws only when input, an event, an animation frame, a due
@@ -167,12 +150,12 @@ impl Workers {
 /// quit, a producer in `producers` fails, or the terminal hangs up mid-draw. Before each draw,
 /// `App::advance` brings reveal, follow and auto-collapse up to the frame's time, then the
 /// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
-/// a due move re-roots the tree, then a git read request goes out, and guards are opened and
-/// toggled. A yank goes to the terminal as OSC 52, and a request for its colours as queries, as
-/// soon as the input that made it; the colours are also asked for every `COLOUR_POLL` while the
-/// pane is out of focus. The pane's title is the root's name, set after the frame that first shows
-/// it. A build of the companion a key asked for runs beside the loop, which its success ends.
-/// `corners` is `None` where the terminal can't round them.
+/// a due move re-roots the tree, then a git read request goes out. A yank goes to the terminal as
+/// OSC 52, and a request for its colours as queries, as soon as the input that made it; the colours
+/// are also asked for every `COLOUR_POLL` while the pane is out of focus. The pane's title is the
+/// root's name, set after the frame that first shows it. A build of the companion a key asked for
+/// runs beside the loop, which its success ends. `corners` is `None` where the terminal can't round
+/// them.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -192,7 +175,7 @@ pub async fn run(
     let mut builds = JoinSet::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
-    // flash or a lit row always gets one more tick to clear it.
+    // lit row always gets one more tick to clear it.
     let mut drawn_at = SystemTime::now();
     loop {
         needs_redraw |= workers.start_turn(app);

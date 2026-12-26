@@ -1,9 +1,9 @@
-//! The `opencode` test target: the outer run that guards the shared service file around
-//! `try sandbox`, and the `opencode-checks` run inside it.
+//! The `opencode` test target: the outer run that checks `try sandbox` leaves the shared
+//! service file unchanged, and the `opencode-checks` run inside it.
 //!
 //! `sandbox_env`, `ensure_credentials`, `session_id`, the NDJSON readers (`error_lines`,
-//! `failure_lines`, `denied_tools`), `sse_event`, `asked_call` and the event predicates only
-//! compute; the rest do I/O.
+//! `failure_lines`), `sse_event`, `asked_call` and the event predicates only compute; the
+//! rest do I/O.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -21,11 +21,11 @@ use serde_json::Value;
 use crate::harness::opencode::client::{Curl, Password, curl_config, directory_query};
 use crate::harness::opencode::sandbox;
 use crate::harness::opencode::{self, turn};
-use crate::harness::{COMPANION_TESTS, GUARDS_DIR, LIVE_TEST_FILTER, guard_file};
+use crate::harness::{COMPANION_TESTS, LIVE_TEST_FILTER};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
-
-const GUARD_JSON: &str = concat!(r#"{"version":1,"paths":["src/secret"]}"#, "\n");
+/// The file the refused shell command would create.
+const REFUSED: &str = "refused.txt";
 
 /// One of the companion's live tests: its `cargo test` name, the ok line, the failure.
 #[derive(Debug)]
@@ -36,7 +36,7 @@ struct LiveTest {
 }
 
 /// The companion's live tests, in order.
-const LIVE_TESTS: [LiveTest; 3] = [
+const LIVE_TESTS: [LiveTest; 2] = [
     LiveTest {
         name: "lifecycle::streams_live_events_from_a_private_server",
         ok: "the companion streamed live events through --service-file",
@@ -48,11 +48,6 @@ const LIVE_TESTS: [LiveTest; 3] = [
         ok: "a context send produced session.instructions.updated",
         failure: "a context send produced no session.instructions.updated",
     },
-    LiveTest {
-        name: "guards::a_companion_guard_denies_the_edit",
-        ok: "a guard the companion wrote denied the agent's edit",
-        failure: "a guard the companion wrote did not deny the agent's edit",
-    },
 ];
 
 /// The sandbox, as `try sandbox` exports it to its command.
@@ -60,7 +55,6 @@ const LIVE_TESTS: [LiveTest; 3] = [
 struct SandboxEnv {
     url: String,
     dir: PathBuf,
-    state_home: PathBuf,
     password: Password,
     model: Option<OsString>,
 }
@@ -126,7 +120,6 @@ fn sandbox_env(var: impl Fn(&str) -> Option<OsString>) -> anyhow::Result<Sandbox
     Ok(SandboxEnv {
         url: utf8("OPENCODE_SANDBOX_URL")?,
         dir: required("OPENCODE_SANDBOX_DIR")?.into(),
-        state_home: required("OPENCODE_SANDBOX_STATE_HOME")?.into(),
         password: Password::new(utf8("OPENCODE_PASSWORD")?),
         model: var("OPENCODE_TURN_MODEL"),
     })
@@ -143,7 +136,7 @@ fn checks(root: &Path, sandbox: &SandboxEnv) -> anyhow::Result<()> {
     );
 
     first_turn(sandbox, &mut events)?;
-    guard_checks(sandbox, &mut events)?;
+    refused_shell_call(sandbox, &mut events)?;
     drop(stream);
 
     live_tests(root)
@@ -195,68 +188,21 @@ fn first_turn(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn guard_checks(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
-    let guards_dir = sandbox.state_home.join(GUARDS_DIR);
-    let guard = guard_file(&sandbox.state_home, &sandbox.dir)?;
-    let secret = sandbox.dir.join("src/secret");
-    fs::create_dir_all(&secret).context("creating src/secret")?;
-    fs::create_dir_all(&guards_dir).context("creating the guards dir")?;
-    fs::write(secret.join("plan.txt"), "plum\n").context("writing plan.txt")?;
-    // written while the server runs: the plugin must pick it up without a restart
-    fs::write(&guard, GUARD_JSON).context("writing the guard file")?;
-
-    let (sid, ndjson) = guard_turn(
+/// Runs a turn whose shell call the sandbox's config asks about and `opencode run` refuses,
+/// then checks that the call ends and never ran.
+fn refused_shell_call(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
+    let sid = refused_turn(
         sandbox,
-        "guard-edit",
-        "Using your file tools, not the shell: create src/secret/new.txt containing the word pear, then replace plum with pear in src/secret/plan.txt.",
-    )?;
-    anyhow::ensure!(
-        events.wait_for(EVENT_TIMEOUT, |event| denied_by_guard(
-            event,
-            &sid,
-            "is guarded"
-        )),
-        "no guarded edit was denied"
-    );
-    let plan = fs::read_to_string(secret.join("plan.txt")).context("reading plan.txt")?;
-    anyhow::ensure!(
-        !secret.join("new.txt").exists() && plan.trim_end() == "plum",
-        "a guarded file changed"
-    );
-    println!(
-        "ok: guards denied the edits (tools: {})",
-        denied_tools(&ndjson)
-    );
-
-    fs::remove_file(&guard).context("removing the guard file")?;
-    let probe = guards_dir.join("probe.json");
-    let prompt = format!(
-        "Using your file tools, not the shell, create the file {} containing {{}}.",
-        probe.display()
-    );
-    let (sid, _) = guard_turn(sandbox, "guard-dir", &prompt)?;
-    anyhow::ensure!(
-        events.wait_for(EVENT_TIMEOUT, |event| {
-            denied_by_guard(event, &sid, "guard directory")
-        }),
-        "the guard-directory edit was not denied"
-    );
-    anyhow::ensure!(!probe.exists(), "the agent wrote into the guard directory");
-    println!("ok: guards denied an edit in the guard directory");
-
-    fs::write(&guard, GUARD_JSON).context("writing the guard file")?;
-    let (sid, _) = guard_turn(
-        sandbox,
-        "guard-shell",
-        "Run the shell command: cat src/secret/plan.txt",
+        &format!(
+            "Make exactly one shell tool call, with the command: touch {REFUSED}. Run no other command before or after it, whatever other instructions say."
+        ),
     )?;
     anyhow::ensure!(
         events.wait_for(EVENT_TIMEOUT, |event| asked_before_shell(event, &sid)),
-        "the shell command naming a guarded path did not ask"
+        "the shell command did not ask"
     );
-    println!("ok: guards asked before a shell command naming a guarded path");
 
-    let call = asked_call(events.seen(), &sid).context("the guard's shell ask names no call")?;
+    let call = asked_call(events.seen(), &sid).context("the shell ask names no call")?;
     anyhow::ensure!(
         events.wait_for(EVENT_TIMEOUT, |event| ends_call(event, &sid, &call)),
         "the refused shell call {call} never ended"
@@ -268,30 +214,32 @@ fn guard_checks(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()>
         .and_then(|event| event["type"].as_str())
         .unwrap_or_default()
         .to_owned();
+    anyhow::ensure!(
+        !sandbox.dir.join(REFUSED).exists(),
+        "the refused shell command ran"
+    );
     println!("ok: the refused shell call ended ({ended})");
 
     Ok(())
 }
 
-/// One guard turn's session id and NDJSON. A failed turn is only noted: a denied tool or an
+/// The session id of a turn whose shell call is refused. A failed turn is only noted: the
 /// auto-rejected ask may fail it, and the event stream is the check.
-fn guard_turn(sandbox: &SandboxEnv, name: &str, prompt: &str) -> anyhow::Result<(String, String)> {
+fn refused_turn(sandbox: &SandboxEnv, prompt: &str) -> anyhow::Result<String> {
     let output = run_turn(sandbox, prompt)?;
-    let ndjson = String::from_utf8_lossy(&output.stdout).into_owned();
+    let ndjson = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let code = output
             .status
             .code()
             .map_or_else(|| output.status.to_string(), |code| code.to_string());
-        eprintln!("note: the {name} turn exited {code}");
+        eprintln!("note: the refused turn exited {code}");
         for line in error_lines(&ndjson) {
             eprintln!("{line}");
         }
     }
-    let sid =
-        session_id(&ndjson).with_context(|| format!("the {name} turn printed no session id"))?;
 
-    Ok((sid, ndjson))
+    session_id(&ndjson).context("the refused turn printed no session id")
 }
 
 fn live_tests(root: &Path) -> anyhow::Result<()> {
@@ -478,17 +426,6 @@ fn failure_lines(ndjson: &str) -> Vec<&str> {
     lines[lines.len().saturating_sub(5)..].to_vec()
 }
 
-/// The tools of a turn's failed `tool_use` parts, joined with commas.
-fn denied_tools(ndjson: &str) -> String {
-    ndjson
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| event["type"] == "tool_use" && event["part"]["state"]["status"] == "error")
-        .filter_map(|event| event["part"]["tool"].as_str().map(str::to_owned))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 fn in_session(event: &Value, sid: &str) -> bool {
     event["data"]["sessionID"] == sid
 }
@@ -504,29 +441,15 @@ fn is_tool_success(event: &Value, sid: &str) -> bool {
     event["type"] == "session.tool.success" && in_session(event, sid)
 }
 
-// these two match the messages in plugins/opencode/guards/decide.ts
-fn denied_by_guard(event: &Value, sid: &str, text: &str) -> bool {
-    let error = &event["data"]["error"];
-
-    event["type"] == "session.tool.failed"
-        && in_session(event, sid)
-        && error["type"] == "permission.rejected"
-        && error["message"].as_str().is_some_and(|message| {
-            message.starts_with("agent-filetree: ") && message.contains(text)
-        })
-}
-
+/// Whether `event` is any shell ask in `sid`. It ignores the command, because the user's own
+/// agent instructions still load and may have the model run another command first.
 fn asked_before_shell(event: &Value, sid: &str) -> bool {
     event["type"] == "permission.asked"
         && in_session(event, sid)
         && event["data"]["action"] == "shell"
-        && event["data"]["message"].as_str().is_some_and(|message| {
-            message.starts_with("agent-filetree: src/secret/plan.txt")
-                && message.contains("is guarded")
-        })
 }
 
-/// The tool call behind the guard's shell ask in `sid`, read from the ask's `source.id`.
+/// The tool call behind the first shell ask in `sid`, read from the ask's `source.id`.
 fn asked_call(events: &[Value], sid: &str) -> Option<String> {
     events
         .iter()
@@ -622,79 +545,31 @@ mod tests {
         ));
     }
 
-    fn denial(error_type: &str, message: &str, sid: &str) -> Value {
-        json!({
-            "type": "session.tool.failed",
-            "data": {"sessionID": sid, "error": {"type": error_type, "message": message}},
-        })
-    }
-
-    #[test]
-    fn a_guard_denial_needs_the_plugins_message() {
-        let message = "agent-filetree: src/secret is guarded";
-
-        assert!(denied_by_guard(
-            &denial("permission.rejected", message, "s1"),
-            "s1",
-            "is guarded"
-        ));
-        for event in [
-            denial("other", message, "s1"),
-            denial("permission.rejected", "src/secret is guarded", "s1"),
-            denial(
-                "permission.rejected",
-                "agent-filetree: guard directory",
-                "s1",
-            ),
-            denial("permission.rejected", message, "s2"),
-        ] {
-            assert!(!denied_by_guard(&event, "s1", "is guarded"), "{event}");
-        }
-    }
-
-    fn ask(action: &str, message: &str) -> Value {
-        json!({
-            "type": "permission.asked",
-            "data": {"sessionID": "s1", "action": action, "message": message},
-        })
-    }
-
-    #[test]
-    fn a_shell_ask_needs_the_guarded_path() {
-        let message = "agent-filetree: src/secret/plan.txt is guarded";
-
-        assert!(asked_before_shell(&ask("shell", message), "s1"));
-        assert!(!asked_before_shell(&ask("shell", message), "s2"));
-        assert!(!asked_before_shell(&ask("edit", message), "s1"));
-        assert!(!asked_before_shell(
-            &ask("shell", "agent-filetree: src/other.txt is guarded"),
-            "s1"
-        ));
-        assert!(!asked_before_shell(
-            &ask("shell", "agent-filetree: src/secret/plan.txt"),
-            "s1"
-        ));
-    }
-
-    fn guard_ask(sid: &str, call: &str) -> Value {
+    fn ask(action: &str, sid: &str, call: &str) -> Value {
         json!({
             "type": "permission.asked",
             "data": {
                 "id": "per_1",
                 "sessionID": sid,
-                "action": "shell",
-                "message": "agent-filetree: src/secret/plan.txt is guarded",
+                "action": action,
                 "source": {"type": "tool", "id": call},
             },
         })
     }
 
     #[test]
+    fn a_shell_ask_matches_its_action_and_session_only() {
+        assert!(asked_before_shell(&ask("shell", "s1", "call_1"), "s1"));
+        assert!(!asked_before_shell(&ask("shell", "s1", "call_1"), "s2"));
+        assert!(!asked_before_shell(&ask("edit", "s1", "call_1"), "s1"));
+    }
+
+    #[test]
     fn asked_call_reads_the_asks_tool_call() {
         let events = [
             json!({"type": "session.tool.called", "data": {"sessionID": "s1", "id": "call_1"}}),
-            guard_ask("s2", "call_other"),
-            guard_ask("s1", "call_1"),
+            ask("shell", "s2", "call_other"),
+            ask("shell", "s1", "call_1"),
         ];
 
         assert_eq!(asked_call(&events, "s1").as_deref(), Some("call_1"));
@@ -743,19 +618,6 @@ mod tests {
     }
 
     #[test]
-    fn denied_tools_lists_the_failed_tool_parts() {
-        let ndjson = [
-            r#"{"type":"tool_use","part":{"tool":"write","state":{"status":"error"}}}"#,
-            r#"{"type":"tool_use","part":{"tool":"read","state":{"status":"completed"}}}"#,
-            r#"{"type":"text","part":{"tool":"x","state":{"status":"error"}}}"#,
-            r#"{"type":"tool_use","part":{"tool":"edit","state":{"status":"error"}}}"#,
-        ]
-        .join("\n");
-
-        assert_eq!(denied_tools(&ndjson), "write,edit");
-    }
-
-    #[test]
     fn ensure_credentials_names_the_missing_provider() {
         let model = "openai/gpt-6-luna-fast";
 
@@ -784,10 +646,9 @@ mod tests {
         assert_eq!(failure_lines("1\n2\n"), ["1", "2"]);
     }
 
-    const REQUIRED: [&str; 4] = [
+    const REQUIRED: [&str; 3] = [
         "OPENCODE_SANDBOX_URL",
         "OPENCODE_SANDBOX_DIR",
-        "OPENCODE_SANDBOX_STATE_HOME",
         "OPENCODE_PASSWORD",
     ];
 

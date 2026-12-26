@@ -6,7 +6,6 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use agent_filetree_core::{Badge, Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
@@ -581,9 +580,6 @@ pub(super) fn glyph_style(line: &FeedLine) -> Style {
 /// What went wrong with a call, in at most 16 cells; `None` when nothing did.
 pub(super) fn trouble(outcome: &Outcome) -> Option<String> {
     let word = match outcome {
-        Outcome::Denied { reason } if reason.as_deref().and_then(guarded_path).is_some() => {
-            "guarded".to_owned()
-        }
         Outcome::Denied { .. } => "denied".to_owned(),
         Outcome::Failed { error } => error
             .as_deref()
@@ -783,10 +779,6 @@ mod tests {
 
     static EVERY_KIND: LazyLock<ActivitySection> = LazyLock::new(ActivitySection::default);
 
-    /// A guard's denial, as long as the guards plugin's real ones.
-    const GUARD_REASON: &str =
-        "agent-filetree: /work/src/secret/key.pem is guarded; ask the user before changing it";
-
     fn call(id: &str, kind: Kind, phase: Phase) -> Activity {
         Activity {
             at: AT,
@@ -940,7 +932,7 @@ mod tests {
     fn denied() -> Activity {
         let mut denied = call("10", Kind::Write, Phase::Denied);
         denied.paths = at(".env");
-        denied.reason = Some("guarded path".into());
+        denied.reason = Some("Permission denied: edit".into());
         denied.at = AT + 540_000;
         denied
     }
@@ -1078,9 +1070,9 @@ mod tests {
 
     #[test]
     fn trouble_keeps_its_room_and_the_name_gives_way() {
-        let guarded = Activity {
+        let denied = Activity {
             phase: Phase::Denied,
-            reason: Some(GUARD_REASON.into()),
+            reason: Some("Permission denied: edit".into()),
             ..edit_of("src/secret/key.pem", 60)
         };
         let failed = |error: &str| Activity {
@@ -1091,7 +1083,7 @@ mod tests {
             ..call("run", Kind::Shell, Phase::Failed)
         };
         for (activity, width, expected) in [
-            (guarded, 34, "! key.pem  guarded"),
+            (denied, 34, "! key.pem  denied"),
             (
                 failed("exit code 101"),
                 34,
@@ -1889,7 +1881,7 @@ mod tests {
             edit_of("/home/me/.config/tool/config.toml", 240),
             Activity {
                 phase: Phase::Denied,
-                reason: Some("guarded path".into()),
+                reason: Some("Permission denied: edit".into()),
                 ..edit_of("/tmp/notes.md", 180)
             },
             Activity {

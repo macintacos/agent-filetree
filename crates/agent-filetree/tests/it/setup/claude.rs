@@ -205,6 +205,7 @@ fn a_first_install_adds_the_marketplace_and_installs() {
     assert_eq!(ran.questions(), 2, "{}", ran.screen);
     assert_eq!(changes(&ran.commands), [ADD, INSTALL]);
     assert!(ran.screen.contains("Restart Claude Code"), "{}", ran.screen);
+    assert!(ran.screen.contains("Type /filetree"), "{}", ran.screen);
 }
 
 #[test]
@@ -516,23 +517,22 @@ fn claude_code_failing_does_not_stop_opencode() {
     let machine = Machine::with(&["rex", "opencode", "claude"]);
     machine.claude.borrow_mut().failing = Some("list");
 
-    let ran = machine.setup("\n\n\n");
+    let ran = machine.setup("\n\n");
 
     let error = ran.error();
     assert!(error.contains("Claude Code: "), "{error}");
     assert!(error.contains("Claude Code's own reason"), "{error}");
     assert!(machine.config("cli.json").exists());
-    assert!(machine.config("opencode.json").exists());
 }
 
 #[test]
 fn one_auto_open_answer_covers_both_agents() {
     let machine = Machine::with(&["rex", "opencode", "claude"]);
 
-    let ran = machine.setup("y\ny\ny\ny\n");
+    let ran = machine.setup("y\ny\ny\n");
 
     ran.result.as_ref().unwrap();
-    assert_eq!(ran.questions(), 4, "{}", ran.screen);
+    assert_eq!(ran.questions(), 3, "{}", ran.screen);
     assert!(machine.read_config("cli.json").contains("autoOpen"));
     assert_eq!(stored(&machine), json!({ "autoOpen": true }));
 }
@@ -541,7 +541,7 @@ fn one_auto_open_answer_covers_both_agents() {
 fn input_that_ends_at_the_last_question_changes_neither_agent() {
     let machine = Machine::with(&["rex", "opencode", "claude"]);
 
-    let ran = machine.setup("y\ny\ny\n");
+    let ran = machine.setup("y\ny\n");
 
     assert!(ran.error().contains("nothing changed"));
     assert_only_read(&ran.commands);

@@ -88,7 +88,7 @@ impl ShownTouches<'_> {
         !self.hidden_calls.contains(touch.call_id.as_str())
     }
 
-    /// Whether the call behind `touch` was denied, so its row flashes instead of shimmering.
+    /// Whether the call behind `touch` was denied, so its row does not shimmer.
     pub fn is_denied(&self, touch: &Touch) -> bool {
         self.line(touch)
             .is_some_and(|line| matches!(line.outcome, Outcome::Denied { .. }))

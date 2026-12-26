@@ -12,6 +12,6 @@ expression: screen(&drawn)
 ▸ target                          |
 · .env                            |
 ○ AGENTS.md                       |
-· Cargo.lock                     ⚿|
+· Cargo.lock                      |
 ● LICENSE                         |
 ↪ link → docs/guide.md            |

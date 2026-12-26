@@ -237,14 +237,14 @@ mod tests {
         for (glyphs, width, keys, first, is_under) in [
             (GlyphSet::Nerd, 34, "3jmj", 5, true),
             (GlyphSet::Text, 34, "3jmj", 5, true),
-            (GlyphSet::Nerd, 34, "Gmj", 9, false),
+            (GlyphSet::Nerd, 34, "Gmj", 10, false),
             (GlyphSet::Nerd, 90, "3jmj", 5, true),
         ] {
             let mut app = coloured_with(glyphs, "", keys);
 
             let terminal = render_open_pane(&mut app, width, 24);
 
-            let mut expected = body(9, 1);
+            let mut expected = body(8, 1);
             if is_under {
                 expected.insert(0, Area::Row);
             } else {
@@ -383,7 +383,7 @@ mod tests {
         let mut app = coloured("", "3jm");
         let row = 5;
 
-        for (waited, last) in [(0, 6), (33, 10), (66, 12), (99, 13), (132, 14), (900, 14)] {
+        for (waited, last) in [(0, 6), (33, 9), (66, 11), (99, 12), (132, 13), (900, 13)] {
             let rows = open_rows(&mut app, waited);
             assert_eq!(rows, Vec::from_iter(row..=last), "after {waited} ms");
         }
@@ -394,7 +394,7 @@ mod tests {
         let mut app = coloured("", "Gm");
         let row = 18;
 
-        for (waited, first) in [(0, 17), (33, 13), (132, 9)] {
+        for (waited, first) in [(0, 17), (33, 14), (132, 10)] {
             let rows = open_rows(&mut app, waited);
             assert_eq!(rows, Vec::from_iter(first..=row), "after {waited} ms");
         }
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn a_menu_takes_keys_and_clicks_from_its_first_frame() {
         // The first frame has yet to reach it.
-        let shell_here = (10, 14);
+        let shell_here = (10, 13);
         let opening = || {
             let mut app = coloured("", "3jm");
             render_sized(&mut app, 34, 24);
@@ -494,7 +494,7 @@ mod tests {
     fn with_motion_off_a_menu_opens_at_once() {
         let mut app = coloured("[shimmer]\nenabled = false\n", "3jm");
 
-        assert_eq!(open_rows(&mut app, 0), Vec::from_iter(5..=14));
+        assert_eq!(open_rows(&mut app, 0), Vec::from_iter(5..=13));
         assert!(!app.is_animating(test_fs::now()));
     }
 

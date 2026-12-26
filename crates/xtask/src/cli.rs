@@ -119,7 +119,7 @@ pub enum Harness {
 /// A `try` subcommand.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum TryCommand {
-    /// Start a throwaway private server with the guards plugin loaded.
+    /// Start a throwaway private server.
     ///
     /// Prints where the server is. With no command, waits for Ctrl-C, SIGTERM or SIGHUP and
     /// exits 0. With one, runs it with the sandbox's env set and exits with its status,

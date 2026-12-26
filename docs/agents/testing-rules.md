@@ -68,10 +68,7 @@ repo root, and the servers tests run against.
   `crates/xtask/src/harness/claude.rs` sets its variables and runs it
   (`mise run test claude`): `lifecycle::follows_a_live_claude_code_session` reads
   `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_PANE` and
-  `AGENT_FILETREE_CLAUDE_READY`;
-  `claude_follower::a_live_claude_code_denial_reaches_the_companion` reads
-  `AGENT_FILETREE_CLAUDE_STATE_HOME` and `AGENT_FILETREE_CLAUDE_SESSION`, the guarded
-  turn's session; and `claude_context::writes_the_context_for_a_live_turn` reads
-  `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_SESSION`,
+  `AGENT_FILETREE_CLAUDE_READY`, and `claude_context::writes_the_context_for_a_live_turn`
+  reads `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_SESSION`,
   `AGENT_FILETREE_CLAUDE_PROJECT`, `AGENT_FILETREE_CLAUDE_SELECTED` and
   `AGENT_FILETREE_CLAUDE_OWNER_PID`.

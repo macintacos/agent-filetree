@@ -38,8 +38,7 @@ on your `PATH`. Put it there, then run `setup` again.
 
 ## Upgrade
 
-1. Upgrade the binary first, because a Claude Code plugin newer than its binary can block
-   every tool call:
+1. Upgrade the binary first, because `setup` installs the plugins of the version you run:
 
    ```bash
    mise upgrade github:macintacos/agent-filetree
@@ -58,21 +57,23 @@ on your `PATH`. Put it there, then run `setup` again.
 
 ## What `setup` does
 
-agent-filetree has two OpenCode plugins and a Claude Code plugin. `agent-filetree setup`
-registers them for the agents it finds on your `PATH`, at the version of the binary you
-run. It first uses git to check that the version is released. Then it asks up to four
-questions:
+agent-filetree has an OpenCode plugin, the reporter, and a Claude Code plugin.
+`agent-filetree setup` registers them for the agents it finds on your `PATH`, at the
+version of the binary you run. It first uses git to check that the version is released.
+Then it asks up to three questions:
 
 - whether to add the reporter, which opens the file tree from OpenCode
-- if you have or add the reporter, whether to add the guards plugin, which denies the
-  agent's edits to paths you guard with `x`
 - whether to install the Claude Code plugin
 - whether to open the file tree when an agent starts, asked once for the plugins it adds
   for the first time
 
-It edits OpenCode's global `cli.json` and `opencode.json` or `opencode.jsonc`, and runs
-`claude plugin` commands for Claude Code. When a plugin is already registered at another
-version or from a clone, `setup` offers to move it and keeps its options.
+It asks one more for each OpenCode config file that still lists the guards plugin, which
+agent-filetree no longer has: whether to [remove it](#removing-the-guards-plugin).
+
+It edits OpenCode's global `cli.json`, and runs `claude plugin` commands for Claude Code.
+It edits `opencode.json` and `opencode.jsonc` only to remove the guards plugin. When a
+plugin is already registered at another version or from a clone, `setup` offers to move it
+and keeps its options.
 
 ## The plugins, and registering them by hand
 
@@ -103,33 +104,24 @@ OpenCode ignores a project's `cli.json`, so use the global one. Start a new Open
 to load the plugin. [Plugin options](config.md#plugin-options) shows how to set its
 options.
 
-### The guards plugin
+### Removing the guards plugin
 
-The guards plugin is optional: it denies the agent's edits to the paths you guard with
-`x`. Your OpenCode service, the long-running server your TUIs attach to, loads it. To
-register it by hand, add its package specifier to `plugins` in `opencode.json` or
-`opencode.jsonc`, whichever you have, in `${XDG_CONFIG_HOME:-~/.config}/opencode/`:
+Version 0.0.2 and earlier had a second OpenCode plugin, guards. If you installed it, it
+still denies edits to every path you guarded until you remove it. `agent-filetree setup`
+offers to remove it. To remove it by hand:
 
-```json
-{
-  "plugins": ["github:macintacos/agent-filetree#v<version>::path:plugins/opencode/guards"]
-}
-```
-
-List it once across the two files, because OpenCode runs only the first entry it finds.
-
-Use the global file, not a project's, because OpenCode gives each directory its own plugin
-instance, and a project's plugins see only sessions there. Restart your OpenCode service
-to load it.
+1. Delete the entry ending in `plugins/opencode/guards` from `plugins` in `opencode.json`
+   or `opencode.jsonc`, in `${XDG_CONFIG_HOME:-~/.config}/opencode/`. Check both files if
+   you have both.
+2. Restart your OpenCode service, the long-running server your TUIs attach to.
 
 ### The Claude Code plugin
 
-The Claude Code plugin does four things:
+The Claude Code plugin does three things:
 
 - It gives you `/filetree`.
 - It records each tool call for the tree to read.
   [What the hook records](#what-the-hook-records) lists the rest.
-- It enforces the [guards](behaviour.md#guards) you set with `x`.
 - It adds the files you send with `a` to each turn, while the tree is open.
 
 To install it by hand, run these inside Claude Code:
@@ -145,12 +137,11 @@ restores them. Before it moves a plugin that has saved options or is disabled, `
 prints the `claude plugin` commands that finish the move by hand, in case it is
 interrupted.
 
-Its hooks run `agent-filetree hook` before every tool call, or the program its
-[`command` option](config.md#plugin-options) names in place of `agent-filetree`. If the
-hook can't run, because that program is missing, crashes, takes over 5 seconds, is too old
-to know `hook`, or is a mise shim that fails, Claude Code blocks the call and shows the
-hook's error. That blocks every call, reads included. Update `agent-filetree` before you
-install or update the plugin.
+Its hooks run `agent-filetree hook` in the background, or the program its
+[`command` option](config.md#plugin-options) names in place of `agent-filetree`, so Claude
+Code never waits for them. If a hook can't run, because that program is missing, crashes,
+is too old to know `hook`, or is a mise shim that fails, Claude Code carries on and the
+tree misses what the hook would have recorded.
 
 ### From a clone
 
@@ -160,10 +151,9 @@ steps for registering by hand, with the clone's absolute path in place of the Gi
 specifier. Keep the clone where it is, because OpenCode loads its plugins from there:
 
 - the reporter: `/path/to/agent-filetree/plugins/opencode/reporter`
-- the guards plugin: `/path/to/agent-filetree/plugins/opencode/guards`
 - the Claude Code marketplace: `/plugin marketplace add /path/to/agent-filetree`
 
-`opencode plugin add` doesn't take a folder, so edit OpenCode's files yourself.
+`opencode plugin add` doesn't take a folder, so edit OpenCode's `cli.json` yourself.
 
 To try a clone without registering anything, see
 [Try it](DEVELOPMENT.md#try-it).
@@ -173,12 +163,9 @@ To try a clone without registering anything, see
 The Claude Code plugin records what the agent does in a file per session,
 `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl`, or under `~/.local/state` when
 `XDG_STATE_HOME` is unset. The companion reads that file. To write it, the plugin runs
-`agent-filetree hook`, which takes one Claude Code hook payload on stdin. An error it can
-report, such as a file it can't write, still exits 0, so it blocks no call.
+`agent-filetree hook`, which takes one Claude Code hook payload on stdin.
 
-- **Before a tool call** (`PreToolUse`), it records what the call is about to do. For a
-  call a guard covers, it prints Claude Code's permission decision: `deny` for an edit,
-  `ask` for a Bash command. Otherwise it prints nothing.
+- **Before a tool call** (`PreToolUse`), it records what the call is about to do.
 - **After a tool call**, it records how the call ended.
 - **When you send a prompt** (`UserPromptSubmit`), it records the paths the prompt names
   with `@` that exist, and nothing else of the prompt, so the tree can
@@ -206,8 +193,8 @@ Code refused or you interrupted stops reading as running.
   [`command` option](config.md#plugin-options) to the binary's absolute path. In Claude
   Code, the plugin's hooks run that path too.
 
-- **Claude Code blocks every tool call.** The plugin's hook couldn't run `agent-filetree`,
-  usually for one of these reasons:
+- **The tree opens beside Claude Code but shows none of its calls.** The plugin's hooks
+  couldn't run `agent-filetree`, usually for one of these reasons:
 
   - The binary is missing from the `PATH` Claude Code starts with.
   - The binary is older than the plugin.
@@ -227,9 +214,6 @@ Code refused or you interrupted stops reading as running.
   [`command` option](config.md#plugin-options) to the binary's absolute path in `/config`,
   then restart Claude Code. If the path names one version's folder, change it when you
   upgrade.
-
-  If the calls are still blocked, the hook crashed or took over 5 seconds. The error
-  Claude Code shows says which.
 
 - **The corner says `waiting for Claude Code`.** The pane has no Claude Code session yet,
   or its plugin isn't loaded. Send a prompt. If the corner doesn't change, run

@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/ find a key             21 more v"
+"/ find a key             20 more v"
 "                                  "
 "j k     down, up                  "
 "l h     open, back out            "
@@ -32,7 +32,6 @@ expression: terminal.backend()
 "Agent                             "
 "ga      go to its pane            "
 "@       name in the prompt        "
-"x       guard from edits          "
 "gc      take context back         "
 "_       follow its folder         "
 "                                  "
@@ -42,4 +41,5 @@ expression: terminal.backend()
 "tab     tree or activity          "
 "^w+ ^w- taller, shorter           "
 "space   the call's page           "
+"O       hide edits outside        "
 "?           press one to run it  ^"

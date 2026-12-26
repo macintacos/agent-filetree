@@ -25,7 +25,7 @@ pub(super) const HANDLERS: &[Handler] = &[
 
 /// A Claude Code tool the hook maps; any other name is `Other` and becomes an `other` Activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Tool {
+enum Tool {
     Read,
     Edit,
     Write,
@@ -53,17 +53,17 @@ impl Tool {
 
 /// One tool call as a payload describes it.
 #[derive(Debug)]
-pub(super) struct Call<'a> {
+struct Call<'a> {
     payload: &'a Payload,
     id: &'a str,
     tool_name: &'a str,
-    pub(super) tool: Tool,
+    tool: Tool,
     subs: Vec<SubCommand>,
 }
 
 impl<'a> Call<'a> {
     /// `None` without a tool name, a tool-use id, or an absolute `cwd`.
-    pub(super) fn new(payload: &'a Payload) -> Option<Self> {
+    fn new(payload: &'a Payload) -> Option<Self> {
         let id = payload.tool_use_id.as_deref()?;
         let tool_name = payload.tool_name.as_deref()?;
         if !payload.cwd.is_absolute() {
@@ -85,7 +85,7 @@ impl<'a> Call<'a> {
         })
     }
 
-    pub(super) fn activity(&self, phase: Phase, paths: Vec<PathBuf>, at: u64) -> Activity {
+    fn activity(&self, phase: Phase, paths: Vec<PathBuf>, at: u64) -> Activity {
         let payload = self.payload;
         let root = payload.session_id.as_str();
         let session_id = payload
@@ -128,7 +128,7 @@ impl<'a> Call<'a> {
         }
     }
 
-    pub(super) fn input_paths(&self) -> Vec<PathBuf> {
+    fn input_paths(&self) -> Vec<PathBuf> {
         let input = &self.payload.tool_input;
         match self.tool {
             Tool::Read | Tool::Edit | Tool::Write | Tool::NotebookEdit => input["file_path"]

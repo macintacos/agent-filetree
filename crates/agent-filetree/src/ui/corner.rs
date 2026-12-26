@@ -2,10 +2,8 @@
 //! is doing, or where the file it works on is.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::theme::{self, Glyphs, Ink};
 use agent_filetree_core::{Agent, FeedLine, Outcome};
 use ratatui::Frame;
@@ -167,7 +165,6 @@ impl Corner {
             | AgentState::Exited(_)
             | AgentState::ServiceDown
             | AgentState::Reconnecting
-            | AgentState::Guarded(_)
             | AgentState::Stopped(_)
             | AgentState::Finished { .. } => None,
             AgentState::Running(_)
@@ -191,10 +188,6 @@ impl Corner {
             AgentState::Reconnecting => (
                 wording.plain(["reconnecting to OpenCode", "reconnecting"]),
                 Span::styled(icons.away, quiet),
-            ),
-            AgentState::Guarded(line) => (
-                wording.trouble(line),
-                Span::styled(glyphs.denied, theme::ERROR),
             ),
             AgentState::Running(line) => (
                 wording.running(line, agents, now),
@@ -233,7 +226,7 @@ impl Corner {
         let words_target = match state {
             _ if pointer.is_some() => Some(Target::Key(&GO_TO_AGENT_FILE)),
             AgentState::Finished { .. } => Some(Target::Key(&NEXT_CHANGED)),
-            AgentState::Guarded(line) | AgentState::Running(line) | AgentState::Stopped(line) => {
+            AgentState::Running(line) | AgentState::Stopped(line) => {
                 app.feed_line_of(&line.call_id).map(Target::CornerCall)
             }
             _ => None,
@@ -341,15 +334,9 @@ fn subjects(line: &FeedLine, room: usize) -> Vec<String> {
         return command.forms(room);
     }
 
-    let guarded = match &line.outcome {
-        Outcome::Denied { reason } => reason.as_deref().and_then(guarded_path).map(Path::new),
-        _ => None,
-    };
     line.paths
         .first()
-        .map(PathBuf::as_path)
-        .or(guarded)
-        .and_then(Path::file_name)
+        .and_then(|path| path.file_name())
         .map(printable)
         .into_iter()
         .collect()
@@ -475,17 +462,21 @@ mod tests {
 
     #[test]
     fn the_words_stay_over_a_page_whose_line_gives_way_to_them() {
-        let denied = test_fs::denied_lock();
-        let failed = command("cargo test -p orbit", Phase::Failed);
+        let edit = Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Write, Phase::Failed)
+        };
+        let command = command("cargo test -p orbit", Phase::Failed);
         for (call, width, expected) in [
-            (denied.clone(), 34, "?  line 1  Cargo.lock - guarded  !"),
-            (denied, 33, "?         Cargo.lock - guarded  !"),
+            (edit.clone(), 33, "?  line 1  Cargo.lock - failed  x"),
+            (edit, 32, "?         Cargo.lock - failed  x"),
             (
-                failed.clone(),
+                command.clone(),
                 42,
                 "?  line 1  cargo test -p orbit - failed  x",
             ),
-            (failed, 30, "?       cargo test - failed  x"),
+            (command, 30, "?       cargo test - failed  x"),
         ] {
             let mut app = after([call]);
             press(&mut app, "7j<CR>");
@@ -530,20 +521,13 @@ mod tests {
 
     #[test]
     fn trouble_shows_what_it_struck_and_keeps_its_own_word_longest() {
-        let mut denial = Activity {
+        let mut edit = after([Activity {
             paths: vec![Path::new(test_fs::ROOT).join("api/Cargo.lock")],
-            reason: Some("api/Cargo.lock is guarded".into()),
             at: NOW_MS,
-            ..test_fs::activity("1", Kind::Write, Phase::Denied)
-        };
-        let mut guarded = after([denial.clone()]);
-        assert_eq!(words(&mut guarded, 34, 20).0, "Cargo.lock - guarded");
-        assert_eq!(words(&mut guarded, 24, 20).0, "guarded");
-        denial.paths.clear();
-        assert_eq!(
-            words(&mut after([denial]), 34, 20).0,
-            "Cargo.lock - guarded"
-        );
+            ..test_fs::activity("1", Kind::Write, Phase::Failed)
+        }]);
+        assert_eq!(words(&mut edit, 34, 20).0, "Cargo.lock - failed");
+        assert_eq!(words(&mut edit, 22, 20).0, "failed");
 
         let failed = |error: Option<&str>| {
             let mut call = command("cargo test -p orbit --locked", Phase::Failed);
@@ -749,7 +733,6 @@ mod tests {
     #[test]
     fn a_click_on_the_words_for_a_call_opens_the_activity_with_the_keys_on_its_line() {
         for (call, line) in [
-            (test_fs::denied_lock(), "! Cargo.lock  guarded"),
             (command("cargo test", Phase::Failed), "x cargo test  failed"),
             (command("cargo test", Phase::Started), "$ cargo test"),
         ] {
@@ -890,20 +873,13 @@ mod tests {
     #[test]
     fn draws_the_icon_of_every_state_in_every_glyph_set() {
         let failed = command("cargo test", Phase::Failed);
-        let denied = Activity {
-            reason: Some("a is guarded".into()),
-            at: NOW_MS,
-            ..test_fs::activity("1", Kind::Write, Phase::Denied)
-        };
         for (set, expected) in [
             (
                 GlyphSet::Nerd,
-                [
-                    "\u{ebf2}", "\u{ec01}", "\u{eb31}", "\u{ead0}", "\u{f05e}", "\u{ea87}",
-                ],
+                ["\u{ebf2}", "\u{ec01}", "\u{eb31}", "\u{ead0}", "\u{ea87}"],
             ),
-            (GlyphSet::Plain, ["▾", "▴", "•", "○", "⊘", "✗"]),
-            (GlyphSet::Text, ["v", "^", "*", "-", "!", "x"]),
+            (GlyphSet::Plain, ["▾", "▴", "•", "○", "✗"]),
+            (GlyphSet::Text, ["v", "^", "*", "-", "x"]),
         ] {
             let app = |events: Vec<Followed>, keys: &str| {
                 let mut app = app_with_glyphs(test_fs::fixture(), set, "");
@@ -920,7 +896,6 @@ mod tests {
                 app(vec![], ""),
                 app(vec![call(&command("a", Phase::Started))], ""),
                 app(vec![Followed::Connection(ConnectionState::NoService)], ""),
-                app(vec![call(&denied)], ""),
                 app(vec![call(&failed)], ""),
             ];
 

@@ -16,13 +16,11 @@ OpenCode TUI pane                        OpenCode server
   └─ reporter plugin ──pane socket──┐      ├─ SSE event stream ──┐
                                     ▼      │                     ▼
                                companion (crates/agent-filetree)
-                                 ├─ OpenCode adapter → crates/core
-                                 └─ writes guard file ──► guards plugin (server)
+                                 └─ OpenCode adapter → crates/core
 
 Claude Code pane
   ├─ Focus mod ──pane state file──┐
   └─ hooks ──session file─────────┤
-     └─ PreToolUse hook reads guard file
                                   ▼
                                companion
                                  └─ Claude Code follower → crates/core
@@ -30,8 +28,7 @@ Claude Code pane
 
 The reporter sends its pane's Focus over a per-pane socket. The companion reads raw tool
 and session events from the server-sent events (SSE) stream, and the OpenCode adapter
-turns them into Activity, Gap, and the files prompts and replies name. The guards plugin
-and the Claude Code plugin's `PreToolUse` hook read the guard file the companion writes.
+turns them into Activity, Gap, and the files prompts and replies name.
 
 ## Core model: `crates/core`
 
@@ -49,26 +46,11 @@ as `file:line`, serialized as `{"repliedAt":<ms>,"references":[{"path":…,"line
 `Prompted` or `Replied`, told apart by `turnEndedAt`, `promptedAt` and `repliedAt`. A
 `Prompted` or a `Replied` never reaches the store: it adds no feed line and no badge.
 `src/focus.rs` defines Focus, the session a pane shows, with `ended` set on its last
-record. Both serialize as camelCase JSON and ignore unknown fields. `src/guard.rs` defines
-the guard file, `{"version": 1, "paths": [...]}`, whose paths are relative to the worktree
-root, `/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
-writes it, and the guards plugin and the Claude Code hook read it; all find it the same
-way:
+record. Both serialize as camelCase JSON and ignore unknown fields.
 
-- The worktree root is the realpath of `git rev-parse --show-toplevel`, or of the session
-  directory outside git.
-- The repo key is the lowercase hex SHA-256 of the root path's UTF-8 bytes (`repo_key`).
-- The file is `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/guards/<repo key>.json`.
-- A guard covers a path when the guard's segments are a prefix of the path's segments.
-  Both are first realpathed through their deepest existing ancestor, the guard joined to
-  the worktree root, so a guard on a symlink covers its target. Segments are compared
-  after NFC normalization, and case-insensitively when the worktree sits on a
-  case-insensitive volume, such as default APFS.
-
-`tests/fixtures/contracts/` holds valid and invalid Focus and guard-file examples and
-repo-key vectors. `cargo test -p agent-filetree-core` checks them, the reporter's
-`bun test` checks the Focus examples, and the guards plugin's `bun test` checks the
-guard-file examples and repo-key vectors.
+`tests/fixtures/contracts/` holds the examples both languages must agree on: valid and
+invalid Focus records, pane channel names and context files. The Rust tests and the
+plugins' `bun test` runs both check them.
 
 `src/store.rs` folds Activity into what the companion draws for each session family, keyed
 by root session id: a badge per file with the times the family last touched and last
@@ -113,8 +95,9 @@ succeeded, failed or denied record ends every touch of its call at the record's 
 a Gap or a switch ends a running touch at its start. A touch whose call has not ended
 reads as ended `RUN_CAP`, 2 minutes, after its start. A turn end ends a Claude Code
 family's calls still running at its time, at that time and with no badge, and their feed
-lines read unknown. It leaves an OpenCode family's running, because OpenCode ends every
-call itself and a root's turn can end before its background subagents do.
+lines read unknown. A Claude Code start folded after its turn's end is ended the same way,
+at that turn end. A turn end leaves an OpenCode family's running, because OpenCode ends
+every call itself and a root's turn can end before its background subagents do.
 
 `Family::turn_start` says when the turn of the root session's newest call began: at the
 last turn end before that call, so the last turn's work still counts while the agent is
@@ -267,38 +250,6 @@ Focus.
 OpenCode installs the reporter from a release's Git tag, through the entry
 `agent-filetree setup` writes in the global `cli.json` (§ Companion, Setup).
 
-## Guards plugin: `plugins/opencode/guards`
-
-An OpenCode server plugin. On every permission check it reads the worktree's guard file,
-denies edits to guarded paths and asks before shell commands that name one. It installs at
-user level, in the global `opencode.json` or `opencode.jsonc`, where
-`agent-filetree setup` registers it from a release's Git tag (§ Companion, Setup).
-
-- `index.ts` computes the worktree root once per plugin instance and registers
-  `permission.hook("evaluate")`.
-- `guard-file.ts` stats the guard file on every check and re-reads it when its mtime
-  changes (keyed on mtime, inode and size), and reports a file it cannot read or validate
-  as invalid.
-- `paths.ts` resolves each path through its deepest existing ancestor's realpath (guards
-  and resources are both realpathed, so a guarded symlink protects its target), and
-  detects a case-insensitive volume by statting the root with only its deepest lettered
-  component case-swapped, so the probe stays on the root's own volume.
-- `decide.ts` denies `edit`s under a guard or the guard directory, and asks before `shell`
-  sub-commands whose words resolve under one, asks before every edit in the worktree while
-  the guard file is invalid, and never weakens a deny already set.
-
-The companion sets guards from the tree: `crates/agent-filetree/src/guards.rs` opens a
-tree root's guard file, keyed by the worktree root as the plugin keys it, and toggles
-entries with `write_atomic`; § Companion covers how the toggle runs. A denied Activity
-flashes its row red.
-
-`crates/agent-filetree/src/guards/paths.rs` and `guards/decide.rs` are the Rust port of
-`paths.ts` and `decide.ts` that the Claude Code hook uses (§ Claude Code hook), and the
-companion's `coverage` uses the same `covers`, so the tree's locks and the hook agree,
-except on a guarded symlink's target. The plugin is the specification:
-`tests/fixtures/contracts/guard-decisions.jsonl` holds the cases both `decide.test.ts` and
-`tests/it/guards.rs` check.
-
 ## Claude Code plugin: `plugins/claude`
 
 A Claude Code plugin, written against Claude Code 2.1.340, installed from the repo-root
@@ -313,12 +264,9 @@ Each command hook runs `"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}" hook`,
 option to hooks under that name, and refuses a shell-form hook that holds
 `${user_config.*}`. `hooks.test.ts` runs each hook's command through `sh`.
 
-`PreToolUse` runs `agent-filetree hook` synchronously, with `onFailure: "block"` and a
-5-second `timeout`, so its `started` line is on disk before the tool runs and before the
-Post hooks append theirs, and a hook that is missing, crashes, times out or is too old to
-know `hook` blocks the call and shows its error. `PostToolUse`, `PostToolUseFailure`,
-`Stop` and `UserPromptSubmit` add `|| exit 1` and run with `async`, so they never hold up
-a turn and any failure is a non-blocking hook error.
+All five, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` and
+`UserPromptSubmit`, end in `|| exit 1` and run with `async`, so they never hold up a tool
+call or a turn, and any failure is a non-blocking hook error.
 
 The mod writes the pane's Focus to the pane's state file, the same file the reporter
 writes, so the companion knows which session the pane shows. Without `REX_BLOCK` it writes
@@ -432,20 +380,19 @@ directory. A manual run's own targets carry 0. A new directory goes to
 `OutsideWrites::follow` at once, and makes a move of the tree due. The move waits until
 `App::agent_turn_in` lets the agent move the tree, and while the user has a file open, the
 feed holds the keys, a palette is open or a name search is active. `event_loop::run` calls
-`App::make_agent_move` at the start of a turn, ahead of the git read and the guards,
-because a re-root asks for both; inside `App::advance` they would wait for the next event.
-`follow.rs`'s `show` re-roots only on a new family or a new session directory, so a
-repeated Focus leaves the tree with the agent, and `Focused.directory` stays the
-session's, which `@` and context sends resolve against. When the user picks a root,
-`navigate_up` and the jump picker call `App::claim_root`. It stops every move, including
-the one to a new session directory, until `_` or another family resumes them. The agent's
-directory is still recorded meanwhile, so `_` goes to where the agent works now. A target
-with no session drops the agent's directory: the tree stays, `_` does nothing, and the
-next session to show, even the same one, starts afresh and is followed. Only a move to the
-agent's directory keeps the user's place: `AgentDirectory` remembers the folders open
-under each root the tree leaves, except those auto-collapse would close, and
-`root_at_agent` opens them again, puts the cursor back, and within one worktree keeps the
-branch until the git read lands.
+`App::make_agent_move` at the start of a turn, ahead of the git read, because a re-root
+asks for one; inside `App::advance` it would wait for the next event. `follow.rs`'s `show`
+re-roots only on a new family or a new session directory, so a repeated Focus leaves the
+tree with the agent, and `Focused.directory` stays the session's, which `@` and context
+sends resolve against. When the user picks a root, `navigate_up` and the jump picker call
+`App::claim_root`. It stops every move, including the one to a new session directory,
+until `_` or another family resumes them. The agent's directory is still recorded
+meanwhile, so `_` goes to where the agent works now. A target with no session drops the
+agent's directory: the tree stays, `_` does nothing, and the next session to show, even
+the same one, starts afresh and is followed. Only a move to the agent's directory keeps
+the user's place: `AgentDirectory` remembers the folders open under each root the tree
+leaves, except those auto-collapse would close, and `root_at_agent` opens them again, puts
+the cursor back, and within one worktree keeps the branch until the git read lands.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
@@ -519,24 +466,22 @@ at the same cost as a small one.
 
 The tree view gives a name or a badge a hue only for what the agent did, and an icon the
 colour of what the row is. For each row on screen it gathers a `Subject`, the row with its
-badge, guard coverage, denial and whether the user points at it, and decides from that the
-icon, the name's style and the facts at the right end. Two pure modules share the width
-out: `ui/tree_view/right_end.rs` keeps the most important facts that fit beside a whole
-name, and `ui/tree_view/name.rs` cuts the middle out of a name too long for the row and
-maps a search match through the cut.
+badge and whether the user points at it, and decides from that the icon, the name's style
+and the facts at the right end. Two pure modules share the width out:
+`ui/tree_view/right_end.rs` keeps the most important facts that fit beside a whole name,
+and `ui/tree_view/name.rs` cuts the middle out of a name too long for the row and maps a
+search match through the cut.
 
 `ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
-(`App::shown_badges`), with the files a guard denied this turn (`App::denied_files`, from
-the feed's lines and their reasons) and `Family::turn_start`, which tells this turn's
-changes, lit in their badge's colour, from earlier ones. A closed folder takes its badge
-from the files below it. `App::refresh_rows` builds its rows with
-`Tree::rows_with_ghosts`, which adds a ghost row, a file node outside its folder's
-children, for each file the shown family deleted that its shown folder no longer lists,
-unless `[activity] kinds` hides its badge; the ghost keeps the file's badge through the
-agent's commit and push. Ghost rows trail their folder's listed rows, by name; the tree
-view strikes their names through. Focus switches and folded Activity refresh the rows, so
-badges and ghosts swap with the shown family and come back with it until the store evicts
-the family.
+(`App::shown_badges`), with `Family::turn_start`, which tells this turn's changes, lit in
+their badge's colour, from earlier ones. A closed folder takes its badge from the files
+below it. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which adds a
+ghost row, a file node outside its folder's children, for each file the shown family
+deleted that its shown folder no longer lists, unless `[activity] kinds` hides its badge;
+the ghost keeps the file's badge through the agent's commit and push. Ghost rows trail
+their folder's listed rows, by name; the tree view strikes their names through. Focus
+switches and folded Activity refresh the rows, so badges and ghosts swap with the shown
+family and come back with it until the store evicts the family.
 
 `src/app/hands.rs` holds whose the tree's cursor is, the agent's or the user's.
 `app::dispatch` gives it to the user on every action but `KEEP_HOLDER`'s, as do a click on
@@ -578,22 +523,21 @@ fit. `advance` then closes the folders activity opened once
 `Touch::ended_at`; a user fold change claims a folder for the user, and so does the user's
 cursor in it, while the agent's cursor only puts the close off until it leaves. The frame
 tick runs only while `App::is_animating(drawn_at)` finds a touch under the root, other
-than on the root itself, that shimmers (`app::shimmer_of`, which the tree view shares), a
-denied edit's flash, or a menu or a new root's tree still opening in the frame on screen,
-so the frame that clears them is always drawn. One sleep wakes the loop at
-`App::next_wake(now)`, the soonest of the next auto-collapse, the next second a row counts
-for a running call while the shimmer is off, a due move to the agent's directory and a
-file waiting for the cursor, so nothing runs while nothing is lit, flashing, opening or
-waiting.
+than on the root itself, that shimmers (`app::shimmer_of`, which the tree view shares), or
+a menu or a new root's tree still opening in the frame on screen, so the frame that clears
+them is always drawn. One sleep wakes the loop at `App::next_wake(now)`, the soonest of
+the next auto-collapse, the next second a row counts for a running call while the shimmer
+is off, a due move to the agent's directory and a file waiting for the cursor, so nothing
+runs while nothing is lit, opening or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
-cell's place: `Shimmer::look` and `flash` say how far a cell's text and ground have gone,
-and `Shades::light` mixes the light's colours so that the terminal's own text keeps 4.5:1
-on the brightest ground. `src/ui/tree_view/light.rs` lays it over a drawn row, last of
-all, so nothing else in the row knows of it. It draws every light on the row, the newest
-call's on top, from `App::shown_touches()`, which leaves out the calls `[activity] kinds`
-hides. A denied call flashes and never shimmers. Where `Shades` knows no colours, which
-`NO_COLOR` also causes, the same lights draw as bold, an underline and reversed text.
+cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
+`Shades::light` mixes the light's colours so that the terminal's own text keeps 4.5:1 on
+the brightest ground. `src/ui/tree_view/light.rs` lays it over a drawn row, last of all,
+so nothing else in the row knows of it. It draws every light on the row, the newest call's
+on top, from `App::shown_touches()`, which leaves out the calls `[activity] kinds` hides.
+It skips a denied call's light. Where `Shades` knows no colours, which `NO_COLOR` also
+causes, the same lights draw as bold and an underline.
 
 `src/app/cascade.rs` runs a commit's light down the tree. The first `advance` that finds a
 commit's touches lit gives each row on screen that they light a delay, in row order and by
@@ -616,8 +560,8 @@ that line is hidden, so a hidden call neither shimmers, opens folders nor scroll
 tree. A touch whose line has left the feed still shows, because only the line says what
 kind of call it was. A badge outlives its call's line, so `App::shown_badges` goes by the
 badge alone. Auto-collapse's timing, the header, the footer's count of files written
-outside the project, the `go` palette, following the agent's directory and a denied edit's
-flash read the unfiltered activity.
+outside the project, the `go` palette and following the agent's directory read the
+unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in
@@ -696,8 +640,8 @@ wake it.
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
 the marked paths, or the cursor row's when nothing is marked, to `src/app/context.rs`,
-`src/app/guard.rs`, `src/app/insert_path.rs` and `src/app/yank.rs`. `src/app/yank.rs`
-fills `App::take_clipboard`, which the loop writes as OSC 52 through `src/clipboard.rs`.
+`src/app/insert_path.rs` and `src/app/yank.rs`. `src/app/yank.rs` fills
+`App::take_clipboard`, which the loop writes as OSC 52 through `src/clipboard.rs`.
 `main.rs` turns mouse capture and focus reporting on, and every restore path, normal exit
 and the panic hook in `logging.rs`, turns both off and clears the pane's title, which the
 loop sets to the root's name after the first frame that shows it. The loop routes
@@ -750,8 +694,7 @@ companion's pid on the first line and `context_entry`'s text after it. Its file 
 in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
 session it names; when the shown session changes it moves the held context to the new
 session's file and removes the old one; on quit it removes the held file, so the pid check
-covers only a crash. `src/app/guard.rs` binds `x`, queues a `GuardToggle` and a guards
-open on each re-root for the loop, and holds the guards and a denied edit's flash.
+covers only a crash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
@@ -1138,29 +1081,31 @@ path behind a symlinked folder the tree hasn't listed yet still passes.
 `ui/inspect.rs`'s `details` takes it as a parameter, so its tests pin one.
 
 Setup: `agent-filetree setup` registers the plugins at the Git tag of the binary that runs
-it, because a Claude Code plugin newer than its binary can block every tool call (ADR
-0007). `setup::run` (`src/setup.rs`) takes its surroundings as three parameters: an `Env`
-(the version, the running binary, `PATH`, both agents' config folders, and whether a mise
-shim, the stand-in that starts a tool through mise, started it), a `RunCommand` that runs
-a program, and a `Terminal` to ask on. `main.rs` builds all three, and refuses when stdin
-or stdout isn't a terminal. `run` first checks that the first `agent-filetree` on `PATH`
-is this version and not a shim, which fails in a folder whose mise config isn't trusted.
-That isn't enough when a shim started `setup`: mise puts the real binary's folder first on
-the `PATH` it passes on, even where an agent would find the shim. mise sets `__MISE_SHIM`
-for a program started through a shim, so when it is set, `run` also stops if any
-`agent-filetree` on `PATH` is a shim. Then `run` checks that GitHub has the version's tag.
-It asks every question before it changes anything, and one agent failing doesn't stop the
-other.
+it, because the plugin and the binary have to agree on what the hook records (ADRs 0007
+and 0008). `setup::run` (`src/setup.rs`) takes its surroundings as three parameters: an
+`Env` (the version, the running binary, `PATH`, both agents' config folders, and whether a
+mise shim, the stand-in that starts a tool through mise, started it), a `RunCommand` that
+runs a program, and a `Terminal` to ask on. `main.rs` builds all three, and refuses when
+stdin or stdout isn't a terminal. `run` first checks that the first `agent-filetree` on
+`PATH` is this version and not a shim, which fails in a folder whose mise config isn't
+trusted. That isn't enough when a shim started `setup`: mise puts the real binary's folder
+first on the `PATH` it passes on, even where an agent would find the shim. mise sets
+`__MISE_SHIM` for a program started through a shim, so when it is set, `run` also stops if
+any `agent-filetree` on `PATH` is a shim. Then `run` checks that GitHub has the version's
+tag. It asks every question before it changes anything, and one agent failing doesn't stop
+the other.
 
 `setup/opencode.rs` edits OpenCode's config files itself, because `opencode plugin add`
 can't move an entry to another version or set its options. It edits through
-`jsonc-parser`'s syntax tree, which keeps the user's comments. `setup/claude.rs` drives
-`claude plugin` instead, because those commands can install from a tag and set options.
-They have no way to move a plugin to another tag except removing the marketplace, which
-deletes the plugin's options, so it reads them from `settings.json` first, passes them
-back to the install, and checks afterwards that Claude Code stored them. Before it moves a
-plugin that has saved options or is disabled, it prints the `claude plugin` commands that
-finish the move by hand, because an interrupted run would otherwise lose the options.
+`jsonc-parser`'s syntax tree, which keeps the user's comments. It also offers to take the
+entry of a plugin agent-filetree no longer ships out of `opencode.json` and
+`opencode.jsonc`. `setup/claude.rs` drives `claude plugin` instead, because those commands
+can install from a tag and set options. They have no way to move a plugin to another tag
+except removing the marketplace, which deletes the plugin's options, so it reads them from
+`settings.json` first, passes them back to the install, and checks afterwards that Claude
+Code stored them. Before it moves a plugin that has saved options or is disabled, it
+prints the `claude plugin` commands that finish the move by hand, because an interrupted
+run would otherwise lose the options.
 
 ## What the companion may cost
 
@@ -1175,7 +1120,6 @@ The tests count what is done instead of timing it, so a busy machine doesn't fai
 | a row glows | draw 30 frames a second that look only at the rows on screen, and none while the row is off screen | `a_frame_over_20000_rows_looks_only_at_the_rows_it_shows`, `a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view` |
 | the user types a search | look at no row for a letter, and compare a batch of matches with one other | `a_letter_typed_over_20000_rows_looks_at_none_of_them`, `a_batch_is_compared_with_the_match_shown_and_the_last_with_every_one` |
 | a session grows | keep 500 feed lines and one entry for each file touched, and read the session file 1 MiB at a time | `a_read_holds_the_lock_for_one_piece_of_a_long_file` |
-| Claude Code calls a tool | run `git` in the hook only once a guard file exists | `an_edit_asks_git_nothing_until_a_guard_file_exists` |
 
 It never takes the lock on git's index, which `reading_leaves_the_index_untouched` and the
 two like it in `tests/it/git_diff.rs` hold.
@@ -1268,8 +1212,8 @@ skips it silently until a source is newer than its last run; it is not `silent`,
 would hide a failing step's stderr. `lint` runs `hk check --all`, whose hook in `hk.pkl`
 holds the linters only, and `format` runs `hk fix --all --no-stage`, the formatters.
 `install` runs `cargo install --locked --path crates/agent-filetree` in the repo root. It
-lands in `$CARGO_INSTALL_ROOT/bin` when that is set, else `~/.cargo/bin`, then prints each
-plugin's directory and the config it belongs in.
+lands in `$CARGO_INSTALL_ROOT/bin` when that is set, else `~/.cargo/bin`, then prints the
+reporter's directory and the config it belongs in.
 
 `preflight` runs docs-map, scrub, `format`, `lint` and `test` in-process, in that order,
 on the repository cargo ran in, and stops at the first that fails with its status.
@@ -1307,11 +1251,13 @@ own place, so the turn's NDJSON is its only stdout.
 `try sandbox` shares `src/harness/opencode.rs`, the version check and reporter config,
 with `try tui`, which lives in `src/harness/opencode/tui.rs` and, like
 `try tui -t claude`, builds the companion and puts the build first on `opencode`'s `PATH`.
-`sandbox.rs` starts the server and handles signals, and its two child modules under
-`sandbox/` split by concern: `server.rs`, the set-up (the layout, the server's command and
-env, the guards config, the service-file JSON), where only `Layout::create` touches disk;
-and `teardown.rs`, the session sweep and the teardown report, where only `stop_server`
-signals. The OpenCode server API client, `src/harness/opencode/client.rs`, is shared by
+`sandbox.rs` starts the server, waits until it answers a request for its plugin list, so
+no command starts against a server that can't answer yet, and handles signals. Its two
+child modules under `sandbox/` split by concern: `server.rs`, the set-up (the layout, the
+server's command and env, its config and the service-file JSON), where only
+`Layout::create` touches disk; and `teardown.rs`, the session sweep and the teardown
+report, where only `stop_server` signals. The config denies skills and asks before shell
+commands. The OpenCode server API client, `src/harness/opencode/client.rs`, is shared by
 `sandbox` and `live_test`: it holds `Password`, `Curl`, the `Api` trait, the curl config
 with the credentials on stdin, and the target builders, and only `Curl::call` spawns.
 Teardown reaches the server through `Api`, so tests fake the server in process.
@@ -1330,12 +1276,15 @@ only.
 subcommand as `try sandbox`'s command, and fails when the file's bytes changed.
 `opencode-checks` reads the sandbox's env, fails before any turn when `/api/provider` does
 not list the turn model's provider, follows the server's SSE stream through `curl -fN` on
-a reader thread, bounding every wait on it at 10 s, drives four turns through
-`turn::command`, then runs the companion's three `#[ignore]` live tests with
-`cargo test --ignored --exact`. Both live in `src/harness/opencode/live_test.rs`, which
-reaches the sandbox's `Curl` and `Password` crate-internally and names the guard file with
-`agent_filetree_core::repo_key`, which makes `crates/core` `xtask`'s one workspace
-dependency.
+a reader thread, bounding every wait on it at 10 s, drives two turns through
+`turn::command`, the second to check that a refused shell call ends, then runs the
+companion's two `#[ignore]` live tests with `cargo test --ignored --exact`. Both live in
+`src/harness/opencode/live_test.rs`, which reaches the sandbox's `Curl` and `Password`
+crate-internally.
+
+`test claude` lives in `src/harness/claude.rs`. It reads the pane's Focus and the session
+file's lines with `agent_filetree_core`'s types, which makes `crates/core` `xtask`'s one
+workspace dependency.
 
 `scripts/` holds standalone uv scripts that a person or an agent runs by hand. Each
 declares its own dependencies, and the `.lock` file beside it pins them. Logic behind a
@@ -1350,19 +1299,20 @@ prompts and replies name, since it has no event stream like OpenCode's. Claude C
 it once per hook event with the event's JSON payload on stdin. `main` branches to it
 before any of the companion's startup work: it loads no config, scans no tree, starts no
 tokio runtime, sets up no terminal and looks up no OpenCode service. It prints nothing on
-stdout but a guard decision, and on any error, an argument it does not know included, it
-reports the error on stderr and still exits 0, because `PreToolUse` runs with
-`onFailure: "block"`, so any non-zero exit blocks Claude Code's tool call.
+stdout. On any error, an argument it does not know included, it reports the error on
+stderr and still exits 0, because the plugin of 0.0.2 and earlier runs `PreToolUse` with
+`onFailure: "block"`, so there a non-zero exit blocks Claude Code's tool call, and that
+plugin stays installed until `setup` runs again.
 
 `claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
 each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
 `app::actions()` collects each feature's `ACTIONS`. `claude::hook::turn` and
-`claude::hook::text` are the modules outside the `MODULES` and `GATES` tables, because a
-turn end, a prompt and a reply are not Activity: `handle` appends their lines after the
-Activity. A handler maps the payload to Activity and does no I/O. `claude::hook::tool`
-maps `PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to
-failed, each carrying `tool_use_id` as its call id and stamped with the hook's clock. File
-tools read `tool_input.file_path`; Glob and Grep name their search root, `tool_input.path`
+`claude::hook::text` are the modules outside the `MODULES` table, because a turn end, a
+prompt and a reply are not Activity: `handle` appends their lines after the Activity. A
+handler maps the payload to Activity and does no I/O. `claude::hook::tool` maps
+`PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to failed,
+each carrying `tool_use_id` as its call id and stamped with the hook's clock. File tools
+read `tool_input.file_path`; Glob and Grep name their search root, `tool_input.path`
 joined onto `cwd` (else `cwd`) with `.` and `..` folded lexically, in their started and
 failed records; a succeeded one names the files `tool_response.filenames` lists under that
 root, and Grep falls back to the `file:line:` prefixes of `tool_response.content`; Bash
@@ -1381,25 +1331,8 @@ an exclusive `flock` on the file, so concurrent hooks never interleave. A `sessi
 holding anything but ASCII letters, digits, `-` and `_` fails the payload parse and writes
 nothing. The hook that creates a session file deletes the session files beside it
 untouched for seven days. Mapping before writing keeps file contents and command output
-off disk. Recording runs no `git`; only the guard gate runs
-`git rev-parse --show-toplevel`, to find the worktree root, and only once a guard file
-exists. The Claude Code follower, `claude::follower`, reads these files and resolves
-commits, as the OpenCode adapter does.
-
-Before recording, `claude::hook::handle` asks the event's gates for a decision. Gates
-register as handlers do: an event module exports a `GATES` slice. A gate may read the file
-system; its clock, state home, `$HOME`, project directory and git runner come from the
-`Env` it is handed. `guards::decide` is the pure core, its file-system reads arriving as
-`Scope::realpath`, and the gate is the I/O shell around it. The guard root comes from
-`Env::project_dir`, filled from `CLAUDE_PROJECT_DIR`, or the payload's `cwd` when that is
-unset, so a `cd` in the Bash tool cannot move it off the root the companion keys the
-guards by; relative resources still resolve against the payload's `cwd`.
-`claude::hook::guard` gates `PreToolUse` with the ported guard rules (§ Guards plugin): it
-denies an Edit, Write or NotebookEdit under a guard or in the guard directory, asks before
-a Bash command that names one, and asks before every edit in the worktree while the guard
-file is invalid. A deny appends a `denied` line after the `started` one, since Claude Code
-fires no Post event for a denied call. `main` prints the decision as Claude Code's
-`hookSpecificOutput` even when the append fails.
+off disk. The hook runs no `git`. The Claude Code follower, `claude::follower`, reads
+these files and resolves commits, as the OpenCode adapter does.
 
 Claude Code sends no end record for a call whose permission is refused or that the user
 interrupts ([hooks reference](https://code.claude.com/docs/en/hooks), as of Claude Code
@@ -1414,6 +1347,13 @@ any Activity of the same payload: `Stop` ends a turn that carried on past a refu
 the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
 session file's lines are the core's `SessionLine`, an untagged Activity, `TurnEnded`,
 `Prompted` or `Replied`.
+
+Every hook is async, so a call's start can be written after the end of its turn. When the
+call was refused no later record closes it, so `Store::apply` ends a start it folds after
+its turn's end, at that turn end's time. Two kinds of late start stay open until the next
+turn end: a start *stamped* after its turn's end, which looks like the next turn's first
+call, and a late start that is its session's first record, because the store keeps no turn
+ends for a session it hasn't seen.
 
 `claude::hook::text` maps a `UserPromptSubmit` without an `agent_id` to a `Prompted` line,
 written after the turn end. Its `line` reads the file system: it looks each `@` path up
@@ -1437,8 +1377,7 @@ shrinks it reads from the start again, as a fresh attach. It reads at most 1 MiB
 (`PIECE`) and drops the older calls after each piece, so a long session never sits in
 memory whole. It holds `File::lock_shared` only around each read, in `read_from`. The hook
 writes each line under an exclusive `flock`, so the shared lock never sees half a line.
-Releasing it after the read keeps the hooks, which block the agent's tool calls, from
-waiting on the companion.
+Releasing it after the read keeps the hooks from waiting on the companion.
 
 Attaching to a session mid-way folds the newest `follow::BACKFILL_CAP`, 2,000, calls in
 the file, chosen by the `at` of each call's first line, and sends

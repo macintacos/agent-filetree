@@ -1,14 +1,14 @@
 # OpenCode integration
 
-*Audience: coding agents changing the OpenCode adapter or the OpenCode plugins.*
+*Audience: coding agents changing the OpenCode adapter or the OpenCode plugin.*
 
-These rules govern the OpenCode adapter in the Rust crates, the reporter plugin in
-`plugins/opencode/reporter` and the guards plugin in `plugins/opencode/guards`.
+These rules govern the OpenCode adapter in the Rust crates and the reporter plugin in
+`plugins/opencode/reporter`.
 
 ## Version
 
-- **Target OpenCode 2.6.7.** The adapter and plugins are tested against 2.6.7, and the
-  plugins pin `@opencode/plugin` to that version. `opencode::TESTED_VERSION` holds it, and
+- **Target OpenCode 2.6.7.** The adapter and the plugin are tested against 2.6.7, and the
+  plugin pins `@opencode/plugin` to that version. `opencode::TESTED_VERSION` holds it, and
   the footer's corner warns when the service file names another. No route reports the
   version; only the service file does.
 - **Degrade unknown tools to `other`.** A tool id the adapter doesn't know becomes an
@@ -148,25 +148,20 @@ before live events.
   and `..` without resolving symlinks. The tree finds a row's badge by exact path, so an
   unfolded `src/../lib.rs` badges nothing.
 
-## Plugins
+## Plugin
 
-- **Ship plugins as directories.** A `plugins` entry must name a directory; OpenCode
+- **Ship a plugin as a directory.** A `plugins` entry must name a directory; OpenCode
   rejects a file path. A Git specifier names one with `::path:`, as in
   `github:macintacos/agent-filetree#v<version>::path:plugins/opencode/reporter`. The
-  directory's `package.json` `exports` maps `"."` to a server entry and `"./tui"` to a TUI
-  entry, as `plugins/opencode/guards` (`index.ts`) and `plugins/opencode/reporter`
-  (`tui.ts`) do.
+  directory's `package.json` `exports` maps `"./tui"` to a TUI entry, which is `tui.ts` in
+  the reporter.
 - **Install the reporter through the global `cli.json`.** A TUI plugin loads from the
   `plugins` list in the user's global `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. A
-  project-level `cli.json` is ignored. Server plugins, such as guards, load from the
-  `plugins` list in `opencode.json` or `opencode.jsonc`. Install guards in a global one,
-  under `${XDG_CONFIG_HOME:-~/.config}/opencode/`, because OpenCode gives each directory
-  its own plugin instance and a project's plugins see only sessions there.
-- **Register both plugins through `agent-filetree setup`.** It edits those global files,
-  and moves an existing entry to the binary's version with its options kept.
+  project-level `cli.json` is ignored.
+- **Register the reporter through `agent-filetree setup`.** It edits that global file, and
+  moves an existing entry to the binary's version with its options kept.
   `opencode plugin add` suits only a first install: on an upgrade it appends a second
-  entry instead of moving the first. With two guards entries OpenCode runs the first and
-  ignores the second, so the old version keeps running.
+  entry instead of moving the first.
 - **Survive hot reload.** OpenCode reloads a plugin when its source or options change:
   `setup` runs again and closures reset. Keep state that must outlive a reload, such as
   the companion's pane handle, in `ctx.storage.memory`.
@@ -207,24 +202,8 @@ before live events.
   message store can't stand in: it loads only the newest messages, and its live updates
   drop `files`.
 
-## Guards and context
+## Context
 
-- **Guard through the permission hook.** The guards plugin sets `deny` for the `edit`
-  action on a guarded path, which the `edit`, `write` and `patch` tools all report, and
-  `ask` for `shell` sub-commands that name one, from `permission.hook("evaluate")`. Don't
-  throw from `execute.before`: it can't ask, and its error isn't a permission error.
-- **Realpath both sides.** Resources keep the model's spelling (`/var/…` where
-  `ctx.location.directory` is `/private/var/…`) and are relative to the session's
-  directory. Realpath each guard too, so a guarded symlink protects its target.
-- **Never weaken a deny.** Leave an evaluation already at `deny` alone, so the user's
-  config wins and its message stays.
-- **Protect the guard directory.** Deny edits and ask before shell commands naming it or
-  its parent, even with no guards set, always folding case, so the agent cannot switch
-  guards off.
-- **Keep the Rust port in step.** `crates/agent-filetree/src/guards/paths.rs` and
-  `decide.rs` port `paths.ts` and `decide.ts` for the Claude Code hook. The plugin is the
-  specification: a change to either side updates
-  `tests/fixtures/contracts/guard-decisions.jsonl`.
 - **Send marked paths as an instructions entry.** The companion keeps one entry per
   session under the fixed key `agent-filetree`. It reads the service file on every send,
   so a restarted service's port and password are picked up. Each change adds a message to
@@ -243,11 +222,12 @@ before live events.
 ## Servers
 
 - **Test against a private `opencode serve`.** Use `mise run try sandbox`, which starts a
-  private server and writes a service file for it. Never pass `--service` to
-  `opencode serve`: in a spike, a `--service` server with an isolated state directory
-  wrote no registration file, never listened, and exited. Never point a test at the shared
-  service, and never run an `opencode` CLI whose version differs from the shared
-  service's.
+  private server and writes a service file for it. Once the server lists its plugins, it
+  prints `try sandbox: ready at <url>`, and only then runs a command given after `--`.
+  Never pass `--service` to `opencode serve`: in a spike, a `--service` server with an
+  isolated state directory wrote no registration file, never listened, and exited. Never
+  point a test at the shared service, and never run an `opencode` CLI whose version
+  differs from the shared service's.
 - **Never print the password.** `try sandbox` generates the password and hands it to the
   server through `OPENCODE_SERVER_PASSWORD`, so the server never prints it, but the
   service file and the command's `OPENCODE_PASSWORD` hold it. Keep it out of logs, test

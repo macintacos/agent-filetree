@@ -130,7 +130,6 @@ const SHEET: &[Group] = &[
         rows: &[
             One("go_to_agent", "go to its pane"),
             One("insert_path", "name in the prompt"),
-            One("toggle_guard", "guard from edits"),
             One("clear_context", "take context back"),
             Many(
                 "follow its folder",

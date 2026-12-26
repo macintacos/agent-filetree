@@ -21,20 +21,6 @@ pub(crate) const COMPANION_TESTS: [&str; 6] =
 /// tests.
 pub(crate) const LIVE_TEST_FILTER: [&str; 3] = ["--", "--ignored", "--exact"];
 
-// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts and
-// crates/agent-filetree/src/guards.rs
-pub(crate) const GUARDS_DIR: &str = "agent-filetree/guards";
-
-/// The guard file the guards read for the project at `dir`, which must be the project's
-/// canonical root.
-pub(crate) fn guard_file(state_home: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
-    let dir = dir.to_str().context("the project dir is not UTF-8")?;
-
-    Ok(state_home
-        .join(GUARDS_DIR)
-        .join(format!("{}.json", agent_filetree_core::repo_key(dir))))
-}
-
 /// Builds the companion in `root` with cargo, returning the executable it built.
 pub(crate) fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
     let output = Command::new("cargo")
@@ -122,15 +108,5 @@ mod tests {
             None
         );
         assert_eq!(executable("not json"), None);
-    }
-
-    #[test]
-    fn the_guard_file_is_named_by_the_repo_key() {
-        let key = agent_filetree_core::repo_key("/p");
-
-        assert_eq!(
-            guard_file(Path::new("/state"), Path::new("/p")).unwrap(),
-            Path::new("/state/agent-filetree/guards").join(format!("{key}.json"))
-        );
     }
 }

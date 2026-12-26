@@ -3,18 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+type Hook = { command: string; async?: boolean; onFailure?: string };
+
 type HooksFile = {
-  hooks: Record<string, { hooks: { command: string }[] }[]>;
+  hooks: Record<string, { hooks: Hook[] }[]>;
 };
 
 const { hooks } = JSON.parse(
   readFileSync(new URL("./hooks/hooks.json", import.meta.url), "utf8"),
 ) as HooksFile;
 
-const commands = Object.entries(hooks).flatMap(([event, matchers]) =>
-  matchers.flatMap((matcher) =>
-    matcher.hooks.map(({ command }): [string, string] => [event, command]),
-  ),
+const registered = Object.entries(hooks).flatMap(([event, matchers]) =>
+  matchers.flatMap((matcher) => matcher.hooks.map((hook): [string, Hook] => [event, hook])),
 );
 
 let scratch: string;
@@ -44,7 +44,11 @@ function runHook(command: string, dir: string, options: Record<string, string>) 
   return { exitCode, stdout: stdout.toString() };
 }
 
-describe.each(commands)("the %s hook", (_event, command) => {
+describe.each(registered)("the %s hook", (_event, { command, async, onFailure }) => {
+  test("never holds up or blocks Claude Code", () => {
+    expect({ async, onFailure }).toEqual({ async: true, onFailure: undefined });
+  });
+
   test("runs the program at the command option's absolute path", () => {
     const broken = stub("broken", 1);
     const chosen = stub("chosen program", 0);

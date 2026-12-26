@@ -31,17 +31,17 @@ is two narrower, because the pane's first and last column hold no text.
    ignores is slanted and `Ink::Dim`. A deleted file's name is struck through, and
    `Ink::Dim` once the turn that deleted it is over.
 4. **Right end.** Each row fills its own, with no columns. In order: the line counts
-   (`+4 −9`), or a word in their place, such as `conflict`, `denied` or the letter of
-   git's status, then on a closed folder the badge of what changed inside, then the lock
-   of a guard, then a mark's check. Beside a name in `Ink::Dim` the counts, the age and
-   the quiet words are `Ink::Dim` too, and they come forward to `Ink::Quiet` with it.
+   (`+4 −9`), or a word in their place, such as `conflict` or the letter of git's status,
+   then on a closed folder the badge of what changed inside, then a mark's check. Beside a
+   name in `Ink::Dim` the counts, the age and the quiet words are `Ink::Dim` too, and they
+   come forward to `Ink::Quiet` with it.
 
 `TreeView::facts` ranks what the right end says, and `ui/tree_view/right_end.rs` fits it:
 a fact shows only while the name still fits beside it. The counts or the word give way
-first, then the badge, the lock and the check. When the name alone is too long, one glyph
-still shows, the last of them to give way. `ui/tree_view/name.rs` cuts a name that is
-still too long in its middle, so its end and extension stay. From 58 columns the right end
-stops moving out, so the facts stay near their names.
+first, then the badge and the check. When the name alone is too long, one glyph still
+shows, the last of them to give way. `ui/tree_view/name.rs` cuts a name that is still too
+long in its middle, so its end and extension stay. From 58 columns the right end stops
+moving out, so the facts stay near their names.
 
 The row under the cursor or the pointer says one more thing when its right end is empty:
 `ignored`, `untracked` or its age. While a call runs on a row, or inside a closed folder,
@@ -62,7 +62,6 @@ name alone doesn't say which `mod.rs` it is.
 | changed this turn | badge in its colour | the badge's colour | none |
 | read, or changed in an earlier turn | badge in its colour | the text colour, or `Ink::Dim` if deleted | none |
 | committed or pushed | its glyph in the text colour | the text colour | none |
-| a guard denied an edit | lock, red, while it flashes | one red flash, then `denied` at the right until the next turn or an edit that lands | none |
 | cursor, while the tree has the keys | as its state | bold, in the text colour if it recedes | `Band` |
 | its menu is open | as its state | bold, in the text colour if it recedes | `Open` |
 | cursor, while a list, the feed or another pane has the keys | as its state | as its state | `Hover` |
@@ -116,11 +115,10 @@ row. It changes the ground and the letters, never the layout.
   screen and opens none, because it names no one file.
 - **A commit of several files** starts each row a little after the row above
   (`app/cascade.rs`), so one light runs down the tree.
-- **A denied edit** flashes red once, all at the same time, so a refusal never looks like
-  work.
+- **A denied call** loses its light at once, first pass included, so a refusal never looks
+  like work.
 - **Without the terminal's colours, or with `NO_COLOR`,** the name is bold and an
-  underline three letters wide moves along it. A denied name is in reverse video while it
-  flashes.
+  underline three letters wide moves along it.
 
 ## A tree on a new root
 
@@ -187,7 +185,6 @@ state that holds wins:
 | the activity is open | none |
 | no agent, or it has exited | `waiting for Claude Code`, `Claude Code has exited` |
 | OpenCode's service is down, or being found again | `OpenCode isn't running`, `reconnecting to OpenCode` |
-| a guard denied an edit | `Cargo.lock · guarded` |
 | a call failed in the last five seconds, or the last call did | `cargo test · exit 101` |
 | the agent works off screen and the user has the cursor | the arrow, badge and name of its file, and `f` |
 | a command has run for two seconds | `cargo nextest run · 14s · 1 subagent` |
@@ -198,9 +195,9 @@ state that holds wins:
 
 A failure gives way to a command that reaches two seconds after it. Words that name a call
 stay for at least 1.5 s, so they can be read. A click on them opens the activity at that
-call, and a click on the other words does what they say. Red is for `guarded` and the
-failure alone. The words fall back to shorter forms, then go; the icon stays. The icon
-never moves, so a second click undoes the first.
+call, and a click on the other words does what they say. Red is for the failure alone. The
+words fall back to shorter forms, then go; the icon stays. The icon never moves, so a
+second click undoes the first.
 
 An open page changes none of this, so the corner still says what the agent does. The file
 the agent works on has no arrow there, because no row shows to point at, and no words when
@@ -253,7 +250,7 @@ less to show. The cursor passes over it. Its rows, from the top:
    in its feed colour and its age in `Ink::Quiet`. A running call reads `now`, in cyan.
    The oldest calls leave first. Peeks under 6 rows leave out the trail and the trouble.
 2. **Trouble:** why the last call was denied or failed, in red, such as
-   `edit denied · guarded`.
+   `Permission denied: edit`.
 3. **Code:** the sign in column 1 and the code in column 3, indented as on a page. A long
    line is cut with `…`, because a peek shows what changed and the page shows all of it.
 4. **Place**, in `Ink::Quiet`: `line 41 · 1 of 2 changes`, or `81 more lines`. At its

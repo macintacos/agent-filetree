@@ -155,16 +155,6 @@ pub fn activity(call_id: &str, kind: Kind, phase: Phase) -> Activity {
     }
 }
 
-/// An edit of `Cargo.lock` that a guard denied at [`NOW_MS`].
-pub fn denied_lock() -> Activity {
-    Activity {
-        paths: vec![Path::new(ROOT).join("Cargo.lock")],
-        reason: Some("Cargo.lock is guarded".into()),
-        at: NOW_MS,
-        ..activity("denied", Kind::Write, Phase::Denied)
-    }
-}
-
 /// A line of a diff, `number` 0 for one that has none.
 pub fn patch_line(kind: LineKind, number: usize, text: &str) -> PatchLine {
     PatchLine {

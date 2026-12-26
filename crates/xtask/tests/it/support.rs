@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 
 const ARCHITECTURE: &str = "# Architecture
 
-`crates/core` and `plugins/opencode/guards`.
+`crates/core` and `plugins/opencode/reporter`.
 ";
 
 const RULES: &str = "# Documentation rules
@@ -40,7 +40,7 @@ pub fn docs_fixture() -> tempfile::TempDir {
     write(dir, "README.md", "# Readme\n");
     write(dir, "docs/adr/0001-x.md", "# ADR 1\n");
     write(dir, "crates/core/Cargo.toml", "[package]\n");
-    write(dir, "plugins/opencode/guards/package.json", "{}\n");
+    write(dir, "plugins/opencode/reporter/package.json", "{}\n");
     for name in ["readme", "adr", "architecture", "documentation-rules"] {
         write(
             dir,
