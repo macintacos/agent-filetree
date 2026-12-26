@@ -28,7 +28,7 @@ pub(super) struct Glide {
     /// How far from its rest the frame being drawn shows it.
     to_go: Distance,
     /// The wheel's part of that. A page keeps its own `Coast`.
-    pub(super) tree: Coast,
+    pub(super) coast_of_tree: Coast,
 }
 
 /// A view's way to where the wheel has scrolled it.
@@ -74,7 +74,7 @@ impl Coast {
         clippy::cast_possible_truncation,
         reason = "a part of a row can't be drawn"
     )]
-    pub(super) fn rows(&self) -> isize {
+    pub(super) fn rows_to_go(&self) -> isize {
         self.to_go as isize
     }
 }
@@ -139,7 +139,7 @@ impl App {
     /// Works out how far from its rest the frame at `now` draws the tree, setting out anew when a
     /// jump has moved it since the last frame, and how far from its own it draws the page.
     pub(super) fn glide(&mut self, now: SystemTime) {
-        let last_to_go = self.glide.tree.rows();
+        let last_to_go = self.glide.coast_of_tree.rows_to_go();
         let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
@@ -150,7 +150,7 @@ impl App {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
             };
-            self.glide.tree = Coast::default();
+            self.glide.coast_of_tree = Coast::default();
         }
 
         self.coast(now);
@@ -158,7 +158,7 @@ impl App {
         self.glide.rest = self.rest();
 
         // The user's own hand brings these rows under the pointer, so they light up there.
-        if self.glide.tree.rows() != last_to_go {
+        if self.glide.coast_of_tree.rows_to_go() != last_to_go {
             self.rest_pointer();
         }
     }
@@ -167,13 +167,13 @@ impl App {
     /// page.
     fn coast(&mut self, now: SystemTime) {
         if !self.is_shimmer_on() {
-            self.glide.tree = Coast::default();
+            self.glide.coast_of_tree = Coast::default();
             self.shown_page_mut().coast = Coast::default();
             return;
         }
 
         let (offset, height) = (self.offset(), self.view.height());
-        self.glide.tree.advance(offset, height, now);
+        self.glide.coast_of_tree.advance(offset, height, now);
 
         let page = self.shown_page_mut();
         let (offset, height) = (page.view.offset(), page.view.height());
@@ -182,7 +182,7 @@ impl App {
 
     /// Scrolls on by the rows the wheel has yet to show, after a row was held where it is drawn.
     pub(super) fn carry_coast(&mut self) {
-        let rows = self.glide.tree.rows();
+        let rows = self.glide.coast_of_tree.rows_to_go();
         if rows != 0 {
             let direction = if rows < 0 {
                 Direction::Down
@@ -193,13 +193,13 @@ impl App {
                 .wheel(direction, rows.unsigned_abs(), self.tree_lines());
         }
 
-        self.glide.tree.rest = self.offset();
+        self.glide.coast_of_tree.rest = self.offset();
     }
 
     /// How far from its rest the wheel has the frame being drawn show the tree, whose cursor stays
     /// on its row.
     fn tree_coast(&self) -> Distance {
-        let scroll = self.glide.tree.rows();
+        let scroll = self.glide.coast_of_tree.rows_to_go();
 
         Distance {
             scroll,
@@ -210,7 +210,7 @@ impl App {
     /// Whether the last frame drew the tree or the page short of its rest, which is what arms the
     /// glide tick.
     pub fn is_gliding(&self) -> bool {
-        self.glide.to_go != Distance::default() || self.page().coast.rows() != 0
+        self.glide.to_go != Distance::default() || self.page().coast.rows_to_go() != 0
     }
 
     /// Whether something has moved the view since the last frame in a way that glides.
@@ -526,15 +526,15 @@ mod tests {
         let mut app = app();
         draw_frame(&mut app, 12, test_fs::now());
         mouse(&mut app, MouseEventKind::Moved, 6);
-        let line = |app: &App| app.hovered_row().map(|row| row - app.drawn_offset());
-        let before = line(&app);
+        let hovered_line = |app: &App| app.hovered_row().map(|row| row - app.drawn_offset());
+        let before = hovered_line(&app);
         assert!(before.is_some());
 
         turn_wheel(&mut app, 10);
 
         for frame in 1..=15 {
             draw_frame(&mut app, 12, test_fs::now() + FRAME * frame);
-            assert_eq!(line(&app), before, "frame {frame}");
+            assert_eq!(hovered_line(&app), before, "frame {frame}");
         }
         assert_eq!(app.drawn_offset(), 10);
     }

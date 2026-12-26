@@ -1117,7 +1117,7 @@ impl App {
             Region::Tree => {
                 let (lines, before) = (self.tree_lines(), self.offset());
                 self.view.wheel(direction, WHEEL_ROWS, lines);
-                self.glide.tree.turn(before, self.view.offset());
+                self.glide.coast_of_tree.turn(before, self.view.offset());
             }
             Region::Page => {
                 let is_by_finger = self.is_by_finger();

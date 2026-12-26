@@ -577,13 +577,15 @@ impl Page {
 
     /// The first row the frame being drawn shows.
     pub(super) fn drawn_offset(&self) -> usize {
-        self.view.offset().saturating_add_signed(self.coast.rows())
+        self.view
+            .offset()
+            .saturating_add_signed(self.coast.rows_to_go())
     }
 
     /// The rows that frame lights for the cursor, which stays at the edge of what it shows while
     /// the wheel drags it there.
     pub(super) fn drawn_cursor_rows(&self) -> Range<usize> {
-        let to_go = self.coast.rows();
+        let to_go = self.coast.rows_to_go();
         let first = self.view.offset();
         let last = first + self.view.height().get() - 1;
         let edge = if to_go < 0 { first } else { last };
