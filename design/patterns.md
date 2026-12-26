@@ -134,8 +134,9 @@ rows are at rest from the start, and only the header and the path say it.
 ## A jump
 
 When the view or the cursor goes more than a row in one step, `app/glide.rs` draws both on
-their way there over 150 ms, fast and then slower. The first frame has already set out, so
-a key shows at once. Another jump sets out from where the tree is drawn.
+their way there over 150 ms, fast and then slower. The first frame is already part of the
+way, so the user sees at once that the key worked. Another jump sets out from where the
+tree is drawn.
 
 - **A single step** of `j` or `k` shows at once, because it is pressed over and over.
 - **A row held in place** as others come or go stays still, and a new height of the tree
@@ -148,9 +149,9 @@ a key shows at once. Another jump sets out from where the tree is drawn.
 - **A click** goes to the row drawn under the pointer, even during a glide.
 - **With `[shimmer] enabled = false`,** nothing glides.
 
-The light on a row the agent touches, a menu opening, a tree on a new root and this are
-the only animations. Nothing else moves unless the user moves it, apart from counts of
-seconds.
+The light on a row the agent touches, a menu opening, a tree on a new root and a jump's
+glide are the only animations. Nothing else moves unless the user moves it, apart from
+counts of seconds.
 
 ## Header
 

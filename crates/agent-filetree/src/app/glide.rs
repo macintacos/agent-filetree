@@ -18,10 +18,10 @@ pub(super) struct Glide {
     /// What the view rested on at the last frame; `None` before the first and on a new root.
     rest: Option<Rest>,
     /// How far from its rest it set out.
-    from: Gap,
+    from: Distance,
     clock: FrameClock,
     /// How far from its rest the frame being drawn shows it.
-    to_go: Gap,
+    to_go: Distance,
 }
 
 /// The rows a view rests on, by node, because rows can come and go above them.
@@ -35,14 +35,14 @@ struct Rest {
 
 /// How many lines the view shows below where it rests, or above it when negative.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Gap {
+struct Distance {
     /// The first line shown.
     scroll: isize,
     /// The cursor's line on screen.
     cursor: isize,
 }
 
-impl Gap {
+impl Distance {
     /// Whether it is no more than a single step, which shows at once.
     fn is_step(self) -> bool {
         self.scroll.abs() <= 1 && self.cursor.abs() <= 1
@@ -60,24 +60,26 @@ impl Gap {
 }
 
 impl Glide {
-    fn to_go_at(&self, now: SystemTime) -> Gap {
+    fn to_go_at(&self, now: SystemTime) -> Distance {
         self.clock
             .age(now, GLIDES)
-            .map_or(Gap::default(), |age| self.from.after(theme::glided(age)))
+            .map_or(Distance::default(), |age| {
+                self.from.after(theme::glided(age))
+            })
     }
 }
 
 impl App {
-    /// Takes the glide up to `now`, from where the last frame showed the tree when something other
-    /// than the wheel has moved it since.
+    /// Works out how far from its rest the frame at `now` draws the tree, setting out anew when a
+    /// jump has moved it since the last frame.
     pub(super) fn glide(&mut self, now: SystemTime) {
         let to_go = self.glide.to_go_at(now);
-        if let Some(moved) = self.gap_since_last_frame() {
+        if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
             let mut clock = FrameClock::default();
             clock.start(now - HEAD_START);
             self.glide.clock = clock;
-            self.glide.from = Gap {
+            self.glide.from = Distance {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
             };
@@ -89,12 +91,12 @@ impl App {
 
     /// Whether the last frame drew the tree short of its rest, which is what arms the glide tick.
     pub fn is_gliding(&self) -> bool {
-        self.glide.to_go != Gap::default()
+        self.glide.to_go != Distance::default()
     }
 
     /// Whether something has moved the view since the last frame in a way that glides.
     pub(super) fn has_jumped(&self) -> bool {
-        self.gap_since_last_frame().is_some()
+        self.distance_since_last_frame().is_some()
     }
 
     /// Takes where the view is now as its rest, so that what just moved it starts no glide.
@@ -121,7 +123,7 @@ impl App {
     /// The row the frame being drawn has the cursor on.
     pub fn drawn_cursor(&self) -> usize {
         let cursor = self.shown_cursor();
-        if self.glide.to_go == Gap::default() {
+        if self.glide.to_go == Distance::default() {
             return cursor;
         }
 
@@ -134,7 +136,7 @@ impl App {
     /// How far the view has moved from where the last frame rested; `None` when that starts no
     /// glide: the wheel moved it, it moved no more than a step, a row it rested on is gone, or
     /// motion is off.
-    fn gap_since_last_frame(&self) -> Option<Gap> {
+    fn distance_since_last_frame(&self) -> Option<Distance> {
         if self.view.is_wheeled() || !self.is_shimmer_on() {
             return None;
         }
@@ -153,7 +155,7 @@ impl App {
 
         let old_screen_line = old_line.saturating_sub(old_offset).min(height - 1);
         let new_screen_line = line_on_screen(lines, self.shown_cursor(), self.offset());
-        let gap = Gap {
+        let distance = Distance {
             scroll: old_offset.cast_signed() - self.offset().cast_signed(),
             // An open menu lies beside its row from its first frame.
             cursor: if self.menu.is_some() {
@@ -163,7 +165,7 @@ impl App {
             },
         };
 
-        (!gap.is_step()).then_some(gap)
+        (!distance.is_step()).then_some(distance)
     }
 
     fn rest(&self) -> Option<Rest> {
@@ -199,9 +201,10 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, swipe};
+    use crate::app::mouse::tests::click_at;
     use crate::app::preview::tests::done;
     use crate::app::tests::{app_with_tree, feed};
+    use crate::app::touch::tests::swipe;
     use crate::app::{AppEvent, flow_for_event, flow_for_mouse};
     use crate::{test_fs, ui};
 
@@ -264,7 +267,8 @@ mod tests {
         terminal
     }
 
-    /// The first line and the cursor's line on screen that each frame shows, from `after` its first.
+    /// The first line and the cursor's line on screen that each frame shows, from `after` its
+    /// first.
     fn frames(app: &mut App, after: Duration) -> Vec<(usize, usize)> {
         (0..=10)
             .map(|frame| {

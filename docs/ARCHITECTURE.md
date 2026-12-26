@@ -516,8 +516,8 @@ once, so keys and requests see where it rests, and `App::glide`, called last in
 `App::advance`, works out how far from there the frame shows it. `App::drawn_offset` and
 `App::drawn_cursor` are what a view draws and what the pointer is tested against, and
 `App::offset` and `App::cursor` are where the tree rests. These start no glide: the wheel,
-a single step, a row held in place as others come or go, a change of the tree's height,
-and anything without `App::is_shimmer_on`.
+a finger's swipe, a single step, a row held in place as others come or go, a change of the
+tree's height, and anything without `App::is_shimmer_on`.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -680,16 +680,22 @@ Rex's iPhone app sends what a finger does as mouse input. Measured with
 
 A mouse reports a move to a cell before it presses or turns the wheel there. So
 `App::note_pointing` takes a press or a turn with no such move for a finger's, but only
-while Rex says the pane is on a phone (`Mouse::device`): some terminals report no moves at
-all. `App::ask_device` marks the question due at the start, on a new size, on a focus and
-on such a press from a computer, and `App::take_device_question` hands it to the loop, one
-at a time.
+while Rex says the pane is on a phone (`Touch::device`): some terminals report no moves at
+all. The question is due at the start. `App::ask_device` makes it due again on a new size,
+on a focus and on such a press or turn from a computer, once for each cell. While an
+answer is on its way, it waits for that answer and is then asked once more.
+`App::take_device_question` hands it to the loop. When the answer names another device,
+`App::device_found` forgets the mouse's last cell and the pointer, so a touch on that cell
+is a finger's, and input is a mouse's until the next touch.
 
-`Pointing` is the mouse or the finger. For a finger, `App::aimed_at` turns the target
-under it into the cursor's row, or the item under the menu's cursor. `App::wheel` moves
-that cursor by one, the way the finger goes, and `App::tap_tree` tells the second tap of a
-pair, which undoes the first and opens the menu. A swipe takes the pointer away, and
-`App::menu_button_row` then gives the menu's button to the cursor's row.
+`src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
+finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row, or
+the item under the menu's cursor. `App::swipe` moves that cursor by one, the way the
+finger goes, or scrolls what else is there by `SWIPE_ROWS`. `App::tap` tells the second
+tap of a pair, which undoes what `Tapped` says the first did and opens the menu. A swipe
+takes the pointer away, and `App::menu_button_row` in `src/app/mouse.rs` then gives the
+menu's button to the cursor's row. `App::turn` there picks `App::wheel` or `App::swipe`,
+which share `App::scrolled_at` and `App::scroll`.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies
@@ -982,23 +988,26 @@ from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `P
 runs rex through `rex::run`, which waits and returns why it failed.
 
 Rex: `rex::Link` (`src/rex/link.rs`) is one thread that runs `rex` for the companion's own
-pane, so the loop never waits on it. `App` queues each `rex::Request`, `Workers::submit`
-hands them over, and what Rex answers comes back as `AppEvent::Rex`. Each call, a paste's
+pane, so the loop never waits on it. `App` queues each `rex::Request` but `FindDevice`,
+`Workers::submit` hands them over, and what Rex answers comes back as `AppEvent::Rex`.
+`Workers::submit_rex` sends `FindDevice` when `App::take_device_question` says to, because
+many events raise that question and one answer settles them all. Each call, a paste's
 included, runs in its own process group, which is killed after `rex::CALL_LIMIT`, 5 s, and
 the call then fails like any other. `Request::Locate` reads `session.view`, which
 `src/rex/place.rs` turns into the pane's `Place`: its window, its share of the window's
-width, whether it is zoomed and whether it has the focus. `Request::FindDevice` finds the
-pane's owner there, the Rex app the user last used the pane from, and `src/rex/device.rs`
-reads from `client.inspect` whether that app runs on a phone. The loop asks once at start,
-after focus reporting is on, so a companion opened beside the agent draws out of focus at
-once; a focus change the terminal reports outranks the answer. Zooming goes by window,
-because `rex zoom -b` also focuses the pane and shows its window. `Unzoom` first checks
-that the companion's pane is the one zoomed, and answers with the place the pane has after
-it. `Float` wraps its program in a shell that focuses the companion's pane once the
-program is done, because Rex picks the next pane by its place in the layout; one that
-can't open comes back as `News::FloatFailed` for the footer. While a look is open, the
-thread reads the agent's `program_status` every second (`STATUS_POLL`), and
-`src/rex/status.rs` picks the record to show.
+width, whether it is zoomed and whether it has the focus. The loop asks for the place once
+at start, after focus reporting is on, so a companion opened beside the agent draws out of
+focus at once; a focus change the terminal reports outranks the answer.
+`Request::FindDevice` finds the pane's owner in `session.view`, the Rex app the user last
+used the pane from, and `src/rex/device.rs` reads from `client.inspect` whether that app
+runs on iOS. A phone becomes the owner only with its first touch, so that touch is still a
+mouse's. Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its
+window. `Unzoom` first checks that the companion's pane is the one zoomed, and answers
+with the place the pane has after it. `Float` wraps its program in a shell that focuses
+the companion's pane once the program is done, because Rex picks the next pane by its
+place in the layout; one that can't open comes back as `News::FloatFailed` for the footer.
+While a look is open, the thread reads the agent's `program_status` every second
+(`STATUS_POLL`), and `src/rex/status.rs` picks the record to show.
 
 The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`

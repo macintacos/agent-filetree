@@ -156,7 +156,7 @@ impl Desk {
             }
             Request::FindDevice => {
                 let device = self.device().unwrap_or_else(|error| {
-                    tracing::debug!(error = format!("{error:#}"), "device not found");
+                    tracing::info!(error = format!("{error:#}"), "device not found");
                     Device::Computer
                 });
                 self.tell(News::Device(device));
@@ -230,7 +230,7 @@ impl Desk {
     }
 
     fn device(&self) -> anyhow::Result<Device> {
-        let owner = place::owner(&self.view()?, self.own_id()?)?.context("no app owns the pane")?;
+        let owner = place::owner(&self.view()?, self.own()?)?.context("no app owns the pane")?;
         let client = json!({"client_id": owner}).to_string();
 
         device::parse(&self.ask(&["api", "call", "client.inspect", &client])?)
@@ -324,9 +324,10 @@ mod tests {
     /// Long enough for a loaded machine to start a script.
     const LIMIT: Duration = Duration::from_secs(20);
 
-    /// A folder holding a fake `rex` that answers `session.view` and `program_status` with the
-    /// files `view` and `status` in it, and `client.inspect` with `client`, fails when there is no such file, and otherwise adds a
-    /// line with its arguments to `calls` and takes `next` for its `view`, if there is one.
+    /// A folder holding a fake `rex` that answers `session.view`, `program_status` and
+    /// `client.inspect` of `client:phone` with the files `view`, `status` and `client` in it, and
+    /// fails when there is no such file or for another client. For anything else it adds a line
+    /// with its arguments to `calls` and takes `next` for its `view`, if there is one.
     struct FakeRex(tempfile::TempDir);
 
     impl FakeRex {
@@ -334,7 +335,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let script = format!(
                 "#!/bin/sh\ncd '{}'\ncase \"$*\" in\n*session.view*) cat view;;\n\
-                 *program_status*) cat status;;\n*client.inspect*) cat client;;\n*) echo \"$*\" >> calls\n[ ! -e next ] || mv next view;;\nesac\n",
+                 *program_status*) cat status;;\n\
+                 *client.inspect*'\"client_id\":\"client:phone\"'*) cat client;;\n\
+                 *client.inspect*) exit 1;;\n\
+                 *) echo \"$*\" >> calls\n[ ! -e next ] || mv next view;;\nesac\n",
                 dir.path().display()
             );
             fs::write(dir.path().join("rex"), script).unwrap();
@@ -435,6 +439,7 @@ mod tests {
 
         for request in [
             Request::Locate,
+            Request::FindDevice,
             Request::Zoom(window()),
             Request::Unzoom,
             Request::GoToAgent,
@@ -453,6 +458,7 @@ mod tests {
             answers.iter().collect::<Vec<_>>(),
             [
                 News::Place(None),
+                News::Device(Device::Computer),
                 News::ZoomFailed,
                 News::Place(None),
                 News::NoAgentPane,

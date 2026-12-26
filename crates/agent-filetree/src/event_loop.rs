@@ -73,8 +73,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
     /// a peek or a page waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
-    /// queues the launch, the context send or clear, the paste and the Rex requests a key asked
-    /// for, and tells the context sinks which session shows.
+    /// queues the launch, the context send or clear and the paste a key asked for, and what `app`
+    /// asks of Rex, and tells the context sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {

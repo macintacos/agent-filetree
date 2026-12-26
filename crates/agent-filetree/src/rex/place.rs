@@ -125,20 +125,20 @@ pub(super) fn find(view: &[u8], own: &OwnBlock) -> anyhow::Result<Place> {
     })
 }
 
-/// The client that owns `own`, by `view`, the JSON `session.view` answers with; `None` when no client
-/// does.
+/// The client that owns `own`, by `view`, the JSON `session.view` answers with; `None` when no
+/// client does.
 ///
 /// # Errors
 ///
 /// When `view` is not that JSON.
-pub(super) fn owner(view: &[u8], own: &str) -> anyhow::Result<Option<String>> {
+pub(super) fn owner(view: &[u8], own: &OwnBlock) -> anyhow::Result<Option<String>> {
     let view: View = serde_json::from_slice(view).context("reading session.view")?;
     let mut blocks = (view.windows.into_iter().flatten())
         .flat_map(|window| window.layers.into_iter().flatten())
         .flat_map(|layer| layer.blocks.into_iter().flatten());
 
     Ok(blocks
-        .find(|block| block.block_id == own)
+        .find(|block| own.as_os_str() == block.block_id.as_str())
         .and_then(|block| block.owner))
 }
 
@@ -350,9 +350,10 @@ pub(super) mod tests {
         ]);
         let view = view("window:w", &[window]);
 
-        assert_eq!(owner(&view, "block:tree").unwrap().unwrap(), "client:phone");
-        assert_eq!(owner(&view, "block:other").unwrap(), None);
-        assert_eq!(owner(&view, "block:gone").unwrap(), None);
+        let owner_of = |block| owner(&view, &own(block)).unwrap();
+        assert_eq!(owner_of("block:tree").unwrap(), "client:phone");
+        assert_eq!(owner_of("block:other"), None);
+        assert_eq!(owner_of("block:gone"), None);
     }
 
     #[test]

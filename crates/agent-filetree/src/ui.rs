@@ -486,7 +486,9 @@ pub(crate) mod tests {
     use agent_filetree::corners::{Rounded, Sides};
     use agent_filetree::follow::{Followed, SessionIds, Target};
 
-    use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse};
+    use crate::app::{
+        App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse, touch,
+    };
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -947,7 +949,7 @@ pub(crate) mod tests {
     fn draws_the_menu_button_on_the_cursors_row_after_a_swipe() {
         let mut app = app(test_fs::fixture());
         render(&mut app);
-        mouse::tests::swipe(&mut app, (20, 2), 5);
+        touch::tests::swipe(&mut app, (20, 2), 5);
 
         let terminal = render(&mut app);
 

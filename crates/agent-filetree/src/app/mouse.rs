@@ -1,18 +1,19 @@
 //! Clicks, drags, the wheel and the pointer's moves: what a mouse event does to the header's
-//! toggles, the tree, the peek, a page and the feed.
+//! toggles, the tree, the peek, a page and the feed. A finger's taps and swipes come as the same
+//! events, and `touch` says where they do something else.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::keymap::{Action, Fired};
-use agent_filetree::rex::{Device, HostMouse};
+use agent_filetree::rex::HostMouse;
 use agent_filetree::theme::Ground;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
 use super::launch::EDIT;
-use super::menu::{Menu, Opener};
+use super::menu::Opener;
 use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
@@ -83,44 +84,6 @@ impl Target {
     }
 }
 
-/// What a press or a turn of the wheel came from. A finger is one on a touchscreen that reports no
-/// move to its cell first, as a mouse or a trackpad there does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Pointing {
-    #[default]
-    Mouse,
-    Finger,
-}
-
-impl Pointing {
-    /// How many rows one turn of the wheel scrolls a page, a list or the feed. Rex on a phone sends
-    /// one turn for each row a finger crosses, so one row keeps what the finger is on under it.
-    const fn wheel_rows(self) -> usize {
-        match self {
-            Pointing::Mouse => 3,
-            Pointing::Finger => 1,
-        }
-    }
-
-    /// How many of a row's last cells press its menu's button. For a mouse that is a fact's last
-    /// one too, because a lone glyph is hard to hit. A fingertip covers about six on a phone.
-    const fn menu_button_cells(self) -> u16 {
-        match self {
-            Pointing::Mouse => 3,
-            Pointing::Finger => 6,
-        }
-    }
-}
-
-/// Where asking Rex what the pane is used on stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum DeviceQuestion {
-    #[default]
-    Due,
-    Asked,
-    Answered,
-}
-
 /// What clicks, the wheel and hovering need from earlier frames and mouse events.
 #[derive(Debug, Default)]
 pub(super) struct Mouse {
@@ -137,13 +100,6 @@ pub(super) struct Mouse {
     pointer: Option<Position>,
     /// When the last mouse event came.
     moved_at: Option<SystemTime>,
-    /// The cell the last move or drag reported, not its `text_cell`, which a new layout changes.
-    reached: Option<Position>,
-    /// What the last press, turn of the wheel or move came from.
-    pointing: Pointing,
-    /// What Rex last said the pane is used on.
-    device: Device,
-    device_question: DeviceQuestion,
     /// The last mouse event, whatever has moved under it since.
     seen: Option<Seen>,
     /// This machine's mouse as the input being handled came.
@@ -155,7 +111,6 @@ pub(super) struct Mouse {
     /// The left press yet to be released.
     press: Option<Press>,
     last_click: Option<LastClick>,
-    last_tap: Option<LastTap>,
     /// The key, item or call's words last clicked, until the pointer moves.
     spent: Option<Spent>,
 }
@@ -212,24 +167,6 @@ struct LastClick {
     at: SystemTime,
 }
 
-/// The last tap of a finger on the tree, which a second within `DOUBLE_TAP` undoes to open the
-/// row's menu.
-#[derive(Debug)]
-struct LastTap {
-    /// The cursor's row.
-    path: PathBuf,
-    did: Tapped,
-    at: SystemTime,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tapped {
-    /// Opened or closed the cursor's folder, or its file's peek.
-    Row,
-    /// Opened the page of the peek.
-    Peek,
-}
-
 /// A clicked control, whose click can take it away and leave something else in its cells.
 #[derive(Debug)]
 struct Spent {
@@ -278,14 +215,11 @@ impl Mouse {
 
 /// The longest gap between two clicks on one row that pairs them.
 pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
-/// The longest gap between two taps that pairs them. Shorter than two clicks', because a tap can
-/// follow another soon without being its second: one opens a file's peek, and the next its page.
-const DOUBLE_TAP: Duration = Duration::from_millis(350);
-/// How many rows show past the cursor as a finger moves it, so that the user sees what comes.
-const SWIPE_CONTEXT: usize = 3;
 /// How long after the rows or the feed's lines moved under the pointer a press still goes to the
 /// one that was there: too short a time to have seen the change and aimed again.
 const SHIFT_GRACE: Duration = Duration::from_millis(200);
+/// How many rows one turn of the wheel scrolls.
+const WHEEL_ROWS: usize = 3;
 /// How long the header counts as hovered after the last mouse event: its toggles cover the branch,
 /// and a pointer that leaves the pane says nothing.
 const HOVER_FOR: Duration = Duration::from_secs(3);
@@ -306,9 +240,7 @@ const AIM_FOR: Duration = Duration::from_secs(10);
 /// query. Anything else, and everything on the header, the tree and the feed while a palette is
 /// open, is ignored. A press or a wheel turn also clears the notice.
 ///
-/// A finger's tap comes as a click, and its swipe as turns of the wheel. A row is too thin to hit
-/// with a fingertip, so a swipe over the tree moves its cursor, and a tap anywhere there acts on
-/// the cursor's row; a second tap opens that row's menu, where they do the same to its items.
+/// A finger's clicks and turns of the wheel go to `App::tap` and `App::swipe` instead.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let reported = Position::new(event.column, event.row);
     let at = app.mouse.text_cell(reported);
@@ -342,56 +274,13 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
             clearing_notice(app, |app| app.open_menu_at(at))
         }
         MouseEventKind::Up(MouseButton::Right) => app.release_menu(at, fs),
-        _ if app.menu.is_some() && !app.is_by_finger() => Flow::Continue,
-        MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
-        MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
+        MouseEventKind::ScrollDown => app.turn(at, Direction::Down),
+        MouseEventKind::ScrollUp => app.turn(at, Direction::Up),
         _ => Flow::Continue,
     }
 }
 
 impl App {
-    /// Tells a finger from a mouse as an event of `kind` comes at `at`. What comes from a computer
-    /// with no move before it may be the first touch since the user went to their phone, so it asks
-    /// Rex again.
-    fn note_pointing(&mut self, kind: MouseEventKind, at: Position) {
-        self.mouse.pointing = match kind {
-            MouseEventKind::Up(_) => return,
-            MouseEventKind::Moved | MouseEventKind::Drag(_) => {
-                self.mouse.reached = Some(at);
-                Pointing::Mouse
-            }
-            _ if self.mouse.reached == Some(at) => Pointing::Mouse,
-            _ if self.mouse.device == Device::Touchscreen => Pointing::Finger,
-            _ => {
-                self.ask_device();
-                Pointing::Mouse
-            }
-        };
-    }
-
-    /// Has Rex asked what the pane is used on, unless it has yet to answer.
-    pub(super) fn ask_device(&mut self) {
-        if self.mouse.device_question == DeviceQuestion::Answered && self.is_in_rex() {
-            self.mouse.device_question = DeviceQuestion::Due;
-        }
-    }
-
-    /// Whether to ask Rex now what the pane is used on; the answer goes to `device_found`.
-    pub fn take_device_question(&mut self) -> bool {
-        let is_due = self.mouse.device_question == DeviceQuestion::Due;
-        if is_due {
-            self.mouse.device_question = DeviceQuestion::Asked;
-        }
-
-        is_due
-    }
-
-    /// Takes in what Rex says the pane is used on.
-    pub(super) fn device_found(&mut self, device: Device) {
-        self.mouse.device_question = DeviceQuestion::Answered;
-        self.mouse.device = device;
-    }
-
     /// Records the pane without its margins.
     pub fn set_text_area(&mut self, text: Rect) {
         self.mouse.text = text;
@@ -421,7 +310,9 @@ impl App {
         self.mouse.tree = tree;
         self.mouse.page = page;
         self.place_target(tree, Target::Tree);
-        self.place_target(page.unwrap_or_default(), Target::Page);
+        if let Some(page) = page {
+            self.place_target(page, Target::Page);
+        }
 
         let lines = self.tree_lines();
         for (line, area) in (self.drawn_offset()..lines.len()).zip(tree.rows()) {
@@ -452,7 +343,7 @@ impl App {
             && let Some(line) = lines.line_of(row).checked_sub(self.drawn_offset())
             && let Some(area) = tree.rows().nth(line)
         {
-            let button = row_end(area, self.mouse.pointing.menu_button_cells());
+            let button = row_end(area, self.menu_button_cells());
             self.place_target(button, Target::MenuButton(row));
         }
     }
@@ -480,25 +371,6 @@ impl App {
                 !is_tree_covered || matches!(target, Target::Key(_) | Target::Item(_))
             })
             .map(|(target, cells)| (self.aimed_at(target), cells))
-    }
-
-    /// What the user means to press where `target` is: a finger on the tree or a row's menu means
-    /// the row or the item its swipes put the cursor on.
-    fn aimed_at(&self, target: Target) -> Target {
-        if !self.is_by_finger() {
-            return target;
-        }
-
-        let is_on_another_rows_peek = || self.peek_row().is_some_and(|row| row != self.cursor());
-        match target {
-            Target::Item(index) => Target::Item(self.menu().map_or(index, Menu::cursor)),
-            Target::Row(_) | Target::Fold(_) => Target::Row(self.cursor()),
-            Target::Tree if !self.rows.is_empty() => Target::Row(self.cursor()),
-            Target::Peek | Target::Expander if is_on_another_rows_peek() => {
-                Target::Row(self.cursor())
-            }
-            _ => target,
-        }
     }
 
     /// The target under the pointer that a press can reach, if any, and the cells it was drawn in;
@@ -580,11 +452,6 @@ impl App {
         };
 
         self.hovered_row().or_else(cursor_after_finger)
-    }
-
-    /// Whether the last press, turn of the wheel or move was a finger's.
-    fn is_by_finger(&self) -> bool {
-        self.mouse.pointing == Pointing::Finger
     }
 
     /// The row the cursor comes to rest on: the one a press is moving it to, else its own.
@@ -680,6 +547,13 @@ impl App {
             seen.is_before_focus_loss = true;
         }
         self.move_pointer(None)
+    }
+
+    /// Takes the pointer away as the pane goes to another device, with where it was last seen, which
+    /// a focus there would otherwise click.
+    pub(super) fn forget_pointer(&mut self) {
+        self.mouse.seen = None;
+        self.move_pointer(None);
     }
 
     /// What a release where the pointer is would click, at the index its row has now, and the
@@ -784,12 +658,13 @@ impl App {
             .map(Shown::Path)
     }
 
-    /// The index of the tree row under the pointer, whatever is drawn over it.
+    /// The index of the tree row under the pointer, whatever is drawn over it; `None` for a finger,
+    /// which acts on the cursor's row wherever it lands.
     pub(super) fn row_under_pointer(&self) -> Option<usize> {
         let at = self
             .mouse
             .pointer
-            .filter(|&at| self.mouse.tree.contains(at))?;
+            .filter(|&at| !self.is_by_finger() && self.mouse.tree.contains(at))?;
         let line = self.drawn_offset() + usize::from(at.y - self.mouse.tree.y);
 
         match self.tree_lines().at(line)? {
@@ -831,7 +706,7 @@ impl App {
             now.duration_since(spent.at)
                 .is_ok_and(|gap| gap <= DOUBLE_CLICK)
         });
-        if is_second_click {
+        if is_second_click || self.is_second_tap_on_menu(now) {
             return Flow::Continue;
         }
         self.mouse.spent = None;
@@ -921,24 +796,24 @@ impl App {
                     at: now,
                 });
             }
-            self.click_target(target, press.modifiers, fs, now)
+            if self.is_by_finger() {
+                self.tap(target, fs, now)
+            } else {
+                self.click_target(target, press.modifiers, fs, now)
+            }
         } else {
             Flow::Redraw
         }
     }
 
     /// Does what a click on `target` does.
-    fn click_target(
+    pub(super) fn click_target(
         &mut self,
         target: Target,
         modifiers: KeyModifiers,
         fs: &impl Fs,
         now: SystemTime,
     ) -> Flow {
-        if self.is_by_finger() && self.tap_tree(target, fs, now) {
-            return Flow::Redraw;
-        }
-
         match target {
             Target::Toggle(toggle) => return self.click_key(toggle.action(self), fs),
             Target::Key(action) if self.is_help_open() => return self.run_from_sheet(action, fs),
@@ -989,11 +864,7 @@ impl App {
             Target::MenuButton(row) => {
                 self.give_to_user();
                 self.take_keys_to_tree();
-                let opener = match self.mouse.pointing {
-                    Pointing::Mouse => Opener::Button,
-                    Pointing::Finger => Opener::Tap,
-                };
-                self.open_menu(row, opener);
+                self.open_menu(row, Opener::Button);
             }
             Target::Row(row) => {
                 self.give_to_user();
@@ -1011,69 +882,8 @@ impl App {
         Flow::Redraw
     }
 
-    /// Does what a finger's tap on `target` does where a click does something else, and says whether
-    /// it did: a tap on the cursor's row opens or closes it, and the second of a pair opens its menu.
-    fn tap_tree(&mut self, target: Target, fs: &impl Fs, now: SystemTime) -> bool {
-        let first = self.mouse.last_tap.take().filter(|last| {
-            let is_soon = now
-                .duration_since(last.at)
-                .is_ok_and(|gap| gap <= DOUBLE_TAP);
-            is_soon && self.row_path(self.cursor()).as_ref() == Some(&last.path)
-        });
-        // What the first tap did can put any of these under the finger.
-        let is_second = matches!(
-            target,
-            Target::Row(_)
-                | Target::MenuButton(_)
-                | Target::Peek
-                | Target::Expander
-                | Target::Page
-                | Target::PageHeader
-                | Target::PageRow(_)
-        );
-        if let Some(first) = first.filter(|_| is_second) {
-            match first.did {
-                Tapped::Row => self.flip_cursors_row(fs),
-                Tapped::Peek => {
-                    self.leave_page();
-                }
-            }
-            self.open_menu(self.cursor(), Opener::Tap);
-            return true;
-        }
-
-        let did = match target {
-            Target::Row(_) => Tapped::Row,
-            Target::Peek => Tapped::Peek,
-            _ => return false,
-        };
-        self.mouse.last_tap =
-            self.row_path(self.cursor())
-                .map(|path| LastTap { path, did, at: now });
-        if did == Tapped::Row {
-            self.give_to_user();
-            self.take_keys_to_tree();
-            self.marks.drop_range();
-            self.flip_cursors_row(fs);
-        }
-
-        did == Tapped::Row
-    }
-
-    /// Opens or closes the cursor's folder, or its file's peek.
-    fn flip_cursors_row(&mut self, fs: &impl Fs) {
-        let is_folder = self
-            .cursor_node()
-            .is_some_and(|id| self.tree.node(id).kind() == &Kind::Dir);
-        if is_folder {
-            self.flip_fold(self.cursor(), fs);
-        } else {
-            self.flip_peek(fs);
-        }
-    }
-
     /// Opens the peek of the cursor's file, or folds it.
-    fn flip_peek(&mut self, fs: &impl Fs) {
+    pub(super) fn flip_peek(&mut self, fs: &impl Fs) {
         let has_folded = self.is_peek_on_cursor() && self.fold_peek();
         if !has_folded && !self.is_page_shown() {
             self.open(fs);
@@ -1095,7 +905,7 @@ impl App {
         dispatch(self, &fired, fs)
     }
 
-    fn take_keys_to_tree(&mut self) {
+    pub(super) fn take_keys_to_tree(&mut self) {
         self.keep_search();
         self.release_page();
         self.leave_feed();
@@ -1238,43 +1048,53 @@ impl App {
         Flow::Redraw
     }
 
-    /// Scrolls what is at `at`, or moves the cursor of the tree or of the open menu for a finger.
-    fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
-        let rows = self.mouse.pointing.wheel_rows();
-        let is_by_finger = self.is_by_finger();
-        let pointer_flow = if is_by_finger {
-            self.move_pointer(None)
-        } else {
+    /// Does what a turn of the wheel at `at` asks, which a finger's swipe sends too.
+    fn turn(&mut self, at: Position, direction: Direction) -> Flow {
+        if self.is_by_finger() {
+            clearing_notice(self, |app| app.swipe(at, direction))
+        } else if self.menu.is_some() {
             Flow::Continue
+        } else {
+            clearing_notice(self, |app| app.wheel(at, direction))
+        }
+    }
+
+    fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
+        let Some(scrolled) = self.scrolled_at(at) else {
+            return Flow::Continue;
         };
 
-        if let Some(menu) = &self.menu {
-            self.point_menu_at(swiped(menu.cursor(), direction));
-            return Flow::Redraw;
+        let flow = self.scroll(scrolled, direction, WHEEL_ROWS);
+        if scrolled == Scrolled::Feed {
+            self.move_pointer(Some(at));
         }
+
+        flow
+    }
+
+    /// What a turn of the wheel at `at` scrolls, if anything.
+    pub(super) fn scrolled_at(&self, at: Position) -> Option<Scrolled> {
         if self.is_list_shown() {
-            return pointer_flow.max(self.wheel_list(direction, rows));
+            return Some(Scrolled::List);
         }
         if let Some((Target::Feed | Target::FeedRule | Target::FeedLine(_), _)) =
             self.mouse.target_at(at)
         {
-            let flow = self.wheel_feed(direction, rows);
-            if !is_by_finger {
-                self.move_pointer(Some(at));
-            }
-            return flow;
+            return Some(Scrolled::Feed);
         }
-        let Some(region) = self.mouse.region_at(at) else {
-            return pointer_flow;
+
+        self.mouse.region_at(at).map(Scrolled::Region)
+    }
+
+    /// Scrolls `scrolled` by `rows`.
+    pub(super) fn scroll(&mut self, scrolled: Scrolled, direction: Direction, rows: usize) -> Flow {
+        let region = match scrolled {
+            Scrolled::List => return self.wheel_list(direction, rows),
+            Scrolled::Feed => return self.wheel_feed(direction, rows),
+            Scrolled::Region(region) => region,
         };
         self.give_to_user();
         match region {
-            Region::Tree if is_by_finger => {
-                self.take_keys_to_tree();
-                let row = swiped(self.cursor(), direction);
-                self.view.move_near(row, SWIPE_CONTEXT, self.tree_lines());
-                self.keep_rest();
-            }
             Region::Tree => {
                 let lines = self.tree_lines();
                 self.view.wheel(direction, rows, lines);
@@ -1304,13 +1124,13 @@ impl App {
     }
 }
 
-/// The row a finger moves the cursor to from `cursor` as it crosses one. It scrolls up as it goes
-/// down, and the cursor goes the finger's way.
-fn swiped(cursor: usize, direction: Direction) -> usize {
-    match direction {
-        Direction::Up => cursor.saturating_add(1),
-        Direction::Down => cursor.saturating_sub(1),
-    }
+/// What a turn of the wheel scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scrolled {
+    /// The open palette's list, wherever the turn comes.
+    List,
+    Feed,
+    Region(Region),
 }
 
 /// Where a click falls in a double-click.
@@ -1337,7 +1157,7 @@ pub(crate) mod tests {
     use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
 
-    use agent_filetree::rex::Request;
+    use agent_filetree::rex::{Device, Request};
     use agent_filetree::watch::Changes;
     use agent_filetree_core::{Activity, WriteKind};
     use crossterm::event::Event;
@@ -1348,10 +1168,11 @@ pub(crate) mod tests {
     use crate::app::preview::tests::{done, launched_edit};
     use crate::app::shimmer::tests::{ended_edit_of, touch};
     use crate::app::tests::{app, app_with_tree, feed, is_open, marked, relative_cursor_path};
+    use crate::app::touch::tests::{swipe, tap_at};
     use crate::app::{AppEvent, Notice, flow_for_event, flow_for_input, look};
     use crate::test_fs;
 
-    const TREE: Rect = Rect::new(0, 1, 40, 5);
+    pub(in crate::app) const TREE: Rect = Rect::new(0, 1, 40, 5);
 
     fn mouse(kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers) -> MouseEvent {
         MouseEvent {
@@ -1362,24 +1183,35 @@ pub(crate) mod tests {
         }
     }
 
-    const PRESS: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
-    const RELEASE: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
+    pub(in crate::app) const PRESS: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+    pub(in crate::app) const RELEASE: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
     const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
     /// A column past every icon in the rows these tests click.
-    const NAME: u16 = 20;
+    pub(in crate::app) const NAME: u16 = 20;
 
     /// Sends one event of `kind` at `column` and `row`, `millis` after the fixture's now.
     pub(in crate::app) fn send(
         app: &mut App,
         kind: MouseEventKind,
-        (column, row): (u16, u16),
+        at: (u16, u16),
         millis: u64,
     ) -> Flow {
-        let event = mouse(kind, column, row, KeyModifiers::NONE);
-        flow_for_mouse(app, event, &test_fs::fixture_fs(), after(millis))
+        send_over(app, kind, at, millis, &test_fs::fixture_fs())
     }
 
-    fn after(millis: u64) -> SystemTime {
+    /// `send`, over `fs`.
+    pub(in crate::app) fn send_over(
+        app: &mut App,
+        kind: MouseEventKind,
+        (column, row): (u16, u16),
+        millis: u64,
+        fs: &impl Fs,
+    ) -> Flow {
+        let event = mouse(kind, column, row, KeyModifiers::NONE);
+        flow_for_mouse(app, event, fs, after(millis))
+    }
+
+    pub(in crate::app) fn after(millis: u64) -> SystemTime {
         test_fs::now() + Duration::from_millis(millis)
     }
 
@@ -1387,28 +1219,6 @@ pub(crate) mod tests {
     pub(crate) fn click_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         send(app, PRESS, at, millis);
         send(app, RELEASE, at, millis)
-    }
-
-    /// Taps `at` with a finger, on the phone the pane is on.
-    pub(crate) fn tap_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
-        app.device_found(Device::Touchscreen);
-        send(app, PRESS, at, millis);
-        send(app, RELEASE, at, millis)
-    }
-
-    /// Swipes a thumb from `from` to the row `to`, as Rex's iPhone app reports it: one turn of the
-    /// wheel for each row it crosses, up as the thumb goes down.
-    pub(crate) fn swipe(app: &mut App, (column, from): (u16, u16), to: u16) {
-        app.device_found(Device::Touchscreen);
-        if to > from {
-            for row in from + 1..=to {
-                send(app, MouseEventKind::ScrollUp, (column, row), 0);
-            }
-        } else {
-            for row in (to..from).rev() {
-                send(app, MouseEventKind::ScrollDown, (column, row), 0);
-            }
-        }
     }
 
     /// Moves the pointer to `at`, with no button held.
@@ -1441,7 +1251,7 @@ pub(crate) mod tests {
     }
 
     /// An app over `fs`'s `/w`, five tree rows tall, drawn at `TREE` with no page.
-    fn flat_mouse_app(fs: &test_fs::MemFs) -> App {
+    pub(in crate::app) fn flat_mouse_app(fs: &test_fs::MemFs) -> App {
         let mut app = app_with_tree(Tree::new(Path::new("/w"), SortOrder::default(), fs).unwrap());
         app.set_viewport(5);
         app.set_areas(TREE, None);
@@ -1595,7 +1405,7 @@ pub(crate) mod tests {
     }
 
     /// The row the pointer is on in the tests of a click that focuses the pane.
-    const CRATES: (u16, u16) = (NAME, 2);
+    pub(in crate::app) const CRATES: (u16, u16) = (NAME, 2);
 
     /// This machine's mouse in use, its button last pressed `pressed` milliseconds ago.
     fn host_mouse(pressed: u64, at: (f64, f64)) -> HostMouse {
@@ -1806,7 +1616,7 @@ pub(crate) mod tests {
     }
 
     /// Answers what the app waits on with 100 lines, and draws the tree 20 rows tall.
-    fn load_and_draw(app: &mut App) {
+    pub(in crate::app) fn load_and_draw(app: &mut App) {
         if let Some(job) = app.take_preview_request() {
             app.apply_preview(done(job.path, 100));
         }
@@ -1816,10 +1626,10 @@ pub(crate) mod tests {
     }
 
     /// Twenty rows of tree at `TREE`'s columns.
-    const TALL: Rect = Rect { height: 20, ..TREE };
+    pub(in crate::app) const TALL: Rect = Rect { height: 20, ..TREE };
 
     /// The fixture app drawn at `TALL`, where row 7, its first file, is on line 8 of the screen.
-    fn tall_app() -> App {
+    pub(in crate::app) fn tall_app() -> App {
         let mut app = app();
         load_and_draw(&mut app);
         app
@@ -2009,7 +1819,7 @@ pub(crate) mod tests {
     }
 
     /// The fixture app with its first file's page, five lines tall, drawn beside the tree.
-    fn app_with_page_beside() -> App {
+    pub(in crate::app) fn app_with_page_beside() -> App {
         let mut app = mouse_app();
         feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
         app.take_preview_request();
@@ -2133,213 +1943,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_swipe_scrolls_the_page_it_is_on_and_one_on_the_tree_takes_the_keys_there() {
-        let mut app = app_with_page_beside();
-        let before = app.cursor();
-
-        swipe(&mut app, (45, 5), 1);
-
-        assert_eq!((app.page_offset(), app.cursor()), (4, before));
-        assert_eq!(app.active_region(), Region::Page);
-
-        swipe(&mut app, (NAME, 2), 3);
-        assert_eq!(app.cursor(), before + 1);
-        assert_eq!(app.active_region(), Region::Tree);
-    }
-
-    #[test]
-    fn a_swipe_moves_the_cursor_a_row_for_each_the_thumb_crosses_and_shows_the_rows_ahead() {
-        let mut app = mouse_app();
-
-        swipe(&mut app, (NAME, 2), 5);
-        assert_eq!((app.cursor(), app.offset()), (3, 1));
-
-        swipe(&mut app, (NAME, 5), 4);
-        assert_eq!((app.cursor(), app.offset()), (2, 0));
-
-        swipe(&mut app, (NAME, 5), 1);
-        assert_eq!((app.cursor(), app.offset()), (0, 0));
-    }
-
-    #[test]
-    fn a_tap_anywhere_on_the_tree_acts_on_the_cursors_row() {
-        for at in [(NAME, 2), (NAME, 5), (0, 3), (2, 4)] {
-            let mut app = mouse_app();
-            swipe(&mut app, (NAME, 2), 3);
-            draw_rows(&mut app);
-
-            tap_at(&mut app, at, 0);
-
-            assert!(!is_open(&app, "crates"), "{at:?}");
-            assert_eq!(app.cursor(), 1, "{at:?}");
-        }
-    }
-
-    #[test]
-    fn a_tap_below_the_last_row_acts_on_the_cursors_row() {
-        let mut app = flat_mouse_app(&test_fs::flat_fs(2));
-
-        tap_at(&mut app, (NAME, 5), 0);
-
-        assert!(app.is_peek_on_cursor());
-    }
-
-    /// The fixture app at `TALL` on a phone, its cursor on row 7, its first file, whose peek is
-    /// open under line 8.
-    fn app_with_tapped_file() -> App {
-        let mut app = tall_app();
-        swipe(&mut app, (NAME, 1), 8);
-        tap_at(&mut app, (NAME, 1), 0);
-        load_and_draw(&mut app);
-        assert!(app.is_peek_on_cursor());
-        app
-    }
-
-    #[test]
-    fn a_tap_on_the_cursors_peek_opens_its_page_and_one_on_another_rows_does_not() {
-        for (rows_back, opens) in [(0, true), (1, false)] {
-            let mut app = app_with_tapped_file();
-            swipe(&mut app, (NAME, 8), 8 - rows_back);
-            load_and_draw(&mut app);
-
-            tap_at(&mut app, (NAME, 10), 1_000);
-
-            assert_eq!(app.active_region() == Region::Page, opens, "{rows_back}");
-            assert_eq!(app.cursor(), 7 - usize::from(rows_back));
-        }
-    }
-
-    #[test]
-    fn a_double_tap_undoes_its_first_tap_and_opens_the_menu() {
-        for (row, second, is_pair) in [(5, 200, true), (4, 200, true), (5, 351, false)] {
-            let mut app = mouse_app();
-            swipe(&mut app, (NAME, 2), 3);
-
-            tap_at(&mut app, (NAME, 5), 0);
-            assert!(!is_open(&app, "crates"));
-            app.note_shift(after(20));
-            draw_rows(&mut app);
-            tap_at(&mut app, (NAME, row), second);
-
-            assert!(is_open(&app, "crates"), "{row} {second}");
-            assert_eq!(app.menu().is_some(), is_pair, "{row} {second}");
-            assert_eq!(app.cursor(), 1, "{row} {second}");
-        }
-    }
-
-    #[test]
-    fn a_double_tap_whose_first_opened_a_peek_leaves_it_folded() {
-        let mut app = tall_app();
-        swipe(&mut app, (NAME, 1), 8);
-
-        tap_at(&mut app, (NAME, 9), 0);
-        load_and_draw(&mut app);
-        // The peek the first tap opened is under the finger by now.
-        tap_at(&mut app, (NAME, 9), 200);
-
-        assert!(app.menu().is_some());
-        assert!(!app.is_peek_on_cursor());
-    }
-
-    #[test]
-    fn a_double_tap_on_a_peek_opens_the_menu_and_not_the_page() {
-        let mut app = app_with_tapped_file();
-
-        tap_at(&mut app, (NAME, 10), 1_000);
-        assert_eq!(app.active_region(), Region::Page);
-        app.clear_targets();
-        app.set_areas(Rect::ZERO, Some(TALL));
-        tap_at(&mut app, (NAME, 10), 1_200);
-
-        assert!(app.menu().is_some());
-        assert_eq!(app.active_region(), Region::Tree);
-    }
-
-    #[test]
-    fn a_pointer_that_reports_its_moves_is_a_mouse_on_a_touchscreen_too() {
-        let mut app = mouse_app();
-        app.device_found(Device::Touchscreen);
-
-        move_to(&mut app, (NAME, 3));
-        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert_eq!((app.cursor(), app.offset()), (0, 3));
-        draw_rows(&mut app);
-        move_to(&mut app, (NAME, 5));
-        click_at(&mut app, (NAME, 5), 0);
-
-        assert_eq!(app.cursor(), 7);
-    }
-
-    #[test]
-    fn a_press_or_a_wheel_no_move_led_to_asks_rex_what_the_pane_is_on_until_it_is_a_phone() {
-        let mut app = mouse_app();
-        look::tests::place_beside_the_agent(&mut app);
-        assert!(app.take_device_question(), "at the start");
-        app.device_found(Device::Computer);
-        move_to(&mut app, CRATES);
-        send(&mut app, MouseEventKind::ScrollDown, CRATES, 0);
-        assert!(!app.take_device_question());
-
-        click_at(&mut app, (NAME, 3), 0);
-        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert!(app.take_device_question());
-        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert!(!app.take_device_question(), "until Rex answers");
-
-        app.device_found(Device::Computer);
-        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert!(app.take_device_question());
-
-        app.device_found(Device::Touchscreen);
-        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert!(!app.take_device_question());
-    }
-
-    #[test]
-    fn a_new_size_or_a_gained_focus_asks_rex_what_the_pane_is_on() {
-        for event in [Event::Resize(40, 20), Event::FocusGained] {
-            let mut app = mouse_app();
-            look::tests::place_beside_the_agent(&mut app);
-            app.device_found(Device::Computer);
-
-            flow_for_input(&mut app, &event, &test_fs::fixture_fs());
-
-            assert!(app.take_device_question(), "{event:?}");
-        }
-    }
-
-    #[test]
-    fn a_swipe_leaves_no_row_lit() {
-        let mut app = mouse_app();
-        tap_at(&mut app, (NAME, 5), 0);
-        assert_eq!(app.hovered_row(), Some(0));
-
-        swipe(&mut app, (NAME, 3), 5);
-        app.note_shift(after(20));
-        draw_rows(&mut app);
-
-        assert_eq!(app.hovered_row(), None);
-    }
-
-    #[test]
-    fn a_mouse_at_rest_stays_one_when_its_cell_becomes_a_margin() {
-        let mut app = mouse_app();
-        app.device_found(Device::Touchscreen);
-        send(&mut app, MouseEventKind::Moved, (31, 3), 0);
-
-        app.set_areas(Rect { width: 31, ..TREE }, None);
-        send(&mut app, MouseEventKind::ScrollDown, (31, 3), 10);
-
-        assert_eq!(app.offset(), 3);
-    }
-
-    #[test]
     fn a_focus_that_follows_a_touch_clicks_nothing() {
         let mut app = unfocused_app();
 
         swipe(&mut app, CRATES, 1);
 
         assert!(!clicks_on_focus(&mut app, Some(idle_host_mouse()), 300));
+    }
+
+    #[test]
+    fn a_focus_on_another_device_clicks_nothing_where_the_last_one_pointed() {
+        let mut on_computer = unfocused_app();
+        tap_at(&mut on_computer, CRATES, 0);
+        on_computer.device_found(Device::Computer);
+
+        let mut on_phone = unfocused_app();
+        move_to(&mut on_phone, CRATES);
+        on_phone.device_found(Device::Touchscreen);
+
+        let clicks = [on_computer, on_phone].map(|app| app.focusing_click(after(5_000)));
+
+        assert_eq!(clicks, [None, None], "on a computer, on a phone");
     }
 
     #[test]

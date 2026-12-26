@@ -39,9 +39,9 @@ Add new entries at the top, dated.
 - **Won:** a jump of more than a row draws the view and the cursor on their way for 150
   ms, fast and then slower. Scrolling and a single step of `j` or `k` show at once.
   Nothing else was built to compare.
-- **Why:** the glide says where a jump went. A scroll is already moved by the finger, and
-  a step is pressed over and over, so gliding either would only make it late. A key
-  pressed during a glide acts at once, because only the drawing glides.
+- **Why:** the glide says where a jump went. The user's hand already moves a scroll, and a
+  step is pressed over and over, so gliding either would only make it late. A key pressed
+  during a glide acts at once, because only the drawing glides.
 
 ## 2026-12-25: Saying where the tree went
 

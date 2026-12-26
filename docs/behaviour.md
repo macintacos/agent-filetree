@@ -235,11 +235,13 @@ footer says, and forgets the folders that activity opened so far.
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
 pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
-closes the menu. On a phone, tap twice to open it for the highlighted row, which also
-keeps the `⋮`, because a finger rests on none. The menu lists what else you can do there,
-each with its key: open or close, edit, show a file across the whole window, Quick Look on
-macOS, give it to the agent, name it in the prompt, copy its path, or open a shell there.
-While rows are marked, the three that take marks say how many they act on.
+closes the menu. On a phone, tap twice to open it for the cursor's row. That row shows the
+`⋮` after a tap or a swipe, because a finger doesn't rest on a row as a pointer does.
+
+The menu lists what else you can do there, each with its key: open or close, edit, show a
+file across the whole window, Quick Look on macOS, give it to the agent, name it in the
+prompt, copy its path, or open a shell there. While rows are marked, the three that take
+marks say how many they act on.
 
 The menu opens out of its row, downward or, near the bottom of the pane, upward. It takes
 keys and clicks from its first frame. Its row lies on a faint ground, the menu a step
@@ -889,19 +891,21 @@ move the pointer, and a press within 200 ms still goes to the row or line that w
 [Reference](reference.md#on-a-phone) lists what each tap and swipe does in Rex's iPhone
 app.
 
-- **The highlight goes the way your finger goes**, in the tree and in a row's menu. A few
+- **The cursor goes the way your finger goes**, in the tree and in a row's menu. A few
   rows past it stay on screen, so you see what comes next. A page, the feed and a list
   scroll the other way round: what they show moves with your finger.
+- **A tap acts on the cursor's row even when it is off screen**, and scrolls back to it.
+- **While `P` keeps a peek open**, a tap on the tree opens the page of the cursor's file,
+  because that peek doesn't fold.
 - **The second tap of a double tap undoes the first**, then opens the menu. So a folder or
-  a peek is as you left it, and the first tap doesn't have to wait to see whether a second
-  one comes.
-- **Only a phone gets this.** The companion asks Rex which device you last used its pane
-  from, when it starts, when the pane changes size or gains the focus, and when a press
-  comes with no move of the pointer before it. On a phone, a press or a scroll that no
-  move led to is a finger's. Everything else is a mouse's, in Rex and in any other
-  terminal.
-- **Your first touch can act as a click** when you go from a Mac to your phone, if Rex
-  hasn't answered yet.
+  a peek is as you left it, though you may see it open or close for a moment.
+- **Only Rex's iOS app gets this.** The companion asks Rex which device you last used its
+  pane from, when it starts, when the pane changes size or gains the focus, and when a
+  press or a scroll comes with no move of the pointer before it. In that app, a press or a
+  scroll that no move led to is a finger's. Everything else is a mouse's, in Rex and in
+  any other terminal.
+- **Your first touch acts as a click or a turn of the wheel** when you go from a Mac to
+  your phone, because Rex names your phone only once you have touched the pane.
 
 ## The header
 

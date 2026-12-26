@@ -82,8 +82,8 @@ What each slot means to a user is the table in
   each row is. A row starts at `ROW_ARRIVES_FROM` and takes `ROW_ARRIVES`, on the menu's
   curve. `ROWS_SPREAD` is how much later the last row starts than the first.
   `Shades::risen` mixes the text that far out of its ground.
-- **A jump:** the view and the cursor glide for `GLIDES`. `glided` says how far they are
-  by then, on the menu's curve.
+- **A jump:** the view and the cursor glide for `GLIDES`. `glided` says how far they have
+  gone at a given age, on the menu's curve.
 - **A commit's cascade:** `cascade_step` says how long each row of one commit waits after
   the row above it, from `CASCADE_STEP` and `CASCADE_SPREAD`.
 

@@ -44,7 +44,7 @@ pub struct Menu {
 pub(super) enum Opener {
     /// A mouse's click on the button on its row.
     Button,
-    /// A finger's tap on that button.
+    /// A finger: a tap on that button, or a double tap on the tree.
     Tap,
     /// A right-click or the key, which work on every row at once.
     Shortcut,
@@ -161,8 +161,8 @@ impl App {
         });
     }
 
-    /// The row that shows the button for its menu, if any: the one whose menu the button opened,
-    /// else `menu_button_row`'s, unless a drag passes over it.
+    /// The row that shows the button for its menu, if any: the one whose menu is open, unless a
+    /// right-click or the key opened it, else `menu_button_row`'s, unless a drag passes over it.
     pub fn menu_button(&self) -> Option<(usize, MenuButton)> {
         if let Some(menu) = &self.menu {
             return (menu.opener != Opener::Shortcut).then(|| (self.cursor(), MenuButton::Lit));
@@ -178,8 +178,8 @@ impl App {
         Some((row, button))
     }
 
-    /// Whether to name the quicker ways to open a menu: a mouse opened this one with its button, and
-    /// the user has used no other way yet.
+    /// Whether to name the quicker ways to open a menu: a mouse opened this one with its button,
+    /// and the user has used no other way yet.
     pub fn hints_at_menu_shortcuts(&self) -> bool {
         let is_opened_by_button = self
             .menu
@@ -302,10 +302,9 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::mouse::tests::{
-        click_at, draw_rows, mouse_app, move_to, send, swipe, tap_at, wheel_at,
-    };
+    use crate::app::mouse::tests::{click_at, draw_rows, mouse_app, move_to, send, wheel_at};
     use crate::app::tests::{app, feed, is_open, summary};
+    use crate::app::touch::tests::{swipe, tap_at};
     use crate::test_fs::{self, ROOT};
 
     /// The open menu's labels, the one under its cursor marked; empty when no menu is open.
@@ -566,6 +565,18 @@ mod tests {
     }
 
     #[test]
+    fn a_double_tap_on_the_button_leaves_the_menu_open_and_runs_no_item() {
+        for second in [BUTTON, ITEM] {
+            let mut app = tapped_open(1);
+
+            tap_at(&mut app, second, 200);
+
+            assert!(app.menu().is_some(), "{second:?}");
+            assert!(is_open(&app, "crates/core"), "{second:?}");
+        }
+    }
+
+    #[test]
     fn a_tap_beside_the_menu_only_closes_it() {
         let mut app = tapped_open(1);
 
@@ -646,14 +657,16 @@ mod tests {
         assert_eq!(dragging.menu_button(), None);
 
         for keys in ["?", "g/", "zi", "m"] {
-            for point in [move_to as fn(&mut App, (u16, u16)) -> Flow, |app, at| {
-                tap_at(app, at, 0)
-            }] {
-                let mut app = mouse_app();
-                point(&mut app, ROW);
-                feed(&mut app, keys, &test_fs::fixture_fs());
-                assert_eq!(app.menu_button(), None, "{keys}");
-            }
+            let mut app = mouse_app();
+            feed(&mut app, keys, &test_fs::fixture_fs());
+            move_to(&mut app, ROW);
+            assert_eq!(app.menu_button(), None, "{keys}");
+
+            // A tap would close the menu that `m` opens.
+            let mut app = mouse_app();
+            tap_at(&mut app, ROW, 0);
+            feed(&mut app, keys, &test_fs::fixture_fs());
+            assert_eq!(app.menu_button(), None, "{keys} after a tap");
         }
         assert_eq!(right_clicked().menu_button(), None, "a right-click");
     }

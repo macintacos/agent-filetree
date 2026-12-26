@@ -280,27 +280,36 @@ command." Look for:
    on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
    Look for: the branch back.
 
+## A jump
+
+1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo, so its tree is
+   longer than the screen.
+2. In the companion, press `G`, then `gg`. Look for: the rows and the cursor gliding
+   there, fast and then slower. Press `j`. Look for: the cursor moving at once.
+3. Run `rm file-*.txt` in the scratch repo.
+
 ## A phone
 
-Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo, so its tree is longer
-than the screen. In Rex's iPhone app, open the Mac's session, then the window with the
-companion.
+Skip this section if you have no iPhone with Rex on it.
 
-1. Put your thumb anywhere on the tree and move it slowly down. Look for: the highlight
+1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo. In Rex's iPhone app,
+   open the Mac's session, then the window with the companion. Tap the tree once, because
+   the first touch after a Mac counts as a mouse's.
+2. Put your thumb anywhere on the tree and move it slowly down. Look for: the highlight
    going down one row for each row you cross, and rows still showing below it at the
    bottom of the screen. Flick. Look for: the highlight running on, then slowing to a
    stop.
-2. With a file highlighted, tap another row. Look for: the highlighted file's peek, and
+3. With a file highlighted, tap another row. Look for: the highlighted file's peek, and
    the highlight where it was. Tap the peek. Look for: the file's page. Tap the page's top
    row. Look for: the tree.
-3. Tap twice, quickly. Look for: the highlighted row's menu, and the peek or the folder as
-   it was. Swipe. Look for: the menu's highlight moving, and the tree's staying. Tap any
-   item. Look for: what the highlighted one says. Open the menu again and tap beside it.
-   Look for: the menu closing, and nothing else.
-4. Back on the Mac, click a row. Look for: that row opening. Turn the wheel. Look for: the
-   rows moving three a turn, and the highlight staying on its row. Press `G`, then `gg`.
-   Look for: the rows and the cursor gliding there, fast and then slower. Press `j`. Look
-   for: the cursor moving at once. Run `rm file-*.txt` in the scratch repo.
+4. Tap twice, quickly. Look for: the highlighted row's menu, and the peek or the folder as
+   it was. Swipe to `copy path`. Look for: the menu's highlight moving, and the tree's
+   staying. Tap a different item. Look for: the menu closing, and `copied 1 path` in the
+   footer. Open the menu again and tap beside it. Look for: the menu closing, and nothing
+   else.
+5. Back on the Mac, click a row. Look for: that row opening. Turn the wheel. Look for: the
+   rows moving three a turn, and the highlight staying on its row.
+6. Run `rm file-*.txt` in the scratch repo.
 
 ## The look and the agent's pane
 

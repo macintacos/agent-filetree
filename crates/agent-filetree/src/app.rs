@@ -44,6 +44,7 @@ mod shimmer;
 mod sort;
 mod step;
 mod toggles;
+pub(crate) mod touch;
 mod view;
 pub(crate) mod wrap;
 mod yank;
@@ -169,6 +170,7 @@ pub struct App {
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
     mouse: mouse::Mouse,
+    touch: touch::Touch,
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
@@ -343,6 +345,7 @@ impl App {
             notice: None,
             clipboard: None,
             mouse: mouse::Mouse::default(),
+            touch: touch::Touch::default(),
             glyphs,
             time_zone: TimeZone::UTC,
             shades: Shades::default(),
@@ -979,11 +982,12 @@ pub enum Flow {
 }
 
 /// A key press clears the hover and the notice, and goes to `flow_for_key`; losing focus clears
-/// the hover, dims the cursor and hands it back to the agent; gaining it lights the cursor and
-/// requests the terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize
-/// redraws, asking again for a shown diff its pager drew to the old width, and opens or closes
-/// the look the new width is for; anything else, mouse events included (the loop sends those to
-/// `flow_for_mouse`), is ignored.
+/// the hover, dims the cursor and hands it back to the agent; gaining it lights the cursor, has
+/// Rex asked what device the pane is on and requests the terminal's colours, once
+/// `App::reread_colours_on_focus` turned that on; a resize redraws, has Rex asked that too, asks
+/// again for a shown diff its pager drew to the old width, and opens or closes the look the new
+/// width is for; anything else, mouse events included (the loop sends those to `flow_for_mouse`),
+/// is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {

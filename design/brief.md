@@ -54,8 +54,9 @@ must also hold from 28 to 48 columns and at 16 rows.
 - **On a phone, let the finger move the cursor and a tap act on it.** A row is thinner
   than a fingertip, so nobody has to hit one. A swipe moves the cursor of the tree or of a
   row's menu one row for each row the finger crosses, the way the finger goes, and a tap
-  anywhere there acts on that row. What has no cursor to act on, such as a page, moves
-  with the finger. A mouse never gets any of this.
+  anywhere there acts on the row or item under that cursor. Only that row's peek, with its
+  `⤢`, and its `⋮` have taps of their own. What has no cursor to act on, such as a page,
+  moves with the finger. A mouse never gets any of this.
 - **Use vim keys everywhere, and give each action a pointer.** `?` is the footer's only
   key hint. It opens the keys sheet, which groups every key, filters them and runs the one
   pressed.

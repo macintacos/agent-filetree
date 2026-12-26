@@ -223,9 +223,9 @@ iTerm2.
 
 ### On a phone
 
-In Rex's iPhone app, your finger moves the highlight, and a tap acts on the highlighted
-row wherever in the tree you tap. So you never have to hit a row, which is thinner than a
-fingertip. A row's menu works the same way.
+In Rex's iPhone app, your finger moves the highlight, which is the cursor's row, and a tap
+acts on that row wherever in the tree you tap. So you never have to hit a row, which is
+thinner than a fingertip. A row's menu works the same way.
 
 | On | Do this | To |
 | --- | --- | --- |
@@ -235,6 +235,7 @@ fingertip. A row's menu works the same way.
 | the tree | tap twice, within 350 ms | open [the highlighted row's menu](behaviour.md#the-menu-for-a-row) |
 | the highlighted row's `⋮`, or up to five cells left of it | tap | open its menu |
 | the highlighted file's peek | tap | open the file's [page](behaviour.md#the-page) |
+| the last row of that peek, or a page's header | tap the `⤢` | show the file [across the window](behaviour.md#the-look) |
 | a page's header | tap | go back |
 | a row's menu | swipe up or down | move the menu's highlight that way |
 | a row's menu | tap | do what the highlighted item says |
@@ -245,7 +246,7 @@ Anywhere else, a tap does what a click does. A finger can't mark rows or resize 
 so use [the keys](#keys) for those. Rex passes on nothing for two fingers or a sideways
 swipe. A tap with three fingers arrives as a tap with one, so it can't do anything else.
 
-A mouse or a trackpad works as in the table above on every device, because only
+A mouse or a trackpad works as [The mouse](#the-mouse) says on every device, because only
 [a finger](behaviour.md#a-finger) gets these.
 
 ### The header's toggles
