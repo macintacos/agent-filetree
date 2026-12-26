@@ -153,7 +153,7 @@ fn a_patch_whose_files_name_no_path_still_succeeds_with_its_started_paths() {
 }
 
 #[test]
-fn a_guard_rejection_is_denied_with_its_message() {
+fn a_rejected_permission_is_denied_with_its_message_and_a_declined_shell_call_fails() {
     let edit = replay(&mut Adapter::default(), S5_EDIT);
     let edit = rejected(&edit);
     assert_eq!(edit.len(), 1);

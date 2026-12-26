@@ -1,5 +1,5 @@
-//! The shimmer, a light that crosses the name the agent works on, and the flash of a denied edit:
-//! how far each cell has gone at a moment, and what it draws in.
+//! The shimmer, a light that crosses the name the agent works on: how far each cell has gone at a
+//! moment, and what it draws in.
 
 use std::f32::consts::PI;
 use std::time::Duration;
@@ -21,12 +21,6 @@ const FADE: f32 = 0.3;
 
 /// How long the name then takes to settle into the colour it rests in, in seconds.
 const SETTLE: f32 = 0.45;
-
-/// How long a flash takes to reach its strongest.
-pub const STRIKE: Duration = Duration::from_millis(50);
-
-/// How long a denied edit's row flashes.
-pub const FLASH: Duration = Duration::from_millis(700);
 
 /// The blank cells past a name that a light fades out over.
 pub const SPILL: u16 = 2;
@@ -50,7 +44,7 @@ pub struct Lighting {
     /// How far the ground has gone to the light's own.
     pub glow: f32,
     /// Whether it is marked where the terminal's colours are unknown: the letters at a shimmer's
-    /// middle, and a flash's whole name.
+    /// middle.
     pub is_marked: bool,
 }
 
@@ -130,20 +124,6 @@ const LONGEST_NAME: u16 = 255 * 3;
 #[must_use]
 pub fn longest_light() -> Duration {
     Duration::from_secs_f32(pass(ICON_WIDTH + LONGEST_NAME) + FADE + SETTLE)
-}
-
-/// How cell `cell` of an icon and name `width` cells wide looks `age` after its edit was denied.
-#[must_use]
-pub fn flash(age: Duration, cell: u16, width: u16) -> Lighting {
-    let [age, strike, flash] = [age, STRIKE, FLASH].map(|time| time.as_secs_f32());
-    let left = 1.0 - (age - strike) / (flash - strike);
-    let force = (age / strike).min(left.max(0.0).powf(1.8));
-
-    Lighting {
-        tint: smooth(force * 2.5),
-        glow: force * envelope(cell, width),
-        is_marked: age < flash && is_letter(cell, width),
-    }
 }
 
 /// From 0 to 1 as `t` goes from 0 to 1, starting and stopping gently.
@@ -440,25 +420,6 @@ mod tests {
 
         assert!(glows.count() > 3);
         assert!(frames[30..].iter().filter(is_dark).count() > 3);
-    }
-
-    #[test]
-    fn a_flash_strikes_the_whole_name_at_once_and_dies_away() {
-        let glow = |age| {
-            let letters = (ICON_WIDTH..12).map(|cell| flash(ms(age), cell, 12).glow);
-            let glows: Vec<f32> = letters.collect();
-            assert!(
-                glows.iter().all(|glow| (glow - glows[0]).abs() < 1e-6),
-                "{glows:?}"
-            );
-            glows[0]
-        };
-
-        let glows = [50, 150, 250, 350, 450, 550, 650, 700].map(glow);
-
-        assert!(glows[0] > 0.99, "{glows:?}");
-        assert!(glows.is_sorted_by(|one, next| one > next), "{glows:?}");
-        assert!(glows[7] < 0.001, "{glows:?}");
     }
 
     /// The shades on Van Helsing, a dark theme of pale colours.

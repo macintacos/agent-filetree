@@ -264,7 +264,7 @@ fn denied_calls_reach_the_feed_with_their_reason() {
         ..record("r", "c1", Phase::Started)
     };
     let denied = Activity {
-        reason: Some("guarded".into()),
+        reason: Some("Permission denied: edit".into()),
         phase: Phase::Denied,
         at: 1,
         ..started.clone()
@@ -280,7 +280,7 @@ fn denied_calls_reach_the_feed_with_their_reason() {
     assert_eq!(
         outcomes,
         [&Outcome::Denied {
-            reason: Some("guarded".into())
+            reason: Some("Permission denied: edit".into())
         }]
     );
     assert!(family(&store).badges.is_empty());

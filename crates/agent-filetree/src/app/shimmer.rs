@@ -602,7 +602,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_denied_call_animates_only_while_its_row_flashes() {
+    fn a_denied_call_never_animates() {
         let now = test_fs::now();
         let mut app = app();
         touch(
@@ -614,8 +614,9 @@ pub(super) mod tests {
             },
         );
 
-        assert!(app.is_animating(now + Duration::from_millis(690)));
-        assert!(!app.is_animating(now + Duration::from_millis(700)));
+        for ms in [0, 300, 1_000] {
+            assert!(!app.is_animating(now + Duration::from_millis(ms)), "{ms}");
+        }
     }
 
     #[test]

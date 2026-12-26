@@ -214,8 +214,6 @@ pub struct App {
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
     attached_by_session: HashMap<String, usize>,
-    /// Rows denied edits flash, each until its own wall-clock end.
-    flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
     cascades: Cascades,
     hands: hands::Hands,
@@ -380,7 +378,6 @@ impl App {
             guards: Err(GuardError::Unavailable),
             guard_toggle: None,
             attached_by_session: HashMap::new(),
-            flash: Vec::new(),
             details_shown: false,
             quit_by_user: false,
             rebuild: rebuild::Rebuild::default(),
@@ -670,13 +667,10 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers, a denied edit flashes, a menu opens or a tree comes up on a new root
-    /// at `now`, which is what arms the frame tick.
+    /// Whether a row shimmers, a menu opens or a tree comes up on a new root at `now`, which is
+    /// what arms the frame tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.any_lit(now)
-            || !self.flashed(now).is_empty()
-            || self.is_menu_opening(now)
-            || self.is_arriving(now)
+        self.any_lit(now) || self.is_menu_opening(now) || self.is_arriving(now)
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,

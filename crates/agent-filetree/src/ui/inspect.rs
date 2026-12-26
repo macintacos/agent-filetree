@@ -665,8 +665,7 @@ mod tests {
         };
         let denied = Activity {
             reason: Some(
-                "agent-filetree: crates/api/.env is guarded; ask the user before changing it"
-                    .into(),
+                "not permitted: crates/api/.env is private; ask the user before changing it".into(),
             ),
             ..ended(&edit(), Phase::Denied, 1)
         };
@@ -707,9 +706,9 @@ mod tests {
                 "outcome",
                 &[
                     "denied",
-                    "agent-filetree:",
+                    "not permitted:",
                     "crates/api/.env",
-                    "is guarded; ask",
+                    "is private; ask",
                     "the user before",
                     "changing it",
                 ],

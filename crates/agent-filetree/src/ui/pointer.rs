@@ -126,24 +126,19 @@ mod tests {
     }
 
     #[test]
-    fn a_denied_edit_or_a_failure_has_the_corner_before_the_agents_file() {
+    fn a_failure_has_the_corner_before_the_agents_file() {
         let failed = Activity {
             commands: vec!["cargo test".into()],
             error: Some("exit code 101".into()),
             at: test_fs::NOW_MS,
             ..test_fs::activity("failed", Kind::Shell, Phase::Failed)
         };
-        for (trouble, expected) in [
-            (test_fs::denied_lock(), "?          Cargo.lock - guarded  !"),
-            (failed, "?         cargo test - exit 101  x"),
-        ] {
-            let mut app = working_below("README.md", GlyphSet::Text);
+        let mut app = working_below("README.md", GlyphSet::Text);
 
-            let heard = AppEvent::Followed(Followed::Activity(vec![trouble]));
-            flow_for_event(&mut app, heard, &test_fs::fixture_fs());
+        let heard = AppEvent::Followed(Followed::Activity(vec![failed]));
+        flow_for_event(&mut app, heard, &test_fs::fixture_fs());
 
-            assert_eq!(footer(&mut app, 34), expected);
-        }
+        assert_eq!(footer(&mut app, 34), "?         cargo test - exit 101  x");
     }
 
     #[test]

@@ -3,7 +3,6 @@
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::follow::ConnectionState;
-use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::opencode::TESTED_VERSION;
 use agent_filetree_core::{Agent, Family, FeedLine, Outcome};
 
@@ -33,8 +32,6 @@ pub enum AgentState<'a> {
     ServiceDown,
     /// The stream from `OpenCode`'s service broke.
     Reconnecting,
-    /// A guard kept it from this edit.
-    Guarded(&'a FeedLine),
     /// This command has run for [`LONG_COMMAND`] or longer, or just ended after that.
     Running(&'a FeedLine),
     Working,
@@ -78,9 +75,7 @@ impl App {
             .or_else(|| self.newest_to_name(family, now))
             .or_else(|| self.last_failure(family).filter(|_| !is_running));
 
-        if let Some(line) = self.guard_denial(family) {
-            AgentState::Guarded(line)
-        } else if let Some(line) = named {
+        if let Some(line) = named {
             if is_failure(line) {
                 AgentState::Stopped(line)
             } else {
@@ -179,18 +174,6 @@ impl App {
         };
 
         Some(AgentState::Ready { agent, untested })
-    }
-
-    /// The newest edit a guard denied in the family's newest turn, unless the feed has shown it.
-    fn guard_denial<'a>(&self, family: &'a Family) -> Option<&'a FeedLine> {
-        let line = family
-            .feed
-            .iter()
-            .rev()
-            .find(|line| is_guard_denial(&line.outcome) && !self.has_shown(line))?;
-        let is_from_an_earlier_turn = family.turn_start().is_some_and(|start| line.at <= start);
-
-        (!is_from_an_earlier_turn).then_some(line)
     }
 
     /// The family's last call when it failed, unless the feed has shown it.
@@ -310,13 +293,6 @@ fn is_failure(line: &FeedLine) -> bool {
     matches!(line.outcome, Outcome::Failed { .. })
 }
 
-pub(super) fn is_guard_denial(outcome: &Outcome) -> bool {
-    match outcome {
-        Outcome::Denied { reason } => reason.as_deref().and_then(guarded_path).is_some(),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use agent_filetree::follow::Followed;
@@ -330,8 +306,6 @@ mod tests {
     use crate::app::tests::{app, feed};
     use crate::app::{AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS};
-
-    const GUARD: &str = "agent-filetree: Cargo.lock is guarded; ask the user before changing it";
 
     fn follow(app: &mut App, followed: Followed) {
         flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
@@ -360,14 +334,6 @@ mod tests {
         }])
     }
 
-    fn denied(id: &str, reason: &str, ms: u64) -> Followed {
-        Followed::Activity(vec![Activity {
-            reason: Some(reason.into()),
-            at: NOW_MS + ms,
-            ..test_fs::activity(id, Kind::Write, Phase::Denied)
-        }])
-    }
-
     fn edited(file: &str, ms: u64) -> Followed {
         Followed::Activity(vec![Activity {
             call_id: format!("{file} {ms}"),
@@ -389,7 +355,6 @@ mod tests {
     /// The state `ms` after `NOW_MS`, its line by its call id.
     fn state(app: &App, ms: u64) -> String {
         match app.agent_state(at(ms)) {
-            AgentState::Guarded(line) => format!("guarded {}", line.call_id),
             AgentState::Running(line) => format!("running {}", line.call_id),
             AgentState::Stopped(line) => format!("stopped {}", line.call_id),
             AgentState::Finished { changed } => format!("changed {changed}"),
@@ -560,16 +525,11 @@ mod tests {
 
     #[test]
     fn a_turns_trouble_is_told_before_the_files_it_changed() {
-        for (trouble, expected) in [
-            (denied("1", GUARD, 1_450), "guarded 1"),
-            (call("1", Kind::Shell, Phase::Failed, 1_450), "stopped 1"),
-        ] {
-            let mut app = after(two_turns());
-            follow(&mut app, trouble);
-            follow(&mut app, turn_end(1_500));
+        let mut app = after(two_turns());
+        follow(&mut app, call("1", Kind::Shell, Phase::Failed, 1_450));
+        follow(&mut app, turn_end(1_500));
 
-            assert_eq!(state(&app, 60_000), expected);
-        }
+        assert_eq!(state(&app, 60_000), "stopped 1");
     }
 
     #[test]
@@ -611,61 +571,28 @@ mod tests {
     }
 
     #[test]
-    fn a_guards_denial_shows_until_the_next_turns_first_call() {
-        for connection in [
-            ConnectionState::Tailing,
-            ConnectionState::Connected {
-                version: TESTED_VERSION.into(),
-            },
-        ] {
-            let after = |later: Vec<Followed>| {
-                let first = [
-                    Followed::Connection(connection.clone()),
-                    denied("1", GUARD, 0),
-                ];
-                after(first.into_iter().chain(later))
-            };
-            let same_turn = after(vec![call("2", Kind::Read, Phase::Succeeded, 90_000)]);
-            let between_turns = after(vec![turn_end(500)]);
-            let next_turn = after(vec![
-                turn_end(500),
-                call("2", Kind::Read, Phase::Succeeded, 700),
-            ]);
-
-            assert_eq!(state(&same_turn, 200_000), "guarded 1", "{connection:?}");
-            assert_eq!(
-                state(&between_turns, 200_000),
-                "guarded 1",
-                "{connection:?}"
-            );
-            assert_eq!(state(&next_turn, 200_000), "idle", "{connection:?}");
-        }
-    }
-
-    #[test]
     fn a_refusal_of_the_users_own_is_not_told() {
-        let refused = "agent-filetree: Cargo.lock is guarded, and this command names it";
-        let app = after([denied("1", refused, 0)]);
+        let refused = Activity {
+            reason: Some("Permission denied: edit".into()),
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Write, Phase::Denied)
+        };
+        let app = after([Followed::Activity(vec![refused])]);
 
         assert_eq!(state(&app, 200_000), "idle");
     }
 
     #[test]
     fn an_opened_feed_has_shown_the_trouble_so_far() {
-        for trouble in [
-            denied("1", GUARD, 0),
-            call("1", Kind::Shell, Phase::Failed, 0),
-        ] {
-            let mut app = after([trouble]);
-            app.advance(at(0), &test_fs::fixture_fs());
+        let mut app = after([call("1", Kind::Shell, Phase::Failed, 0)]);
+        app.advance(at(0), &test_fs::fixture_fs());
 
-            feed(&mut app, "AA", &test_fs::fixture_fs());
-            assert_eq!(state(&app, 100), "working");
-            assert_eq!(state(&app, 20_000), "idle");
+        feed(&mut app, "AA", &test_fs::fixture_fs());
+        assert_eq!(state(&app, 100), "working");
+        assert_eq!(state(&app, 20_000), "idle");
 
-            follow(&mut app, denied("2", GUARD, 30_000));
-            assert_eq!(state(&app, 50_000), "guarded 2");
-        }
+        follow(&mut app, call("2", Kind::Shell, Phase::Failed, 30_000));
+        assert_eq!(state(&app, 50_000), "stopped 2");
     }
 
     #[test]

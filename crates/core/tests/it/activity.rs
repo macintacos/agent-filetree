@@ -34,8 +34,8 @@ fn every_field_round_trips() {
         "location": "/work/repo",
         "commands": ["git commit -m wip"],
         "phase": "denied",
-        "reason": "guarded",
-        "error": "blocked by guard",
+        "reason": "Permission denied: bash",
+        "error": "exit code 1",
         "truncated": true,
         "at": 1_796_585_746_746_u64,
     });

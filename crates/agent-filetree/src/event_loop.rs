@@ -192,7 +192,7 @@ pub async fn run(
     let mut builds = JoinSet::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
-    // flash or a lit row always gets one more tick to clear it.
+    // lit row always gets one more tick to clear it.
     let mut drawn_at = SystemTime::now();
     loop {
         needs_redraw |= workers.start_turn(app);

@@ -1,15 +1,13 @@
-//! What lights a row up: the shimmer of each call that touches it, or the flash of a denied edit.
-
-use std::time::Duration;
+//! What lights a row up: the shimmer of each call that touches it.
 
 use agent_filetree::theme::Light;
-use agent_filetree::theme::shimmer::{self, Lighting, STRIKE, Shimmer};
+use agent_filetree::theme::shimmer::{self, Lighting, Shimmer};
 use agent_filetree_core::{Badge, Touch};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-use super::{Columns, Denial, Subject, TreeView};
+use super::{Columns, Subject, TreeView};
 use crate::app::shimmer_of;
 use crate::ui::saturate;
 
@@ -17,17 +15,10 @@ use crate::ui::saturate;
 #[derive(Debug)]
 pub(super) struct Lights<'a> {
     width: u16,
-    kind: Kind<'a>,
+    /// The newest call's last.
+    shimmers: Vec<(Shimmer, &'a Touch)>,
     /// Whether the light of the change that gives the name its hue has yet to cross it.
     is_change_arriving: bool,
-}
-
-#[derive(Debug)]
-enum Kind<'a> {
-    /// Of an edit denied this long ago.
-    Flash(Duration),
-    /// The newest call's last.
-    Shimmers(Vec<(Shimmer, &'a Touch)>),
 }
 
 impl Lights<'_> {
@@ -38,10 +29,7 @@ impl Lights<'_> {
 
     /// The badge the newest call leaves, while its light is on the icon.
     pub(super) fn badge(&self) -> Option<Badge> {
-        let Kind::Shimmers(shimmers) = &self.kind else {
-            return None;
-        };
-        let (shimmer, touch) = shimmers.last()?;
+        let (shimmer, touch) = self.shimmers.last()?;
 
         touch
             .badge
@@ -50,40 +38,17 @@ impl Lights<'_> {
 
     /// Each light's colour, and how far it has taken cell `cell`, the newest call's last.
     fn looks(&self, cell: u16) -> Vec<(Color, Lighting)> {
-        match &self.kind {
-            Kind::Flash(age) => vec![(Color::Red, shimmer::flash(*age, cell, self.width))],
-            Kind::Shimmers(shimmers) => shimmers
-                .iter()
-                .map(|(shimmer, _)| (shimmer.colour, shimmer.look(cell, self.width)))
-                .collect(),
-        }
-    }
-
-    /// How a light shows where the terminal's colours are unknown.
-    const fn mark(&self) -> Modifier {
-        match self.kind {
-            Kind::Flash(_) => Modifier::REVERSED,
-            Kind::Shimmers(_) => Modifier::UNDERLINED,
-        }
+        self.shimmers
+            .iter()
+            .map(|(shimmer, _)| (shimmer.colour, shimmer.look(cell, self.width)))
+            .collect()
     }
 }
 
 impl TreeView<'_> {
-    /// What lights a row whose icon and name are `width` cells wide: a denial while it flashes,
-    /// else every call on it, or inside it while it is a closed folder, whose light is not out.
+    /// What lights a row whose icon and name are `width` cells wide: every call on it, or inside it
+    /// while it is a closed folder, that was not denied and whose light is not out.
     pub(super) fn lights(&self, subject: &Subject<'_>, width: u16) -> Lights<'_> {
-        if let Some(Denial::Flashing(age)) = subject.denial {
-            // Held at its strongest, it says the same without moving, and in the terminal's own
-            // colours, which can't fade.
-            let fades = self.shimmers && self.knows_colours();
-            let age = if fades { age } else { STRIKE };
-            return Lights {
-                width,
-                kind: Kind::Flash(age),
-                is_change_arriving: false,
-            };
-        }
-
         let mut shimmers: Vec<(Shimmer, &Touch)> = self
             .touches
             .iter()
@@ -106,7 +71,7 @@ impl TreeView<'_> {
             is_change_arriving: shimmers.last().is_some_and(|(shimmer, touch)| {
                 shimmer.is_arriving(width) && self.is_first_change(subject, touch)
             }),
-            kind: Kind::Shimmers(shimmers),
+            shimmers,
         }
     }
 
@@ -144,19 +109,14 @@ impl TreeView<'_> {
                 break;
             }
             let looks = lights.looks(cell).into_iter();
-            lay(&mut buf[(x, area.y)], looks, &colours, lights.mark());
+            lay(&mut buf[(x, area.y)], looks, &colours);
         }
     }
 }
 
 /// Lays each of `looks` over `cell`, in its colours from `lights`. Where the terminal's colours are
-/// unknown the text takes the look's own colour in bold, and `mark` where the look is marked.
-fn lay(
-    cell: &mut Cell,
-    looks: impl Iterator<Item = (Color, Lighting)>,
-    lights: &[Option<Light>],
-    mark: Modifier,
-) {
+/// unknown the text takes the look's own colour in bold, and an underline where the look is marked.
+fn lay(cell: &mut Cell, looks: impl Iterator<Item = (Color, Lighting)>, lights: &[Option<Light>]) {
     let row = cell.bg;
     for ((colour, look), light) in looks.zip(lights) {
         if look.tint == 0.0 && !look.is_marked {
@@ -172,8 +132,8 @@ fn lay(
             cell.modifier |= Modifier::BOLD;
         }
         if look.is_marked {
-            // Toggled, so it shows on a row that is itself reversed or underlined.
-            cell.modifier ^= mark;
+            // Toggled, so it shows on a row that is itself underlined.
+            cell.modifier ^= Modifier::UNDERLINED;
         }
     }
 }

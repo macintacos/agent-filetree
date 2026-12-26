@@ -6,7 +6,7 @@ mod name;
 mod right_end;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU64;
 use std::ops::{Bound, Range};
 use std::path::{Path, PathBuf};
@@ -81,8 +81,6 @@ pub struct TreeView<'a> {
     /// The shown family's badges that `[activity] kinds` shows, by absolute path; `None` while no
     /// family shows.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
-    /// The files a guard denied an edit of in the shown family's newest turn, by absolute path.
-    pub denied: BTreeSet<&'a Path>,
     /// When the shown family's newest turn began, in epoch milliseconds: a file changed since is
     /// lit. `None` counts the whole session as one turn.
     pub turn_start: Option<u64>,
@@ -94,13 +92,10 @@ pub struct TreeView<'a> {
     pub long_file_lines: Option<NonZeroU64>,
     /// Locks the guarded rows; `None` draws no locks.
     pub guards: Option<&'a Guards>,
-    /// Each row a denied edit flashes, and how long ago it was denied; a closed folder flashes
-    /// for a path inside it.
-    pub flash: Vec<(&'a Path, Duration)>,
     /// The shown family's touches by absolute path, less those of calls `[activity] kinds` hides;
     /// `None` while no family shows.
     pub touches: Option<ShownTouches<'a>>,
-    /// Whether a touched row shimmers, and a flash dies away. Without it nothing moves.
+    /// Whether a touched row shimmers. Without it nothing moves.
     pub shimmers: bool,
     /// How long each row of a commit waits for its light.
     pub cascades: &'a Cascades,
@@ -206,7 +201,6 @@ struct Subject<'a> {
     is_marked: bool,
     file: Option<FileBadge>,
     coverage: Coverage,
-    denial: Option<Denial>,
 }
 
 /// Whether the user is on a row, and how.
@@ -216,15 +210,6 @@ enum Pointed {
     Hover,
     /// The cursor is on it.
     Cursor(CursorState),
-}
-
-/// Where a denied edit stands on the row it named, or on the closed folder that hides it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Denial {
-    /// Denied this long ago, and still flashing.
-    Flashing(Duration),
-    /// A guard denied it earlier in this turn.
-    ThisTurn,
 }
 
 impl Subject<'_> {
@@ -304,7 +289,7 @@ impl<'a> TreeView<'a> {
             .guards
             .map_or(Coverage::Unguarded, |guards| guards.coverage(&path));
 
-        let mut subject = Subject {
+        Subject {
             row,
             node,
             pointed,
@@ -314,11 +299,8 @@ impl<'a> TreeView<'a> {
             is_marked: self.marks.contains(&path),
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
             coverage,
-            denial: None,
             path,
-        };
-        subject.denial = self.denial(&subject);
-        subject
+        }
     }
 
     fn empty_text(&self) -> &'static str {
@@ -459,23 +441,6 @@ impl<'a> TreeView<'a> {
         self.turn_start.is_none_or(|start| at > start)
     }
 
-    fn denial(&self, subject: &Subject<'_>) -> Option<Denial> {
-        let hides = |path: &Path| subject.is_closed_folder() && path.starts_with(&subject.path);
-        let flashing = self
-            .flash
-            .iter()
-            .filter(|(path, _)| *path == subject.path || hides(path))
-            .map(|&(_, ago)| ago)
-            .min();
-        if let Some(ago) = flashing {
-            return Some(Denial::Flashing(ago));
-        }
-
-        self.denied
-            .contains(subject.path.as_path())
-            .then_some(Denial::ThisTurn)
-    }
-
     fn touches_on(&self, subject: &Subject<'_>) -> impl Iterator<Item = &Touch> {
         self.touches
             .iter()
@@ -516,13 +481,6 @@ impl<'a> TreeView<'a> {
         if subject.is_folder() {
             let (icon, resting) = self.type_icon(subject);
             return (icon, subject.badge().map_or(resting, theme::badge_color));
-        }
-        if matches!(subject.denial, Some(Denial::Flashing(_))) {
-            return if subject.coverage == Coverage::Unguarded {
-                self.type_icon(subject)
-            } else {
-                (self.glyphs.lock, self.shades.ink(Ink::Faint))
-            };
         }
 
         lit.or(subject.badge()).map_or_else(
@@ -595,17 +553,14 @@ impl<'a> TreeView<'a> {
         Style::new().fg(self.shades.ink(ink))
     }
 
-    /// The lock of a row that carries a guard, of one a folder's guard covers while it is
-    /// pointed at, and, in red, of one an edit was denied on this turn. A file's lock takes the
-    /// place of its icon while that denial flashes.
+    /// The lock of a row that carries a guard, and of one a folder's guard covers while it is
+    /// pointed at.
     fn lock(&self, subject: &Subject<'_>) -> Option<Span<'static>> {
-        let colour = match (subject.denial, subject.coverage) {
-            (_, Coverage::Unguarded) => return None,
-            (Some(Denial::Flashing(_)), _) if !subject.is_folder() => return None,
-            (Some(Denial::ThisTurn), _) => Color::Red,
-            (_, Coverage::Own) => Color::Reset,
-            (_, Coverage::Inherited) if subject.pointed == Pointed::No => return None,
-            (_, Coverage::Inherited) => self.shades.ink(Ink::Quiet),
+        let colour = match subject.coverage {
+            Coverage::Unguarded => return None,
+            Coverage::Own => Color::Reset,
+            Coverage::Inherited if subject.pointed == Pointed::No => return None,
+            Coverage::Inherited => self.shades.ink(Ink::Quiet),
         };
 
         Some(Span::styled(self.glyphs.lock, colour))
@@ -623,12 +578,9 @@ impl<'a> TreeView<'a> {
         })
     }
 
-    /// Why an edit did not land, what a merge left, or how many lines changed; on a file git
-    /// counts no lines of, its status letter. An open folder leaves all of it to its rows.
+    /// What a merge left, or how many lines changed; on a file git counts no lines of, its status
+    /// letter. An open folder leaves all of it to its rows.
     fn word(&self, subject: &Subject<'_>) -> Option<Fact> {
-        if subject.denial == Some(Denial::ThisTurn) {
-            return Some(Span::styled("denied", Color::Red).into());
-        }
         let repo = self.repo.filter(|_| self.shows_git())?;
         if subject.is_folder() && !subject.is_closed_folder() {
             return None;
@@ -958,7 +910,6 @@ mod tests {
         tree: Tree,
         rows: Vec<Row>,
         badges: BTreeMap<PathBuf, FileBadge>,
-        denied: BTreeSet<PathBuf>,
         touches: BTreeMap<PathBuf, Vec<Touch>>,
         feed: VecDeque<FeedLine>,
         repo: RepoView,
@@ -993,7 +944,6 @@ mod tests {
             Self {
                 rows: tree.visible_rows(),
                 badges: BTreeMap::new(),
-                denied: BTreeSet::new(),
                 touches: BTreeMap::new(),
                 feed: VecDeque::new(),
                 repo: RepoView::new(branch, HashMap::new()),
@@ -1063,11 +1013,6 @@ mod tests {
             self
         }
 
-        fn denied(mut self, path: &str) -> Self {
-            self.denied.insert(at(path));
-            self
-        }
-
         /// The scene once `records` have folded into its session.
         fn after(mut self, records: &[Activity]) -> Self {
             let mut store = Store::default();
@@ -1104,13 +1049,11 @@ mod tests {
                 marks: &self.marks,
                 repo: Some(&self.repo),
                 badges: Some(&self.badges),
-                denied: self.denied.iter().map(PathBuf::as_path).collect(),
                 turn_start: Some(TURN_START),
                 columns: vec![ColumnChoice::Git],
                 says_age: true,
                 long_file_lines: None,
                 guards: Some(&self.guards),
-                flash: Vec::new(),
                 touches: Some(ShownTouches {
                     rows: &self.touches,
                     feed: &self.feed,
@@ -1630,58 +1573,6 @@ mod tests {
             );
             assert_eq!(drawn.colour("src/auth/mod.rs", "#"), Color::DarkGray);
         }
-    }
-
-    #[test]
-    fn a_denied_file_says_so_with_or_without_a_lock() {
-        let denied = Scene::new().denied("src/auth/mod.rs");
-        let locked = Scene::new()
-            .guarded("src/auth/mod.rs")
-            .denied("src/auth/mod.rs");
-        for (scene, text) in [
-            (denied, "  . mod.rs    denied"),
-            (locked, "  . mod.rs  denied #"),
-        ] {
-            let drawn = scene.draw(20, |view| view);
-
-            assert_eq!(drawn.text("src/auth/mod.rs"), text);
-            let end = text.rsplit(' ').next().unwrap();
-            assert_eq!(drawn.colour("src/auth/mod.rs", end), Color::Red);
-        }
-    }
-
-    #[test]
-    fn a_denied_edit_flashes_red_behind_a_lock_where_a_guard_stopped_it() {
-        let guarded = Scene::new().guarded("LICENSE").denied("LICENSE");
-        let refused = Scene::new();
-        for (scene, text) in [(guarded, "# LICENSE"), (refused, ". LICENSE")] {
-            let license = at("LICENSE");
-
-            let drawn = scene.draw(34, |view| TreeView {
-                flash: vec![(license.as_path(), Duration::from_millis(690))],
-                ..view
-            });
-
-            assert_eq!(drawn.text("LICENSE"), text);
-            let struck = Modifier::BOLD | Modifier::REVERSED;
-            assert_eq!(drawn.look("LICENSE", &text[..1]).0, Color::Red);
-            assert_eq!(drawn.look("LICENSE", "LICENSE"), (Color::Red, struck));
-        }
-    }
-
-    #[test]
-    fn a_closed_folder_flashes_for_a_denied_edit_inside_it() {
-        let scene = Scene::new();
-        let inside = at("docs/guide.md");
-
-        let drawn = scene.draw(34, |view| TreeView {
-            flash: vec![(inside.as_path(), Duration::from_millis(300))],
-            ..view
-        });
-
-        assert_eq!(drawn.text("docs"), "+ docs");
-        assert_eq!(drawn.cells("docs")[0].fg, Color::Red);
-        assert_eq!(drawn.cells("src")[0].fg, theme::FOLDER);
     }
 
     #[test]
@@ -2496,7 +2387,6 @@ mod tests {
             newer(NOW_MS + 700, Phase::Started),
             newer(NOW_MS + 900, Phase::Succeeded),
         ];
-        let is_denied = [true, false];
         let calls = [
             short_call("LICENSE", ActivityKind::Read, Phase::Succeeded).to_vec(),
             vec![started("LICENSE", ActivityKind::Write)],
@@ -2507,19 +2397,13 @@ mod tests {
             two_at_once,
         ];
 
-        let denied = at("LICENSE");
         for (shades, text, background) in [dark, light] {
             for records in &calls {
                 let scene = Scene::new().after(records);
                 let row = scene.index("LICENSE");
-                for (ground, is_denied) in
-                    [Ground::Plain, Ground::Hover, Ground::Band, Ground::Open]
-                        .into_iter()
-                        .flat_map(|ground| is_denied.map(|is_denied| (ground, is_denied)))
-                {
+                for ground in [Ground::Plain, Ground::Hover, Ground::Band, Ground::Open] {
                     let has_cursor = matches!(ground, Ground::Band | Ground::Open);
                     for ms in (0..2_600).step_by(33) {
-                        let is_flashing = is_denied && ms < 700;
                         let drawn = scene.draw(34, |view| TreeView {
                             now: after_ms(ms),
                             hovered: (ground == Ground::Hover).then_some(row),
@@ -2529,10 +2413,6 @@ mod tests {
                             } else {
                                 CursorState::Keys
                             },
-                            flash: is_flashing
-                                .then_some((denied.as_path(), Duration::from_millis(ms)))
-                                .into_iter()
-                                .collect(),
                             shades,
                             ..view
                         });
@@ -2617,36 +2497,16 @@ mod tests {
     }
 
     #[test]
-    fn a_denied_call_is_dark_once_its_flash_is_over() {
+    fn a_denied_calls_row_stays_dark() {
         let denied = Scene::new().after(&short_call("LICENSE", ActivityKind::Write, Phase::Denied));
 
-        let row = lit_after(&denied, 800);
-
-        assert_eq!(
-            row.cells("LICENSE"),
-            lit_after(&Scene::new(), 800).cells("LICENSE")
-        );
-    }
-
-    #[test]
-    fn a_flash_holds_still_with_the_shimmer_off() {
-        let scene = Scene::new();
-        let denied = at("LICENSE");
-        let flashing = |ms, shimmers| {
-            scene.draw(34, |view| TreeView {
-                flash: vec![(denied.as_path(), Duration::from_millis(ms))],
-                shades: van_helsing_shades(),
-                shimmers,
-                ..view
-            })
-        };
-
-        let (early, late) = (flashing(0, false), flashing(690, false));
-        assert_eq!(early.cells("LICENSE"), late.cells("LICENSE"));
-        assert_ne!(
-            flashing(100, true).cells("LICENSE"),
-            flashing(400, true).cells("LICENSE")
-        );
+        for ms in [100, 400, 800] {
+            assert_eq!(
+                lit_after(&denied, ms).cells("LICENSE"),
+                lit_after(&Scene::new(), ms).cells("LICENSE"),
+                "{ms}"
+            );
+        }
     }
 
     #[test]
@@ -2719,13 +2579,10 @@ mod tests {
     #[test]
     fn nothing_panics_at_any_size() {
         let scene = marked(
-            busy()
-                .after(&[started("src/main.rs", ActivityKind::Write)])
-                .denied("Cargo.lock"),
+            busy().after(&[started("src/main.rs", ActivityKind::Write)]),
             "vjjV",
         );
         let matcher = literal("s");
-        let denied = at("src/auth/mod.rs");
 
         for width in 0..=60 {
             for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
@@ -2735,7 +2592,6 @@ mod tests {
                     cursor: scene.index("src/main.rs"),
                     hovered: Some(0),
                     matcher: Some(&matcher),
-                    flash: vec![(denied.as_path(), Duration::from_millis(500))],
                     columns: vec![
                         ColumnChoice::Git,
                         ColumnChoice::Size,

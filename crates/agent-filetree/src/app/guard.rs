@@ -1,15 +1,12 @@
 //! Guarding the marked paths, or the cursor row's, from agent edits.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
 
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::Action;
-use agent_filetree::theme::shimmer::FLASH;
-use agent_filetree_core::{Activity, GuardPath, Phase};
+use agent_filetree_core::GuardPath;
 
-use super::corner::is_guard_denial;
 use super::{App, Flow, Notice};
 
 pub(super) const TOGGLE_GUARD: Action = Action {
@@ -56,70 +53,9 @@ impl App {
         }));
     }
 
-    /// The rows denied edits flash at `now`, each with how long ago its edit was denied.
-    pub fn flashed(&self, now: SystemTime) -> Vec<(&Path, Duration)> {
-        self.flash
-            .iter()
-            .filter_map(|(path, until)| {
-                let left = until
-                    .duration_since(now)
-                    .ok()
-                    .filter(|left| !left.is_zero())?;
-                Some((path.as_path(), FLASH.saturating_sub(left)))
-            })
-            .collect()
-    }
-
-    /// Flashes, for `FLASH` after each denial, the nearest loaded or shown ghost row of every
-    /// denied path under the root, skipping hidden names, so an old Backfilled denial ends before
-    /// it is drawn. Flashes that had ended by the batch's newest denial are dropped.
-    pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
-        let denied: Vec<&Activity> = batch.iter().filter(|a| a.phase == Phase::Denied).collect();
-        let Some(newest_ms) = denied.iter().map(|a| a.at).max() else {
-            return;
-        };
-
-        let newest_denial = UNIX_EPOCH + Duration::from_millis(newest_ms);
-        self.flash.retain(|(_, until)| *until > newest_denial);
-
-        let tree = &self.tree;
-        let shown = &self.rows;
-        let is_row = |p: &Path| {
-            !tree.hides(p)
-                && (tree.find(p).is_some() || shown.iter().any(|r| r.ghost && tree.path(r.id) == p))
-        };
-        let denied_rows = denied.iter().flat_map(|a| {
-            a.paths.iter().filter_map(move |path| {
-                let row = path.ancestors().find(|p| is_row(p))?;
-                Some((row.to_path_buf(), ends(a.at)))
-            })
-        });
-        self.flash.extend(denied_rows);
-    }
-
     /// The root's guards; `None` until opened or when they could not be.
     pub fn guards(&self) -> Option<&Guards> {
         self.guards.as_ref().ok()
-    }
-
-    /// The files whose edits a guard denied in the shown family's newest turn, by absolute path,
-    /// less those the agent has changed since.
-    pub fn denied_files(&self) -> BTreeSet<&Path> {
-        let Some(family) = self.shown_family() else {
-            return BTreeSet::new();
-        };
-
-        let turn_start = family.turn_start();
-        let changed_at = |path: &Path| family.badges.get(path).and_then(|file| file.changed_at);
-        family
-            .feed
-            .iter()
-            .filter(|line| turn_start.is_none_or(|start| line.at > start))
-            .filter(|line| is_guard_denial(&line.outcome))
-            .flat_map(|line| line.paths.iter().map(|path| (path.as_path(), line.at)))
-            .filter(|&(path, denied_at)| changed_at(path).is_none_or(|at| at < denied_at))
-            .map(|(path, _)| path)
-            .collect()
     }
 
     fn toggle_guard(&mut self) {
@@ -148,23 +84,13 @@ impl App {
     }
 }
 
-/// When a flash for a denial at `at` milliseconds ends.
-fn ends(at: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_millis(at) + FLASH
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
-    use agent_filetree::follow::Followed;
-    use agent_filetree::tree::{SortOrder, Tree};
+    use std::path::Path;
 
     use super::*;
-    use crate::app::outside::tests::{app_in, edit, fold};
-    use crate::app::tests::{app, app_with_tree, feed};
-    use crate::app::{AppEvent, flow_for_event};
-    use crate::test_fs::{self, MemFs, ROOT};
+    use crate::app::tests::{app, feed};
+    use crate::test_fs::{self, ROOT};
 
     fn guard_path(path: &str) -> GuardPath {
         GuardPath::try_from(path.to_owned()).unwrap()
@@ -187,103 +113,6 @@ mod tests {
             assert_eq!(job.file, Path::new("/state/g.json"));
             job.entries
         })
-    }
-
-    #[test]
-    fn a_denied_edit_to_a_hidden_file_flashes_its_nearest_shown_folder() {
-        let fs = MemFs {
-            dirs: HashMap::from([
-                (
-                    "/w".into(),
-                    vec![test_fs::dir("src", 0), test_fs::file(".env", 1, 0)],
-                ),
-                ("/w/src".into(), vec![test_fs::file(".env", 1, 0)]),
-            ]),
-            ..MemFs::default()
-        };
-
-        // The root has no row to flash.
-        for (denied, flashed) in [
-            ("/w/src/.env", vec![(Path::new("/w/src"), Duration::ZERO)]),
-            ("/w/.env", vec![]),
-        ] {
-            let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
-            let mut app = app_with_tree(tree);
-            feed(&mut app, "jlH", &fs);
-            let denied_edit = Activity {
-                at: test_fs::NOW_MS,
-                ..edit("1", denied, Phase::Denied)
-            };
-
-            fold(&mut app, denied_edit, &fs);
-
-            assert_eq!(app.flashed(test_fs::now()), flashed, "{denied}");
-        }
-    }
-
-    /// An app without a guard list that showed `ses_a` after an edit of README.md was denied at
-    /// 100, for `reason`.
-    fn app_after_a_denial(reason: &str, fs: &MemFs) -> App {
-        let mut app = app_in(ROOT, fs);
-        let denied = Activity {
-            at: 100,
-            reason: Some(reason.into()),
-            ..edit("1", readme(), Phase::Denied)
-        };
-        fold(&mut app, denied, fs);
-        app
-    }
-
-    fn readme() -> PathBuf {
-        Path::new(ROOT).join("README.md")
-    }
-
-    const GUARDED: &str = "agent-filetree: README.md is guarded; ask the user before changing it";
-
-    #[test]
-    fn a_guards_denial_stays_on_its_file_until_the_next_turn() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app_after_a_denial(GUARDED, &fs);
-        let mut denied = vec![app.denied_files().len()];
-
-        let ends = Followed::TurnEnds {
-            root: "ses_a".into(),
-            ats: vec![200],
-        };
-        flow_for_event(&mut app, AppEvent::Followed(ends), &fs);
-        denied.push(app.denied_files().len());
-        let next = Activity {
-            at: 300,
-            ..edit("2", Path::new(ROOT).join("modified.rs"), Phase::Succeeded)
-        };
-        fold(&mut app, next, &fs);
-        denied.push(app.denied_files().len());
-
-        assert_eq!(denied, [1, 1, 0]);
-    }
-
-    #[test]
-    fn the_users_refusal_of_an_edit_denies_no_file() {
-        let fs = test_fs::fixture_fs();
-
-        let app = app_after_a_denial("The user doesn't want to proceed", &fs);
-
-        assert_eq!(app.denied_files(), BTreeSet::new());
-    }
-
-    #[test]
-    fn a_file_the_agent_changes_after_a_denial_is_not_denied() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app_after_a_denial(GUARDED, &fs);
-        assert_eq!(app.denied_files(), BTreeSet::from([readme().as_path()]));
-
-        let landed = Activity {
-            at: 150,
-            ..edit("2", readme(), Phase::Succeeded)
-        };
-        fold(&mut app, landed, &fs);
-
-        assert_eq!(app.denied_files(), BTreeSet::new());
     }
 
     #[test]

@@ -1649,20 +1649,17 @@ fn replayed(
 }
 
 #[test]
-fn an_opencode_turns_edit_and_denial_lose_their_colour_at_the_next_turns_first_call() {
+fn an_opencode_turns_edit_loses_its_colour_at_the_next_turns_first_call() {
     const SESSION: &str = "ses_db328cbb8ffe3kPUAr32xnJO0p";
     const PLAIN: &str = "39";
     const YELLOW: &str = "38;5;3";
     let state = tempfile::tempdir().unwrap();
     let project = state.path().canonicalize().unwrap().join("project");
     let directory = project.to_str().unwrap();
-    for file in ["src/a.ts", "secret/new.txt", "note.txt"] {
+    for file in ["src/a.ts", "note.txt"] {
         fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
         fs::write(project.join(file), "x\n").unwrap();
     }
-    let guard_file = agent_filetree::guards::guard_file(state.path(), directory);
-    fs::create_dir_all(guard_file.parent().unwrap()).unwrap();
-    fs::write(&guard_file, r#"{"version":1,"paths":["secret"]}"#).unwrap();
     let paths = channel_paths(&state.path().join("agent-filetree"), "test-pane").unwrap();
     let reporter = FakeReporter::bind(&paths.socket);
     reporter.publish(
@@ -1700,8 +1697,6 @@ fn an_opencode_turns_edit_and_denial_lose_their_colour_at_the_next_turns_first_c
     }
     companion.press(b"zR");
     companion.wait_for_colour("a.ts", YELLOW);
-    companion.wait_for("denied");
-    let (row, column) = cursor_before(&companion.text(), "denied");
 
     let next_turn = replayed(
         include_str!("../../../../tests/fixtures/opencode/tool-turn.sse"),
@@ -1713,7 +1708,6 @@ fn an_opencode_turns_edit_and_denial_lose_their_colour_at_the_next_turns_first_c
         server.push(event);
     }
     companion.wait_for_colour("a.ts", PLAIN);
-    companion.wait_for(&format!("\x1b[{row};{column}H{:6}", ""));
 }
 
 /// Writes `test-pane`'s state file under `state`, naming a Claude Code `session` in `directory`.

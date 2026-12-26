@@ -258,8 +258,8 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges, shimmer and denied edits, the root's
-/// guard locks, and the open peek.
+/// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks,
+/// and the open peek.
 fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
     let badges = app.shown_badges();
@@ -281,13 +281,11 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),
-            denied: app.denied_files(),
             turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
             says_age: app.allows(ColumnChoice::Modified),
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
-            flash: app.flashed(now),
             touches: app.shown_touches(),
             shimmers: app.is_shimmer_on(),
             cascades: app.cascades(),
