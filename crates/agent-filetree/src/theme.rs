@@ -1097,6 +1097,17 @@ pub fn glided(age: Duration) -> u64 {
     ease_out(age, GLIDES)
 }
 
+/// How long what a fast scroll has yet to show takes to shrink to about a third. The view rests
+/// about twice that after the wheel does.
+const COASTS: Duration = Duration::from_millis(90);
+
+/// How many of `rows` still to go are left `age` later. The more there are, the more go, so a wheel
+/// that keeps turning keeps the view at one speed.
+#[must_use]
+pub fn coasted(rows: f64, age: Duration) -> f64 {
+    rows * (-age.div_duration_f64(COASTS)).exp()
+}
+
 /// How long, at most, after the first row of a tree on a new root the last starts to come up.
 const ROWS_SPREAD: Duration = Duration::from_millis(200);
 

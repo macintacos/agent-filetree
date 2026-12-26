@@ -218,8 +218,9 @@ pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How long after the rows or the feed's lines moved under the pointer a press still goes to the
 /// one that was there: too short a time to have seen the change and aimed again.
 const SHIFT_GRACE: Duration = Duration::from_millis(200);
-/// How many rows one turn of the wheel scrolls.
-const WHEEL_ROWS: usize = 3;
+/// How many rows one turn of the wheel scrolls. Rex sends a turn for each row a trackpad or a finger
+/// crosses, so what is under it stays there.
+const WHEEL_ROWS: usize = 1;
 /// How long the header counts as hovered after the last mouse event: its toggles cover the branch,
 /// and a pointer that leaves the pane says nothing.
 const HOVER_FOR: Duration = Duration::from_secs(3);
@@ -643,7 +644,7 @@ impl App {
     }
 
     /// Takes the row or the feed line under the pointer as the one it means to be on.
-    fn rest_pointer(&mut self) {
+    pub(super) fn rest_pointer(&mut self) {
         self.mouse.rested_on = self.shown_under_pointer();
     }
 
@@ -1074,7 +1075,7 @@ impl App {
             return Flow::Continue;
         };
 
-        let flow = self.scroll(scrolled, direction, WHEEL_ROWS);
+        let flow = self.scroll(scrolled, direction);
         if scrolled == Scrolled::Feed {
             self.move_pointer(Some(at));
         }
@@ -1096,22 +1097,30 @@ impl App {
         self.mouse.region_at(at).map(Scrolled::Region)
     }
 
-    /// Scrolls `scrolled` by `rows`.
-    pub(super) fn scroll(&mut self, scrolled: Scrolled, direction: Direction, rows: usize) -> Flow {
+    /// Scrolls `scrolled` by `WHEEL_ROWS`.
+    pub(super) fn scroll(&mut self, scrolled: Scrolled, direction: Direction) -> Flow {
         let region = match scrolled {
-            Scrolled::List => return self.wheel_list(direction, rows),
-            Scrolled::Feed => return self.wheel_feed(direction, rows),
+            Scrolled::List => return self.wheel_list(direction, WHEEL_ROWS),
+            Scrolled::Feed => return self.wheel_feed(direction, WHEEL_ROWS),
             Scrolled::Region(region) => region,
         };
         self.give_to_user();
         match region {
             Region::Tree => {
-                let lines = self.tree_lines();
-                self.view.wheel(direction, rows, lines);
+                let (lines, before) = (self.tree_lines(), self.offset());
+                self.view.wheel(direction, WHEEL_ROWS, lines);
+                self.glide.tree.turn(before, self.view.offset());
             }
             Region::Page => {
+                let is_by_finger = self.is_by_finger();
                 let (view, len) = self.page_view();
-                view.scroll(direction, rows, len);
+                let before = view.offset();
+                view.scroll(direction, WHEEL_ROWS, len);
+                let after = view.offset();
+                // What a finger is on stays under it.
+                if !is_by_finger {
+                    self.glide.page.turn(before, after);
+                }
             }
         }
         self.rest_pointer();
@@ -1847,13 +1856,13 @@ pub(crate) mod tests {
             wheel_at(&mut app, (45, 2), MouseEventKind::ScrollDown),
             Flow::Redraw
         );
-        assert_eq!((app.page_offset(), app.offset()), (3, 3));
+        assert_eq!((app.page_offset(), app.offset()), (1, 3));
 
         assert_eq!(
             wheel_at(&mut app, (2, 2), MouseEventKind::ScrollUp),
             Flow::Redraw
         );
-        assert_eq!((app.page_offset(), app.offset()), (3, 0));
+        assert_eq!((app.page_offset(), app.offset()), (1, 2));
     }
 
     #[test]
@@ -1863,7 +1872,7 @@ pub(crate) mod tests {
         send(&mut app, MouseEventKind::ScrollDown, (2, 2), 0);
         app.set_viewport(5);
 
-        assert_eq!((app.cursor(), app.offset()), (0, 3));
+        assert_eq!((app.cursor(), app.offset()), (0, 1));
     }
 
     #[test]
@@ -1985,7 +1994,7 @@ pub(crate) mod tests {
         app.note_shift(after(20));
         draw_rows(&mut app);
 
-        assert_eq!(app.hovered_row(), Some(6));
+        assert_eq!(app.hovered_row(), Some(4));
     }
 
     #[test]

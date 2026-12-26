@@ -822,7 +822,7 @@ pub(crate) mod tests {
         };
 
         assert_eq!(turn_wheel(&mut app), Flow::Redraw);
-        assert_eq!(app.page_offset(), 3);
+        assert_eq!(app.page_offset(), 1);
 
         press(&mut app, "<Esc>");
         render_pane(&mut app, 100, 16);

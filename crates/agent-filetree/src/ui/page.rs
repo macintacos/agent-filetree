@@ -356,7 +356,7 @@ fn draw_rows(
         .iter()
         .cloned()
         .enumerate()
-        .skip(app.page_offset())
+        .skip(app.drawn_page_offset())
         .take(usize::from(body.height))
         .collect();
     let shows_cursor = app.is_page_open() && app.is_page_cursor_shown() && app.menu().is_none();

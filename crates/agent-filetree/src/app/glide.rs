@@ -1,5 +1,8 @@
-//! The tree's scroll and its cursor gliding to where a jump sent them.
+//! The tree's scroll and its cursor gliding to where a jump sent them, and the tree or a page
+//! slowing to where the wheel sent it.
 
+use std::num::NonZeroUsize;
+use std::ops::Add;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::theme::{self, GLIDES};
@@ -9,7 +12,8 @@ use super::App;
 use super::frame_clock::FrameClock;
 use super::row_lines::RowLines;
 
-/// How far into a glide its first frame is, so that a jump shows as soon as it is made.
+/// How far into its way the first frame is, so that a jump or a turn of the wheel shows as soon as
+/// it is made.
 const HEAD_START: Duration = Duration::from_millis(16);
 
 /// The motion from what the last frame showed to where the view rests.
@@ -22,6 +26,58 @@ pub(super) struct Glide {
     clock: FrameClock,
     /// How far from its rest the frame being drawn shows it.
     to_go: Distance,
+    /// The wheel's part of that.
+    pub(super) tree: Coast,
+    pub(super) page: Coast,
+}
+
+/// A view's way to where the wheel has scrolled it.
+#[derive(Debug, Default)]
+pub(super) struct Coast {
+    /// How many rows below its rest the last frame drew the view, or above it when negative.
+    to_go: f64,
+    /// How many rows the wheel has scrolled it up since that frame, or down when negative.
+    turned: i32,
+    /// The first row the wheel left it on.
+    rest: usize,
+    drawn_at: Option<SystemTime>,
+}
+
+impl Coast {
+    /// Adds a turn of the wheel that took the view's first row from `from` to `to`.
+    pub(super) fn turn(&mut self, from: usize, to: usize) {
+        let turned = from.cast_signed() - to.cast_signed();
+        self.turned += i32::try_from(turned).unwrap_or(0);
+        self.rest = to;
+    }
+
+    /// Works out how far from `offset`, the first row it rests on, the frame at `now` draws a view
+    /// `height` rows tall, a screen at most. Whatever else has moved it since the wheel did shows
+    /// at once.
+    fn advance(&mut self, offset: usize, height: NonZeroUsize, now: SystemTime) {
+        if offset != self.rest {
+            *self = Self::default();
+            return;
+        }
+
+        let since = self.drawn_at.and_then(|at| now.duration_since(at).ok());
+        let left = since.map_or(0.0, |since| theme::coasted(self.to_go, since));
+        let turned = theme::coasted(f64::from(self.turned), HEAD_START);
+        let screen = u32::try_from(height.get()).map_or(f64::MAX, f64::from);
+        self.to_go = (left + turned).clamp(-screen, screen);
+        self.turned = 0;
+        self.drawn_at = Some(now);
+    }
+
+    /// `to_go` in whole rows.
+    fn rows(&self) -> isize {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a part of a row can't be drawn"
+        )]
+        let rows = self.to_go as isize;
+        rows
+    }
 }
 
 /// The rows a view rests on, by node, because rows can come and go above them.
@@ -59,6 +115,17 @@ impl Distance {
     }
 }
 
+impl Add for Distance {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            scroll: self.scroll + other.scroll,
+            cursor: self.cursor + other.cursor,
+        }
+    }
+}
+
 impl Glide {
     fn to_go_at(&self, now: SystemTime) -> Distance {
         self.clock
@@ -71,9 +138,10 @@ impl Glide {
 
 impl App {
     /// Works out how far from its rest the frame at `now` draws the tree, setting out anew when a
-    /// jump has moved it since the last frame.
+    /// jump has moved it since the last frame, and how far from its own it draws the page.
     pub(super) fn glide(&mut self, now: SystemTime) {
-        let to_go = self.glide.to_go_at(now);
+        let coasted = self.glide.tree.rows();
+        let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
             let mut clock = FrameClock::default();
@@ -83,15 +151,49 @@ impl App {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
             };
+            self.glide.tree = Coast::default();
         }
 
-        self.glide.to_go = self.glide.to_go_at(now);
+        if self.is_shimmer_on() {
+            let (offset, height) = (self.offset(), self.view.height());
+            self.glide.tree.advance(offset, height, now);
+            let page = self.shown_page_view();
+            let (offset, height) = (page.offset(), page.height());
+            self.glide.page.advance(offset, height, now);
+        } else {
+            self.glide.tree = Coast::default();
+            self.glide.page = Coast::default();
+        }
+        self.glide.to_go = self.glide.to_go_at(now) + self.tree_coast();
         self.glide.rest = self.rest();
+
+        // The user's own hand brings these rows under the pointer, so they light up there.
+        if self.glide.tree.rows() != coasted {
+            self.rest_pointer();
+        }
     }
 
-    /// Whether the last frame drew the tree short of its rest, which is what arms the glide tick.
+    /// How far from its rest the wheel has the frame being drawn show the tree, whose cursor stays
+    /// on its row.
+    fn tree_coast(&self) -> Distance {
+        let scroll = self.glide.tree.rows();
+
+        Distance {
+            scroll,
+            cursor: -scroll,
+        }
+    }
+
+    /// Whether the last frame drew the tree or the page short of its rest, which is what arms the
+    /// glide tick.
     pub fn is_gliding(&self) -> bool {
-        self.glide.to_go != Distance::default()
+        self.glide.to_go != Distance::default() || self.glide.page.rows() != 0
+    }
+
+    /// The first row the frame being drawn shows of the page.
+    pub fn drawn_page_offset(&self) -> usize {
+        self.page_offset()
+            .saturating_add_signed(self.glide.page.rows())
     }
 
     /// Whether something has moved the view since the last frame in a way that glides.
@@ -193,6 +295,7 @@ fn line_on_screen(lines: RowLines, row: usize, offset: usize) -> usize {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use agent_filetree::rex::Device;
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree::watch::Changes;
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
@@ -201,7 +304,7 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::mouse::tests::click_at;
+    use crate::app::mouse::tests::{app_with_page_beside, click_at, wheel_at};
     use crate::app::preview::tests::done;
     use crate::app::tests::{app_with_tree, feed};
     use crate::app::touch::tests::swipe;
@@ -324,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn a_single_step_and_the_wheel_show_at_once() {
+    fn a_single_step_shows_at_once() {
         for keys in ["j", "9jj"] {
             let mut app = app();
             press(&mut app, keys);
@@ -337,14 +440,132 @@ mod tests {
             assert_eq!(app.drawn_cursor(), app.cursor(), "after {keys}j");
             assert!(!app.is_gliding(), "after {keys}j");
         }
+    }
 
+    #[test]
+    fn a_fast_scroll_slows_to_its_rest() {
         let mut app = app();
-        for _ in 0..5 {
-            wheel_down(&mut app);
-        }
+
+        turn_wheel(&mut app, 10);
+        let offsets: Vec<_> = (0..=15)
+            .map(|frame| {
+                app.glide(test_fs::now() + FRAME * frame);
+                app.drawn_offset()
+            })
+            .collect();
+
+        assert_eq!(app.offset(), 10);
+        assert!((1..5).contains(&offsets[0]), "{offsets:?}");
+        let steps: Vec<_> = offsets.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(steps.iter().all(|&step| step <= 2), "{offsets:?}");
+        assert!((7..10).contains(&offsets[8]), "{offsets:?}");
+        assert_eq!(offsets[15], 10);
+        assert!(!app.is_gliding());
+    }
+
+    #[test]
+    fn a_flick_trails_by_a_screen_at_most() {
+        let mut app = app();
+
+        turn_wheel(&mut app, 30);
         app.glide(test_fs::now());
-        assert!(app.offset() > 0);
-        assert_eq!(app.drawn_offset(), app.offset());
+
+        assert_eq!(app.drawn_offset(), 30 - HEIGHT);
+    }
+
+    #[test]
+    fn a_slow_scroll_shows_each_row_at_once() {
+        let mut app = app();
+
+        for turn in 1..=5 {
+            turn_wheel(&mut app, 1);
+            app.glide(test_fs::now() + 12 * FRAME * turn);
+
+            assert_eq!(app.drawn_offset(), app.offset(), "turn {turn}");
+            assert!(!app.is_gliding(), "turn {turn}");
+        }
+    }
+
+    #[test]
+    fn a_fast_scroll_carries_the_cursor_with_its_row() {
+        let mut app = app();
+        press(&mut app, "8j");
+        settle(&mut app);
+
+        turn_wheel(&mut app, 6);
+        app.glide(later());
+
+        assert!(app.is_gliding());
+        assert_eq!(app.drawn_cursor(), app.cursor());
+    }
+
+    #[test]
+    fn the_hover_follows_the_rows_a_fast_scroll_brings() {
+        let mut app = app();
+        draw_frame(&mut app, 12, test_fs::now());
+        mouse(&mut app, MouseEventKind::Moved, 6);
+        let line = |app: &App| app.hovered_row().map(|row| row - app.drawn_offset());
+        let before = line(&app);
+        assert!(before.is_some());
+
+        turn_wheel(&mut app, 10);
+
+        for frame in 1..=15 {
+            draw_frame(&mut app, 12, test_fs::now() + FRAME * frame);
+            assert_eq!(line(&app), before, "frame {frame}");
+        }
+        assert_eq!(app.drawn_offset(), 10);
+    }
+
+    #[test]
+    fn a_jump_during_a_fast_scroll_sets_out_from_where_the_tree_is() {
+        let mut app = app();
+        turn_wheel(&mut app, 10);
+        app.glide(test_fs::now());
+        let before = app.drawn_offset();
+
+        press(&mut app, "gg");
+        app.glide(test_fs::now());
+
+        assert!((1..=before).contains(&app.drawn_offset()), "from {before}");
+        app.glide(later());
+        assert_eq!((app.drawn_offset(), app.drawn_cursor()), (0, 0));
+    }
+
+    #[test]
+    fn a_fast_scroll_of_a_page_slows_to_its_rest_unless_a_finger_makes_it() {
+        for device in [Device::Computer, Device::Touchscreen] {
+            let mut app = app_with_page_beside();
+            app.device_found(device);
+            app.glide(test_fs::now());
+
+            for _ in 0..10 {
+                wheel_at(&mut app, (45, 2), MouseEventKind::ScrollDown);
+            }
+            app.glide(later());
+
+            let is_by_mouse = device == Device::Computer;
+            assert_eq!(app.page_offset(), 10);
+            assert_eq!(app.drawn_page_offset() < 10, is_by_mouse, "{device:?}");
+            assert_eq!(app.is_gliding(), is_by_mouse, "{device:?}");
+            app.glide(later() + 20 * FRAME);
+            assert_eq!(app.drawn_page_offset(), 10, "{device:?}");
+            assert!(!app.is_gliding(), "{device:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_in_a_page_acts_at_once_during_a_fast_scroll() {
+        let mut app = app_with_page_beside();
+        for _ in 0..10 {
+            wheel_at(&mut app, (45, 2), MouseEventKind::ScrollDown);
+        }
+        app.glide(later());
+
+        press(&mut app, "G");
+        app.glide(later() + FRAME);
+
+        assert_eq!(app.drawn_page_offset(), app.page_offset());
     }
 
     #[test]
@@ -427,10 +648,9 @@ mod tests {
     #[test]
     fn a_step_glides_back_to_a_cursor_the_wheel_left_off_screen() {
         let mut app = app();
-        for _ in 0..10 {
-            wheel_down(&mut app);
-        }
-        settle(&mut app);
+        turn_wheel(&mut app, 15);
+        app.glide(test_fs::now());
+        app.glide(test_fs::now() + 10 * GLIDES);
 
         press(&mut app, "j");
         app.glide(later());
@@ -541,15 +761,21 @@ mod tests {
         let mut app = app();
         app.sections.shimmer.enabled = false;
 
+        turn_wheel(&mut app, 10);
+        app.glide(test_fs::now());
+        assert_eq!(app.drawn_offset(), 10);
+
         press(&mut app, "G");
         app.glide(test_fs::now());
-
         assert_eq!((app.drawn_offset(), app.drawn_cursor()), (30, 39));
         assert!(!app.is_gliding());
     }
 
-    fn wheel_down(app: &mut App) {
-        mouse(app, MouseEventKind::ScrollDown, 5);
+    /// Turns the wheel down `turns` times between two frames.
+    fn turn_wheel(app: &mut App, turns: usize) {
+        for _ in 0..turns {
+            mouse(app, MouseEventKind::ScrollDown, 5);
+        }
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, row: u16) {

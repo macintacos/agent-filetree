@@ -693,7 +693,7 @@ mod tests {
         assert!(!hint(&mut app, 40).contains("crates/api/src"));
 
         mouse_at(&mut app, MouseEventKind::Moved, 4, 5);
-        for _ in 0..10 {
+        for _ in 0..30 {
             mouse_at(&mut app, MouseEventKind::ScrollDown, 4, 5);
         }
         assert_eq!(hint(&mut app, 40).trim_end(), "");

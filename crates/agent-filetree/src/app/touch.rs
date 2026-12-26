@@ -24,9 +24,6 @@ use super::{App, Flow};
 const DOUBLE_TAP: Duration = Duration::from_millis(250);
 /// How many rows show past the cursor as a finger moves it, so that the user sees what comes.
 const SWIPE_CONTEXT: usize = 3;
-/// How many rows a turn of the wheel scrolls a page, a list or the feed for a finger. Rex on a
-/// phone sends one for each row a finger crosses, so this keeps what the finger is on under it.
-const SWIPE_ROWS: usize = 1;
 
 /// What tells a finger from a mouse, and one tap from the next.
 #[derive(Debug, Default)]
@@ -190,7 +187,7 @@ impl App {
 
                 Flow::Redraw
             }
-            Some(scrolled) => pointer_flow.max(self.scroll(scrolled, direction, SWIPE_ROWS)),
+            Some(scrolled) => pointer_flow.max(self.scroll(scrolled, direction)),
             None => pointer_flow,
         }
     }
@@ -425,7 +422,7 @@ pub(crate) mod tests {
         let mut app = mouse_app();
         move_to(&mut app, (NAME, 3));
         send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert_eq!((app.cursor(), app.offset()), (0, 3));
+        assert_eq!((app.cursor(), app.offset()), (0, 1));
         draw_rows(&mut app);
 
         tap_at(&mut app, (NAME, 5), 0);
@@ -615,12 +612,12 @@ pub(crate) mod tests {
 
         move_to(&mut app, (NAME, 3));
         send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 0);
-        assert_eq!((app.cursor(), app.offset()), (0, 3));
+        assert_eq!((app.cursor(), app.offset()), (0, 1));
         draw_rows(&mut app);
         move_to(&mut app, (NAME, 5));
         click_at(&mut app, (NAME, 5), 0);
 
-        assert_eq!(app.cursor(), 7);
+        assert_eq!(app.cursor(), 5);
     }
 
     #[test]
@@ -685,6 +682,6 @@ pub(crate) mod tests {
         app.set_areas(Rect { width: 31, ..TREE }, None);
         send(&mut app, MouseEventKind::ScrollDown, (31, 3), 10);
 
-        assert_eq!(app.offset(), 3);
+        assert_eq!((app.cursor(), app.offset()), (0, 1));
     }
 }

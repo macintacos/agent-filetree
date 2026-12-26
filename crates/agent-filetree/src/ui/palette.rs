@@ -140,7 +140,7 @@ mod tests {
 
         wheel_at(&mut app, (5, 6), MouseEventKind::ScrollDown);
 
-        assert_eq!(app.offset(), 3);
+        assert_eq!(app.offset(), 1);
     }
 
     #[test]

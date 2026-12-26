@@ -480,7 +480,11 @@ impl App {
     }
 
     pub fn page_offset(&self) -> usize {
-        self.page().view.offset()
+        self.shown_page_view().offset()
+    }
+
+    pub(super) fn shown_page_view(&self) -> &View {
+        &self.page().view
     }
 
     /// The number, in its file, of the line under the page's cursor.

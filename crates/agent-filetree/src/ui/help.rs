@@ -273,7 +273,9 @@ mod tests {
         let mut app = typed("?");
         render_sized(&mut app, 34, 16);
 
-        wheel_at(&mut app, (5, 5), MouseEventKind::ScrollDown);
+        for _ in 0..3 {
+            wheel_at(&mut app, (5, 5), MouseEventKind::ScrollDown);
+        }
         render_sized(&mut app, 34, 16);
         let help = app.help().unwrap();
         assert_eq!((help.cursor(), help.offset()), (0, 3));

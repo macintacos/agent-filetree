@@ -1569,7 +1569,7 @@ pub(super) mod tests {
         advance(&mut app, now);
         assert_eq!(
             app.hovered_feed_line(),
-            Some(5),
+            Some(7),
             "the wheel lights what it brings"
         );
     }
@@ -1622,14 +1622,16 @@ pub(super) mod tests {
         };
 
         mouse(&mut app, MouseEventKind::ScrollUp, FIRST_LINE, now);
-        assert_eq!(app.feed_offset(), 1);
-        assert_eq!(next(&mut app, "a"), 1);
+        assert_eq!(app.feed_offset(), 3);
+        assert_eq!(next(&mut app, "a"), 3);
 
         mouse(&mut app, MouseEventKind::ScrollDown, RULE, now);
         assert_eq!(app.feed_offset(), 4);
         assert_eq!(next(&mut app, "b"), 4);
 
-        mouse(&mut app, MouseEventKind::ScrollDown, FIRST_LINE, now);
+        for _ in 0..2 {
+            mouse(&mut app, MouseEventKind::ScrollDown, FIRST_LINE, now);
+        }
         assert_eq!(app.feed_offset(), 6);
         assert_eq!(next(&mut app, "c"), 7);
 

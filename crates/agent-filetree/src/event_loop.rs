@@ -923,7 +923,7 @@ mod tests {
         let flow = flow_with_ready_turns(&mut app, WHEEL_TURN, &mut input);
 
         assert_eq!(flow, Flow::Redraw);
-        assert_eq!(app.offset(), 9);
+        assert_eq!(app.offset(), 3);
         let next = input.next().now_or_never().flatten();
         assert_matches!(next, Some(Ok(event)) if event == key);
     }
