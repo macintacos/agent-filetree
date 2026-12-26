@@ -1,5 +1,5 @@
 //! `agent-filetree setup`: registers the plugins with the agents, at the tag of the binary that
-//! runs it, and removes the discontinued guards plugin.
+//! runs it, and removes one that agent-filetree no longer ships.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -135,8 +135,8 @@ impl Terminal<'_> {
     }
 }
 
-/// Checks the installed binary, then registers the plugins and removes the discontinued guards
-/// plugin, asking before each change.
+/// Checks the installed binary, then registers the plugins and removes the one agent-filetree no
+/// longer ships, asking before each change.
 ///
 /// # Errors
 ///
@@ -200,7 +200,7 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
         registered |= step.is_some();
         next_steps.extend(step);
     }
-    // Each file the guards plugin leaves needs the same restart.
+    // Each config file the discontinued plugin leaves needs the same restart.
     next_steps.dedup();
     if registered {
         next_steps.push("Type /filetree to open the file tree");
