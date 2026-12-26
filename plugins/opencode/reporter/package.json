@@ -10,7 +10,7 @@
     "@opencode/plugin": "2.6.7",
     "@opentui/core": "0.9.18",
     "@opentui/solid": "0.9.18",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "solid-js": "1.9.17",
     "typescript": "7.0.2"
   }
