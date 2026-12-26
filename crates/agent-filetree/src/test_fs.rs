@@ -16,8 +16,10 @@ use ratatui::text::Line;
 use crate::app::Sections;
 
 /// Folders mapped to their listings, symlinks to their resolved target (`None` when broken), and
-/// files to their text. Unlisted folders list empty; any other path canonicalizes to itself and
-/// reads as a folder.
+/// files to their text. A path exists when it is one of these, a symlink's target, a folder above
+/// any of them, or an entry of a listing. A symlink canonicalizes to its target, and every other
+/// path to itself. A folder without a listing lists empty, and a path without text reads as a
+/// folder.
 #[derive(Debug, Default)]
 pub struct MemFs {
     pub dirs: HashMap<PathBuf, Vec<DirEntry>>,
@@ -25,20 +27,43 @@ pub struct MemFs {
     pub files: HashMap<PathBuf, String>,
 }
 
+impl MemFs {
+    /// Whether `path` exists, a broken symlink included.
+    fn holds(&self, path: &Path) -> bool {
+        let mut known_paths = self
+            .dirs
+            .keys()
+            .chain(self.files.keys())
+            .chain(self.links.keys())
+            .chain(self.links.values().flatten());
+        let is_listed = || {
+            let listing = path.parent().and_then(|dir| self.dirs.get(dir));
+            listing
+                .is_some_and(|entries| entries.iter().any(|e| Some(&*e.name) == path.file_name()))
+        };
+
+        known_paths.any(|known_path| known_path.starts_with(path)) || is_listed()
+    }
+}
+
 impl Fs for MemFs {
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        self.canonicalize(dir)?;
+
         Ok(self.dirs.get(dir).cloned().unwrap_or_default())
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         match self.links.get(path) {
             Some(Some(target)) => Ok(target.clone()),
-            Some(None) => Err(io::ErrorKind::NotFound.into()),
-            None => Ok(path.to_path_buf()),
+            None if self.holds(path) => Ok(path.to_path_buf()),
+            _ => Err(io::ErrorKind::NotFound.into()),
         }
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.canonicalize(path)?;
+
         self.files
             .get(path)
             .cloned()

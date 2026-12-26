@@ -10,7 +10,6 @@ use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, Phase};
 
 use super::hands::Next;
-use super::outside::project_of;
 use super::{App, Flow, Notice, RepoView};
 
 const FOLLOW_AGENT: Action = Action {
@@ -223,12 +222,8 @@ impl App {
 
         self.note_folds();
         let cursor = self.row_path(self.cursor());
-        // The header would otherwise lose the branch until the git read lands.
-        let branch = self
-            .repo
-            .as_ref()
-            .filter(|_| project_of(self.root(), fs) == project_of(&directory, fs))
-            .map(|repo| repo.branch.clone());
+        let old_project = self.project().to_path_buf();
+        let branch = self.repo.as_ref().map(|repo| repo.branch.clone());
 
         if !self.re_root(&directory, None, fs) {
             return false;
@@ -236,7 +231,10 @@ impl App {
         self.clear_root_views();
         // The new tree has yet to reveal the files touched lately.
         self.shimmer.revealed.clear();
-        self.repo = branch.map(|branch| RepoView::new(branch, HashMap::new()));
+        // The header would otherwise lose the branch until the git read lands.
+        self.repo = branch
+            .filter(|_| self.project() == old_project)
+            .map(|branch| RepoView::new(branch, HashMap::new()));
         self.restore_folds(cursor.as_deref(), fs);
 
         true
@@ -368,8 +366,7 @@ mod tests {
     fn a_record_shows_where_the_agent_works() {
         use Phase::{Started, Succeeded};
 
-        let mut fs = test_fs::fixture_fs();
-        fs.links.insert("/gone".into(), None);
+        let fs = test_fs::fixture_fs();
         let cd = || {
             [
                 shell("cd", Started, ROOT),
@@ -664,8 +661,7 @@ mod tests {
 
     #[test]
     fn the_branch_row_stays_within_a_worktree_and_goes_with_another_project() {
-        let mut fs = worktrees_fs();
-        fs.links.insert(under_root("crates/.git"), None);
+        let fs = worktrees_fs();
         let mut app = app_in(ROOT, &fs);
         let branch = Branch {
             head: Head::Branch("main".into()),
@@ -687,8 +683,12 @@ mod tests {
         };
         flow_for_event(&mut app, AppEvent::GitRead(read), &fs);
 
+        let branch_only = RepoView::new(branch, HashMap::new());
         move_to(&mut app, under_root("crates"), &fs);
-        assert_eq!(app.repo(), Some(&RepoView::new(branch, HashMap::new())));
+        assert_eq!(app.repo(), Some(&branch_only));
+
+        move_to(&mut app, under_root("docs"), &fs);
+        assert_eq!(app.repo(), Some(&branch_only));
 
         move_to(&mut app, "/work/other", &fs);
         assert_eq!(app.repo(), None);
@@ -890,7 +890,8 @@ mod tests {
 
     #[test]
     fn a_root_the_user_picks_stops_the_following() {
-        let fs = test_fs::fixture_fs();
+        let mut fs = test_fs::fixture_fs();
+        fs.dirs.insert("/elsewhere".into(), Vec::new());
 
         for (keys, picked) in [("-", "/work"), ("zi", "/work/other"), ("go", "/elsewhere")] {
             let mut app = app_in(ROOT, &fs);

@@ -769,8 +769,7 @@ mod tests {
 
     #[test]
     fn enter_on_an_outside_file_whose_folder_is_gone_keeps_the_tree() {
-        let mut fs = elsewhere_fs();
-        fs.links.insert("/gone".into(), None);
+        let fs = elsewhere_fs();
         let mut app = app_that_wrote(&["/gone/a.md"], &fs);
 
         feed(&mut app, "/a<CR>go<CR>", &fs);
@@ -969,8 +968,7 @@ mod tests {
 
     #[test]
     fn enter_on_a_reference_whose_folder_is_gone_keeps_the_tree() {
-        let mut fs = test_fs::fixture_fs();
-        fs.links.insert("/gone".into(), None);
+        let fs = test_fs::fixture_fs();
         let mut app = app_with_named_lines(&[("/gone/a.md", 3)], &fs);
 
         feed(&mut app, "gr<CR>", &fs);
