@@ -280,6 +280,21 @@ command." Look for:
    on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
    Look for: the branch back.
 
+## A phone
+
+Run `touch file-{01..80}.txt` in the scratch repo, so its tree is longer than the screen.
+In Rex's iPhone app, open the Mac's session, then the window with the companion.
+
+1. Put your thumb on a row and drag it slowly up the screen. Look for: that row staying
+   under your thumb, and no other row lit. Flick. Look for: the rows running on, then
+   slowing to a stop.
+2. Tap a file. Look for: its peek, and a `⋮` at its row's right end. Scroll a little. Look
+   for: the `⋮` still on that row. Tap the `⋮`. Look for: the row's menu.
+3. Close the menu, then tap a file twice, quickly. Look for: its page.
+4. Back on the Mac, press `G`, then `gg`. Look for: the rows and the cursor gliding there,
+   fast and then slower. Press `j`. Look for: the cursor moving at once. Run
+   `rm file-*.txt` in the scratch repo.
+
 ## The look and the agent's pane
 
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree

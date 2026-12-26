@@ -6,6 +6,37 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-26: A finger on a phone
+
+- **Asked:** in Rex on the phone, better "accuracy and feel of scrolling the agent
+  filetree with my thumb", and, if possible, "two-finger taps to show menus, three to open
+  the preview, etc."
+- **Measured:** what Rex's iPhone app sends for each gesture, with a guided test on the
+  maintainer's phone. It sends one turn of the wheel for each row the thumb crosses.
+  Nothing arrives for two fingers, and three fingers arrive as one tap.
+- **Won:** one row a turn for a finger, and three as before for a mouse. After a tap or a
+  finger's scroll, the cursor's row has the `⋮`, on a target six cells wide. A double tap
+  still counts when its taps land a row apart, and opens the file's page as a double click
+  does.
+- **Why:** at three rows a turn, the tree ran three times as far as the thumb, and a flick
+  went about 290 rows. Two fingers send nothing and three can't be told from one, so the
+  menu needs something to tap. A row is about 16 points high on that phone and the
+  maintainer's two taps landed a row apart. Six cells are about 48 points, close to the 44
+  that Apple asks for.
+- **Left alone:** the mouse's three rows, because what Rex sends for a Mac's wheel or
+  trackpad wasn't measured. Nothing else was built to compare.
+
+## 2026-12-26: A jump glides
+
+- **Asked:** "smooth animations" to "scroll the view and also to move the current
+  selection".
+- **Won:** a jump of more than a row draws the view and the cursor on their way for 150
+  ms, fast and then slower. Scrolling and a single step of `j` or `k` show at once.
+  Nothing else was built to compare.
+- **Why:** the glide says where a jump went. A scroll is already moved by the finger, and
+  a step is pressed over and over, so gliding either would only make it late. A key
+  pressed during a glide acts at once, because only the drawing glides.
+
 ## 2026-12-25: Saying where the tree went
 
 - **Asked:** when the tree "moves into a sub-directory to help with following the agent",

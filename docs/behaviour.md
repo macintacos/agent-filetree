@@ -235,8 +235,9 @@ footer says, and forgets the folders that activity opened so far.
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
 pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
-closes the menu. The menu lists what else you can do there, each with its key: open or
-close, edit, show a file across the whole window, Quick Look on macOS, give it to the
+closes the menu. After a tap or a finger's scroll the `⋮` is on the cursor's row, because
+a finger rests on none. The menu lists what else you can do there, each with its key: open
+or close, edit, show a file across the whole window, Quick Look on macOS, give it to the
 agent, name it in the prompt, copy its path, or open a shell there. While rows are marked,
 the three that take marks say how many they act on.
 
@@ -248,7 +249,8 @@ until the menu closes.
 The row's facts, such as its line counts, move two cells left to make room for the `⋮`.
 Where the name needs that room, the facts go first, then two more cells from the name's
 middle, never from its end. While a menu it opened is up, the footer says
-`right-click or m opens it`, until you have opened one either way.
+`right-click or m opens it`, until you have opened one either way. A tap on the `⋮`
+doesn't bring up that hint.
 
 On [a page](#the-page), `m` opens the menu under the page's header, for its file, and the
 first item closes the page. Closing the menu leaves you on the same line.
@@ -847,6 +849,11 @@ does.
   - From another machine, it takes a focus within 10 seconds of the pointer moving over
     the pane for a click, even when a key gave it. A click only focuses the pane once the
     pointer has rested for longer, or when it hasn't moved since the pane lost the focus.
+  - After a tap or a finger's scroll, it never takes a focus for a click, because the next
+    tap can land anywhere.
+- In a terminal that doesn't report the pointer's moves, the wheel scrolls one row a turn,
+  because the companion takes the mouse there for a finger. It tells the two apart by the
+  move that a mouse reports before each press or turn of the wheel.
 - A peek's last row turns bold under the pointer, to say a click opens the page. The line
   above the feed brightens, to say it can be dragged.
 - Over a peek, the wheel scrolls the tree. In the tree the cursor stays on its row, even

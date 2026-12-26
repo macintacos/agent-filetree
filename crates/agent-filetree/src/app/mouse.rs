@@ -80,6 +80,43 @@ impl Target {
     }
 }
 
+/// What a press or a turn of the wheel came from. A mouse reports reaching a cell before it does
+/// anything there. A finger reports neither its moves nor its leaving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Pointing {
+    #[default]
+    Mouse,
+    Finger,
+}
+
+impl Pointing {
+    /// How many rows one turn of the wheel scrolls. Rex on a phone sends one turn for each row a
+    /// finger crosses, so one row keeps what the finger is on under it.
+    const fn wheel_rows(self) -> usize {
+        match self {
+            Pointing::Mouse => 3,
+            Pointing::Finger => 1,
+        }
+    }
+
+    /// How many of a row's last cells press its menu's button. For a mouse that is a fact's last
+    /// one too, because a lone glyph is hard to hit. A fingertip covers about six on a phone.
+    const fn menu_button_cells(self) -> u16 {
+        match self {
+            Pointing::Mouse => 3,
+            Pointing::Finger => 6,
+        }
+    }
+
+    /// How many rows apart the two clicks of a pair can land.
+    const fn pair_slack(self) -> u16 {
+        match self {
+            Pointing::Mouse => 0,
+            Pointing::Finger => 1,
+        }
+    }
+}
+
 /// What clicks, the wheel and hovering need from earlier frames and mouse events.
 #[derive(Debug, Default)]
 pub(super) struct Mouse {
@@ -96,6 +133,10 @@ pub(super) struct Mouse {
     pointer: Option<Position>,
     /// When the last mouse event came.
     moved_at: Option<SystemTime>,
+    /// The cell the last move or drag reported.
+    reached: Option<Position>,
+    /// What the last press, turn of the wheel or move came from.
+    pointing: Pointing,
     /// The last mouse event, whatever has moved under it since.
     seen: Option<Seen>,
     /// This machine's mouse as the input being handled came.
@@ -162,6 +203,14 @@ struct LastClick {
     at: SystemTime,
 }
 
+impl LastClick {
+    /// Whether a click at `now` comes soon enough to pair with it.
+    fn can_pair(&self, now: SystemTime) -> bool {
+        now.duration_since(self.at)
+            .is_ok_and(|gap| gap <= DOUBLE_CLICK)
+    }
+}
+
 /// A clicked control, whose click can take it away and leave something else in its cells.
 #[derive(Debug)]
 struct Spent {
@@ -171,6 +220,19 @@ struct Spent {
 }
 
 impl Mouse {
+    /// Tells a finger from a mouse as an event of `kind` comes at `at`.
+    fn note_pointing(&mut self, kind: MouseEventKind, at: Position) {
+        match kind {
+            MouseEventKind::Moved | MouseEventKind::Drag(_) => {
+                self.reached = Some(at);
+                self.pointing = Pointing::Mouse;
+            }
+            MouseEventKind::Up(_) => {}
+            _ if self.reached == Some(at) => self.pointing = Pointing::Mouse,
+            _ => self.pointing = Pointing::Finger,
+        }
+    }
+
     /// The cell of text that `at` counts as: a margin belongs to the row beside it.
     fn text_cell(&self, at: Position) -> Position {
         [self.tree, self.text]
@@ -213,8 +275,6 @@ pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How long after the rows or the feed's lines moved under the pointer a press still goes to the
 /// one that was there: too short a time to have seen the change and aimed again.
 const SHIFT_GRACE: Duration = Duration::from_millis(200);
-/// How many rows one turn of the wheel scrolls.
-const WHEEL_ROWS: usize = 3;
 /// How long the header counts as hovered after the last mouse event: its toggles cover the branch,
 /// and a pointer that leaves the pane says nothing.
 const HOVER_FOR: Duration = Duration::from_secs(3);
@@ -233,7 +293,8 @@ const AIM_FOR: Duration = Duration::from_secs(10);
 /// list, or else the region under the pointer. A right press opens the menu for its row. A click, a
 /// drag or the menu on the tree, and a click on the feed, close the search prompt and keep its
 /// query. Anything else, and everything on the header, the tree and the feed while a palette is
-/// open, is ignored. A press or a wheel turn also clears the notice.
+/// open, is ignored. A press or a wheel turn also clears the notice. A finger's tap comes as a
+/// click, and its scroll as turns of the wheel.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = app.mouse.text_cell(Position::new(event.column, event.row));
     app.mouse.moved_at = Some(now);
@@ -243,6 +304,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         host: app.mouse.host.filter(|host| host.used <= INPUT_LAG),
         is_before_focus_loss: false,
     });
+    app.mouse.note_pointing(event.kind, at);
 
     match event.kind {
         MouseEventKind::Moved => {
@@ -328,11 +390,12 @@ impl App {
             }
         }
 
-        if let Some(row) = self.hovered_row()
+        if let Some(row) = self.menu_button_row()
             && let Some(line) = lines.line_of(row).checked_sub(self.offset())
             && let Some(area) = tree.rows().nth(line)
         {
-            self.place_target(menu_button_target(area), Target::MenuButton(row));
+            let button = menu_button_target(area, self.mouse.pointing.menu_button_cells());
+            self.place_target(button, Target::MenuButton(row));
         }
     }
 
@@ -428,6 +491,22 @@ impl App {
         self.hovered()?.0.row()
     }
 
+    /// The index of the row whose menu a button opens, if any: the one under the pointer, or after
+    /// a finger, which rests on none, the cursor's.
+    pub(super) fn menu_button_row(&self) -> Option<usize> {
+        let cursor = || {
+            let is_offered = self.is_by_finger() && !self.is_palette_open();
+            (is_offered && !self.rows.is_empty()).then(|| self.cursor())
+        };
+
+        self.hovered_row().or_else(cursor)
+    }
+
+    /// Whether the last press, turn of the wheel or move was a finger's.
+    pub(super) fn is_by_finger(&self) -> bool {
+        self.mouse.pointing == Pointing::Finger
+    }
+
     /// The row to draw the cursor on: the one a press is moving it to, else its own.
     pub fn shown_cursor(&self) -> usize {
         match self.pressed() {
@@ -494,7 +573,8 @@ impl App {
         } else {
             // Nothing says whether another machine's button went down.
             let rested = now.duration_since(seen.when).unwrap_or_default();
-            !seen.is_before_focus_loss && rested <= AIM_FOR
+            // The next touch can land anywhere.
+            !self.is_by_finger() && !seen.is_before_focus_loss && rested <= AIM_FOR
         };
         tracing::debug!(?seen, host = ?self.mouse.host, is_click, "gained the focus");
         if !is_click {
@@ -821,12 +901,12 @@ impl App {
                     self.flip_fold(row, fs);
                 }
             }
-            Target::MenuButton(row) => {
+            Target::MenuButton(row) if !self.is_mid_double_tap(now) => {
                 self.give_to_user();
                 self.take_keys_to_tree();
                 self.open_menu(row, Opener::Button);
             }
-            Target::Row(row) => {
+            Target::Row(row) | Target::MenuButton(row) => {
                 self.give_to_user();
                 self.take_keys_to_tree();
                 if modifiers.contains(KeyModifiers::CONTROL) {
@@ -881,13 +961,11 @@ impl App {
             return Flow::Redraw;
         };
         let y = self.mouse.pointer.map_or(0, |pointer| pointer.y);
-        let is_second = self.mouse.last_click.take().is_some_and(|last| {
-            last.path == path
-                && last.y == y
-                && now
-                    .duration_since(last.at)
-                    .is_ok_and(|gap| gap <= DOUBLE_CLICK)
-        });
+        let is_second = self
+            .mouse
+            .last_click
+            .take()
+            .is_some_and(|last| last.path == path && last.y == y && last.can_pair(now));
         if is_second && self.active_region() == Region::Page {
             return self.click_key(&EDIT, fs);
         }
@@ -921,6 +999,13 @@ impl App {
         }
     }
 
+    /// Whether a second tap would pair with the last one, which can have put the button under it.
+    fn is_mid_double_tap(&self, now: SystemTime) -> bool {
+        let last = self.mouse.last_click.as_ref();
+
+        self.is_by_finger() && last.is_some_and(|last| last.can_pair(now))
+    }
+
     /// Tells a click on `row` from the second of a double-click.
     fn pair_click(&mut self, row: usize, now: SystemTime) -> Click {
         let (Some(path), Some(y)) = (
@@ -935,14 +1020,17 @@ impl App {
                 .is_some_and(|id| app.tree.node(id).kind() == &Kind::Dir)
         };
 
-        let last = self.mouse.last_click.take().filter(|last| {
-            now.duration_since(last.at)
-                .is_ok_and(|gap| gap <= DOUBLE_CLICK)
-        });
+        let last = self
+            .mouse
+            .last_click
+            .take()
+            .filter(|last| last.can_pair(now));
+        let slack = self.mouse.pointing.pair_slack();
+        let is_in_place = |last: &LastClick| last.y.abs_diff(y) <= slack;
         // The first click of a pair can move the rows, so its second can land on another one.
         if last
             .as_ref()
-            .is_some_and(|last| last.y == y && is_folder(self, &last.path))
+            .is_some_and(|last| is_in_place(last) && is_folder(self, &last.path))
         {
             return Click::SecondOnFolder;
         }
@@ -950,7 +1038,7 @@ impl App {
             .filter(|last| {
                 let has_peek =
                     self.peeked_row().is_some() && self.preview_path() == Some(&last.path);
-                last.path == path || (last.y == y && has_peek)
+                last.path == path || (is_in_place(last) && has_peek)
             })
             .and_then(|last| self.row_of(&last.path));
         if let Some(row) = clicked {
@@ -1004,28 +1092,38 @@ impl App {
     }
 
     fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
+        let rows = self.mouse.pointing.wheel_rows();
+        let is_by_finger = self.is_by_finger();
+        let pointer_flow = if is_by_finger {
+            self.move_pointer(None)
+        } else {
+            Flow::Continue
+        };
+
         if self.is_list_shown() {
-            return self.wheel_list(direction, WHEEL_ROWS);
+            return pointer_flow.or(self.wheel_list(direction, rows));
         }
         if let Some((Target::Feed | Target::FeedRule | Target::FeedLine(_), _)) =
             self.mouse.target_at(at)
         {
-            let flow = self.wheel_feed(direction, WHEEL_ROWS);
-            self.move_pointer(Some(at));
+            let flow = self.wheel_feed(direction, rows);
+            if !is_by_finger {
+                self.move_pointer(Some(at));
+            }
             return flow;
         }
         let Some(region) = self.mouse.region_at(at) else {
-            return Flow::Continue;
+            return pointer_flow;
         };
         self.give_to_user();
         match region {
             Region::Tree => {
                 let lines = self.tree_lines();
-                self.view.wheel(direction, WHEEL_ROWS, lines);
+                self.view.wheel(direction, rows, lines);
             }
             Region::Page => {
                 let (view, len) = self.page_view();
-                view.scroll(direction, WHEEL_ROWS, len);
+                view.scroll(direction, rows, len);
             }
         }
         self.rest_pointer();
@@ -1118,10 +1216,24 @@ pub(crate) mod tests {
         test_fs::now() + Duration::from_millis(millis)
     }
 
-    /// Presses and releases the left button on `at`, `millis` after the fixture's now.
+    /// Clicks a mouse's left button on `at`, `millis` after the fixture's now.
     pub(crate) fn click_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
+        send(app, MouseEventKind::Moved, at, millis);
+        tap_at(app, at, millis)
+    }
+
+    /// Taps `at` with a finger, which reports no move there first.
+    pub(crate) fn tap_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         send(app, PRESS, at, millis);
         send(app, RELEASE, at, millis)
+    }
+
+    /// Drags a thumb up from `at` over `rows` rows, as Rex's iPhone app reports it: one turn of the
+    /// wheel for each row it crosses, on that row.
+    pub(in crate::app) fn drag_thumb_up(app: &mut App, (column, row): (u16, u16), rows: u16) {
+        for crossed in 0..rows {
+            send(app, MouseEventKind::ScrollDown, (column, row - crossed), 0);
+        }
     }
 
     /// Moves the pointer to `at`, with no button held.
@@ -1129,8 +1241,9 @@ pub(crate) mod tests {
         send(app, MouseEventKind::Moved, at, 0)
     }
 
-    /// Turns the wheel once over `at`.
+    /// Turns a mouse's wheel once over `at`.
     pub(crate) fn wheel_at(app: &mut App, at: (u16, u16), turn: MouseEventKind) -> Flow {
+        send(app, MouseEventKind::Moved, at, 0);
         send(app, turn, at, 0)
     }
 
@@ -1732,13 +1845,13 @@ pub(crate) mod tests {
         app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));
 
         assert_eq!(
-            send(&mut app, MouseEventKind::ScrollDown, (45, 2), 0),
+            wheel_at(&mut app, (45, 2), MouseEventKind::ScrollDown),
             Flow::Redraw
         );
         assert_eq!((app.page_offset(), app.offset()), (3, 3));
 
         assert_eq!(
-            send(&mut app, MouseEventKind::ScrollUp, (2, 2), 0),
+            wheel_at(&mut app, (2, 2), MouseEventKind::ScrollUp),
             Flow::Redraw
         );
         assert_eq!((app.page_offset(), app.offset()), (3, 0));
@@ -1748,7 +1861,7 @@ pub(crate) mod tests {
     fn the_wheel_leaves_the_trees_cursor_where_it_is() {
         let mut app = mouse_app();
 
-        send(&mut app, MouseEventKind::ScrollDown, (2, 2), 0);
+        wheel_at(&mut app, (2, 2), MouseEventKind::ScrollDown);
         app.set_viewport(5);
 
         assert_eq!((app.cursor(), app.offset()), (0, 3));
@@ -1838,6 +1951,78 @@ pub(crate) mod tests {
 
             assert_eq!(cursor_path(&app) == aimed_at, goes_to_old_row, "{gap} ms");
         }
+    }
+
+    #[test]
+    fn the_rows_keep_pace_with_the_thumb_that_drags_them() {
+        let mut app = mouse_app();
+        feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
+        app.take_preview_request();
+        app.apply_preview(done(cursor_path(&app), 100));
+        app.lay_out_page(40, 5);
+        app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));
+        let before = app.offset();
+
+        drag_thumb_up(&mut app, (45, 5), 4);
+        assert_eq!((app.page_offset(), app.offset()), (4, before));
+
+        send(&mut app, MouseEventKind::ScrollUp, (2, 2), 0);
+        assert_eq!((app.page_offset(), app.offset()), (4, before - 1));
+    }
+
+    #[test]
+    fn a_thumb_that_scrolls_leaves_no_row_lit() {
+        let mut app = mouse_app();
+        tap_at(&mut app, (NAME, 5), 0);
+        assert_eq!(app.hovered_row(), Some(4));
+
+        drag_thumb_up(&mut app, (NAME, 5), 2);
+        app.note_shift(after(20));
+        draw_rows(&mut app);
+
+        assert_eq!(app.hovered_row(), None);
+    }
+
+    #[test]
+    fn a_double_tap_can_land_a_row_off_and_a_double_click_cannot() {
+        type Press = fn(&mut App, (u16, u16), u64) -> Flow;
+        for (press, second, is_pair) in [
+            (tap_at as Press, 7, true),
+            (tap_at, 6, false),
+            (click_at, 7, false),
+        ] {
+            let mut app = tall_app();
+            press(&mut app, (NAME, 8), 0);
+            let path = cursor_path(&app);
+            load_and_draw(&mut app);
+
+            press(&mut app, (NAME, second), 200);
+
+            assert_eq!(app.active_region() == Region::Page, is_pair, "{second}");
+            assert_eq!(cursor_path(&app) == path, is_pair, "{second}");
+        }
+    }
+
+    #[test]
+    fn a_double_tap_at_a_rows_end_opens_its_page_and_not_its_menu() {
+        let end = (TALL.right() - 1, 8);
+        let mut app = tall_app();
+
+        tap_at(&mut app, end, 0);
+        load_and_draw(&mut app);
+        tap_at(&mut app, end, 200);
+
+        assert!(app.menu().is_none());
+        assert_eq!(app.active_region(), Region::Page);
+    }
+
+    #[test]
+    fn a_focus_that_follows_a_touch_clicks_nothing() {
+        let mut app = unfocused_app();
+
+        drag_thumb_up(&mut app, CRATES, 1);
+
+        assert!(!clicks_on_focus(&mut app, Some(idle_host_mouse()), 300));
     }
 
     #[test]

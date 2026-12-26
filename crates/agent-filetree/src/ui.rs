@@ -808,18 +808,9 @@ pub(crate) mod tests {
             render_pane(&mut app, 100, 16);
             land_diff(&mut app, 50);
         }
-        let wheel = MouseEvent {
-            kind: MouseEventKind::ScrollDown,
-            column: 80,
-            row: 4,
-            modifiers: KeyModifiers::NONE,
-        };
-        let turn_wheel = |app: &mut App| {
-            render_pane(app, 100, 16);
-            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), test_fs::now())
-        };
+        render_pane(&mut app, 100, 16);
 
-        assert_eq!(turn_wheel(&mut app), Flow::Redraw);
+        mouse::tests::wheel_at(&mut app, (80, 4), MouseEventKind::ScrollDown);
         assert_eq!(app.page_offset(), 3);
 
         press(&mut app, "<Esc>");

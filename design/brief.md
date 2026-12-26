@@ -43,13 +43,17 @@ must also hold from 28 to 48 columns and at 16 rows.
   went to another folder.** While a call runs, a soft light crosses the touched row's icon
   and name again and again. It takes the colour of the badge the call leaves, or cyan, the
   working colour, for a call that leaves none. No bar crosses the row. A jump glides the
-  view and the cursor to where it went, and the wheel moves the view with the finger. A
-  tree in another folder fades its rows in once, from the top down.
+  view and the cursor to where it went, and the wheel moves the view with the hand that
+  turns it. A tree in another folder fades its rows in once, from the top down.
 - **Never move what the user is about to press.** The wheel, a new call and a loss of
   focus leave the row under the pointer where it is, or the press goes to the row the user
   saw.
 - **Show a control where the pointer is.** The header's toggles appear under the pointer
-  and leave with it, so a narrow pane rests on content.
+  and leave with it, so a narrow pane rests on content. A finger leaves no pointer behind,
+  so after a tap or a finger's scroll the menu's button is on the cursor's row.
+- **Keep what a finger drags under it.** On a phone, the rows move one for each row the
+  finger crosses. A target there is as wide as a fingertip, about six cells, where the row
+  has room.
 - **Use vim keys everywhere, and give each action a pointer.** `?` is the footer's only
   key hint. It opens the keys sheet, which groups every key, filters them and runs the one
   pressed.

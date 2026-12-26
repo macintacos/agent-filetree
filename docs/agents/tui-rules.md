@@ -12,8 +12,9 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 - **Animate only while something is lit, opening, gliding or fading in.** A row is lit
   while it shows live activity, and the shimmer redraws only then. A menu redraws only
   until it is open, a tree a jump moved only until it rests, and one on a new root only
-  until its rows are at full strength. Never glide what the wheel moves, because it
-  follows the user's finger. When none of these holds, the companion stops redrawing.
+  until its rows are at full strength. Never glide what the wheel moves, because the
+  user's hand is already moving it, or a single step, because it is pressed over and over.
+  When none of these holds, the companion stops redrawing.
 - **Strip or escape control characters before rendering.** Any text that comes from the
   repo or the agent can carry C0 and C1 control characters, OSC sequences or CSI
   sequences, which would let it move the cursor or rewrite the terminal. That covers file

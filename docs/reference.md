@@ -216,10 +216,26 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
 | the icon at the bottom right | click | open or close the feed |
 | the words beside that icon | click | go to [what they name](#the-corner) |
-| the tree, a page, the feed or a list | turn the wheel | scroll it three rows a turn |
+| the tree, a page, the feed or a list | turn the wheel | scroll it three rows a turn, or one in a terminal that doesn't report the pointer's moves |
 
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.
+
+### On a phone
+
+In Rex's iPhone app, a finger works like the mouse, with these differences:
+
+| Do this | To |
+| --- | --- |
+| drag up or down | scroll what is under your finger, a row for each row you cross |
+| flick | keep scrolling after you let go, slower and slower |
+| tap, or touch and hold | do what a click does |
+| tap twice, at most one row apart | do what two clicks do, such as open a file's [page](behaviour.md#the-page) |
+| tap a row, then the `⋮` that appears at its right end, or up to five cells left of it | open [the row's menu](behaviour.md#the-menu-for-a-row) |
+
+A finger can't right-click, and its drag can't mark rows or resize the feed, so use the
+`⋮` and [the keys](#keys) for those. Rex passes on nothing for two fingers or a sideways
+swipe. A tap with three fingers arrives as a tap with one, so it can't do anything else.
 
 ### The header's toggles
 

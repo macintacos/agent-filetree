@@ -56,7 +56,7 @@ pub(super) enum Shortcuts {
     Used,
 }
 
-/// The button at the right end of the row under the pointer, which opens the row's menu.
+/// The button at a row's right end, which opens the row's menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
     Resting,
@@ -160,13 +160,13 @@ impl App {
     }
 
     /// The row that shows the button for its menu, if any: the one whose menu the button opened,
-    /// else the one under the pointer, unless a drag passes over it.
+    /// else `menu_button_row`'s, unless a drag passes over it.
     pub fn menu_button(&self) -> Option<(usize, MenuButton)> {
         if let Some(menu) = &self.menu {
             return (menu.opener == Opener::Button).then(|| (self.cursor(), MenuButton::Lit));
         }
 
-        let row = self.hovered_row().filter(|_| !self.is_dragging())?;
+        let row = self.menu_button_row().filter(|_| !self.is_dragging())?;
         let button = if self.is_hovered(Target::MenuButton(row)) {
             MenuButton::Lit
         } else {
@@ -176,15 +176,15 @@ impl App {
         Some((row, button))
     }
 
-    /// Whether to name the quicker ways to open a menu: its button opened this one, and the user
-    /// has used no other way yet.
+    /// Whether to name the quicker ways to open a menu: a mouse opened this one with its button, and
+    /// the user has used no other way yet.
     pub fn hints_at_menu_shortcuts(&self) -> bool {
         let is_opened_by_button = self
             .menu
             .as_ref()
             .is_some_and(|menu| menu.opener == Opener::Button);
 
-        is_opened_by_button && self.menu_shortcuts == Shortcuts::Untried
+        is_opened_by_button && !self.is_by_finger() && self.menu_shortcuts == Shortcuts::Untried
     }
 
     /// How long the menu has been opening, at most `MENU_OPENS`, which is all of it at once while
@@ -300,7 +300,9 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, draw_rows, mouse_app, move_to, send};
+    use crate::app::mouse::tests::{
+        click_at, drag_thumb_up, draw_rows, mouse_app, move_to, send, tap_at,
+    };
     use crate::app::tests::{app, feed, summary};
     use crate::test_fs::{self, ROOT};
 
@@ -504,6 +506,35 @@ mod tests {
     }
 
     #[test]
+    fn after_a_touch_the_cursors_row_keeps_the_button_as_wide_as_a_fingertip() {
+        for (x, opens) in [(33, false), (34, true), (39, true)] {
+            let mut app = mouse_app();
+            tap_at(&mut app, ROW, 0);
+            drag_thumb_up(&mut app, (ROW.0, 5), 1);
+            draw_rows(&mut app);
+            assert_eq!(app.menu_button(), Some((2, MenuButton::Resting)));
+
+            // The scroll took the row up a line.
+            tap_at(&mut app, (x, ROW.1 - 1), 1_000);
+
+            assert_eq!(app.menu().is_some(), opens, "{x}");
+            assert_eq!(app.cursor(), 2, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_menu_a_tap_opened_names_no_mouse_button_or_key() {
+        let mut app = mouse_app();
+        tap_at(&mut app, ROW, 0);
+        draw_rows(&mut app);
+
+        tap_at(&mut app, BUTTON, 1_000);
+
+        assert!(app.menu().is_some());
+        assert!(!app.hints_at_menu_shortcuts());
+    }
+
+    #[test]
     fn a_click_on_the_button_opens_its_rows_menu_and_a_second_closes_it() {
         let mut app = pointing(BUTTON);
 
@@ -549,10 +580,14 @@ mod tests {
         assert_eq!(dragging.menu_button(), None);
 
         for keys in ["?", "g/", "zi", "m"] {
-            let mut app = mouse_app();
-            feed(&mut app, keys, &test_fs::fixture_fs());
-            move_to(&mut app, ROW);
-            assert_eq!(app.menu_button(), None, "{keys}");
+            for point in [move_to as fn(&mut App, (u16, u16)) -> Flow, |app, at| {
+                tap_at(app, at, 0)
+            }] {
+                let mut app = mouse_app();
+                point(&mut app, ROW);
+                feed(&mut app, keys, &test_fs::fixture_fs());
+                assert_eq!(app.menu_button(), None, "{keys}");
+            }
         }
         assert_eq!(right_clicked().menu_button(), None, "a right-click");
     }

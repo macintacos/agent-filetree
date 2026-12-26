@@ -278,6 +278,20 @@ mod tests {
     }
 
     #[test]
+    fn a_second_half_page_carries_on_from_the_first() {
+        let mut app = app();
+        press(&mut app, "<C-d>");
+        app.glide(test_fs::now());
+        let before = app.drawn_offset();
+
+        press(&mut app, "<C-d>");
+        app.glide(test_fs::now());
+
+        let drawn = app.drawn_offset();
+        assert!((before..=before + 3).contains(&drawn), "{before}, {drawn}");
+    }
+
+    #[test]
     fn a_press_during_a_glide_goes_to_the_row_drawn_there() {
         let mut app = app();
         press(&mut app, "G");

@@ -516,7 +516,8 @@ once, so keys and requests see where it rests, and `App::glide`, called last in
 `App::advance`, works out how far from there the frame shows it. `App::drawn_offset` and
 `App::drawn_cursor` are what a view draws and what the pointer is tested against, and
 `App::offset` and `App::cursor` are where the tree rests. The glide compares the rows it
-rested on by node, so rows that come or go above them start none.
+rested on by node, so rows that come or go above them start none. Neither does the wheel,
+a single step, or anything without `App::is_shimmer_on`.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -665,6 +666,22 @@ and each focus gained. A mouse event that came while that mouse was in use is it
 then a click is a press just now with the pointer still in place. Any other came from
 another machine's Rex, whose button nothing reports, and then a click is a focus soon
 after a move.
+
+Rex's iPhone app sends what a finger does as mouse input. Measured with
+1.0.4-preview.2506, it sends:
+
+- one turn of the wheel for each row a finger crosses, on the cell the finger is on, and
+  after a flick more turns on the last cell, slower and slower, for about three seconds
+- a press and its release at once for a tap, for a finger held in place, and for a tap
+  with three fingers
+- nothing for a tap or a drag with two fingers, or for a sideways swipe
+- no moves
+
+A mouse reports a move to a cell before it presses or turns the wheel there, so
+`Mouse::note_pointing` takes a press or a turn anywhere else for a finger's. `Pointing`
+holds what differs between the two: the rows a turn scrolls, how wide a menu button's
+target is, and how many rows apart the clicks of a pair can land. A finger's scroll takes
+the pointer away, and `App::menu_button_row` then gives the button to the cursor's row.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies

@@ -1621,20 +1621,41 @@ pub(super) mod tests {
             app.feed_offset()
         };
 
-        mouse(&mut app, MouseEventKind::ScrollUp, FIRST_LINE, now);
+        let turn_wheel = |app: &mut App, kind, row| {
+            mouse(app, MouseEventKind::Moved, row, now);
+            mouse(app, kind, row, now);
+        };
+
+        turn_wheel(&mut app, MouseEventKind::ScrollUp, FIRST_LINE);
         assert_eq!(app.feed_offset(), 1);
         assert_eq!(next(&mut app, "a"), 1);
 
-        mouse(&mut app, MouseEventKind::ScrollDown, RULE, now);
+        turn_wheel(&mut app, MouseEventKind::ScrollDown, RULE);
         assert_eq!(app.feed_offset(), 4);
         assert_eq!(next(&mut app, "b"), 4);
 
-        mouse(&mut app, MouseEventKind::ScrollDown, FIRST_LINE, now);
+        turn_wheel(&mut app, MouseEventKind::ScrollDown, FIRST_LINE);
         assert_eq!(app.feed_offset(), 6);
         assert_eq!(next(&mut app, "c"), 7);
 
         assert_eq!(app.offset(), 0);
         assert!(!app.is_feed_active());
+    }
+
+    #[test]
+    fn a_finger_scrolls_the_feed_a_line_at_a_time_and_lights_none() {
+        let mut app = app_with_open_feed(12);
+        let newest = app.feed_offset();
+
+        mouse(
+            &mut app,
+            MouseEventKind::ScrollUp,
+            FIRST_LINE,
+            test_fs::now(),
+        );
+
+        assert_eq!(app.feed_offset(), newest - 1);
+        assert_eq!(app.hovered_target(), None);
     }
 
     #[test]

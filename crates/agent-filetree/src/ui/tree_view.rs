@@ -44,10 +44,6 @@ pub use agent_filetree::theme::ICON_WIDTH;
 /// The button for a row's menu, and the blank before it.
 const MENU_BUTTON: u16 = 2;
 
-/// How many of a row's last cells press its button: a fact's last one too, because a lone glyph is
-/// hard to hit.
-const MENU_BUTTON_TARGET: u16 = 3;
-
 /// The least room, in cells, a symlink's arrow and link text are worth drawing in.
 const LINK_MIN: u16 = 5;
 
@@ -105,9 +101,9 @@ pub const fn indent(width: u16) -> u16 {
     if width < 42 { 1 } else { 2 }
 }
 
-/// The cells of the row in `area` that press the button for its menu.
-pub fn menu_button_target(area: Rect) -> Rect {
-    row_end(area, MENU_BUTTON_TARGET)
+/// The last `cells` of the row in `area`, which press the button for its menu.
+pub fn menu_button_target(area: Rect, cells: u16) -> Rect {
+    row_end(area, cells)
 }
 
 /// The last `cells` of the row in `area`, where a wide pane's row ends too.

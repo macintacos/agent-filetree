@@ -97,7 +97,9 @@ When a key here has two characters, such as <kbd>]c</kbd>, press one after the o
 capital letter, such as <kbd>A</kbd>, is Shift and that letter.
 
 The mouse works too. Click a folder or a file to open it, and right-click a row for a menu
-of what you can do with it. <kbd>m</kbd> opens the same menu for the cursor's row.
+of what you can do with it. <kbd>m</kbd> opens the same menu for the cursor's row. In
+Rex's iPhone app, tap instead of clicking. For a row's menu, tap the row, then the `⋮`
+that appears at its right end.
 
 ## Watch the agent work
 

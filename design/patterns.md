@@ -138,12 +138,16 @@ their way there over 150 ms, fast and then slower. The first frame has already s
 a key shows at once. Another jump sets out from where the tree is drawn.
 
 - **A single step** of `j` or `k` shows at once, because it is pressed over and over.
-- **The wheel** moves the view directly, because it follows a finger.
+- **The wheel** moves the view directly, because the user's hand is already moving it. A
+  mouse scrolls three rows a turn. A finger on a phone scrolls one, because it sends a
+  turn for each row it crosses.
 - **A long jump** crosses one screen of rows at most.
 - **A click** goes to the row drawn under the pointer, even during a glide.
+- **With `[shimmer] enabled = false`,** nothing glides.
 
-The touch motion above, a menu opening, a tree on a new root and this are the only
-animations. Nothing else moves unless the user moves it, apart from counts of seconds.
+The light on a row the agent touches, a menu opening, a tree on a new root and this are
+the only animations. Nothing else moves unless the user moves it, apart from counts of
+seconds.
 
 ## Header
 
@@ -408,10 +412,12 @@ one card. The row lies on `Open` and the items on the stronger `Menu`. The item 
 runs is bold, on a pill of `Picked` three quarters of a cell in from each side. The menu
 grows out of its row, and closes at once.
 
-`Glyphs::menu` is its button, at the right end of the row under the pointer. Lit, it lies
-on the menu's own ground. It takes its two cells from the row's facts, then from the
-middle of the name, and never from the name's end. After a click on it, the footer says
-that a right-click or `m` opens the menu too.
+`Glyphs::menu` is its button, at the right end of the row under the pointer, or of the
+cursor's row after a tap or a finger's scroll. A mouse presses it on the row's last three
+cells, and a finger on the last six. Lit, it lies on the menu's own ground. It takes its
+two cells from the row's facts, then from the middle of the name, and never from the
+name's end. After a click on it, the footer says that a right-click or `m` opens the menu
+too. After a tap it doesn't, because a phone has no right button.
 
 ## Prompts
 
