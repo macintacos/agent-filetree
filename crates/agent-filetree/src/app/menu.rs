@@ -310,7 +310,7 @@ mod tests {
 
     use super::*;
     use crate::app::mouse::tests::{
-        after, click_at, draw_rows, mouse_app, move_to, send, wheel_at,
+        PRESS, RELEASE, after, click_at, draw_rows, mouse_app, move_to, send, wheel_at,
     };
     use crate::app::tests::{app, feed, is_open, summary};
     use crate::app::touch::tests::{double_tap_at, swipe, tap_at};
@@ -596,6 +596,18 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_that_slips_a_cell_on_the_menu_still_taps_it() {
+        let mut app = tapped_open(1);
+
+        send(&mut app, PRESS, ITEM, 1_000);
+        send(&mut app, RELEASE, (ITEM.0 + 1, ITEM.1), 1_050);
+        app.finish_tap(after(2_000), &test_fs::fixture_fs());
+
+        assert!(app.menu().is_none());
+        assert!(!is_open(&app, "crates/core"));
+    }
+
+    #[test]
     fn a_double_tap_anywhere_closes_the_menu_and_runs_nothing() {
         for at in [ITEM, (ITEM.0, 1), (0, 0)] {
             let mut app = tapped_open(1);
@@ -684,7 +696,7 @@ mod tests {
             move_to(&mut app, ROW);
             assert_eq!(app.menu_button(), None, "{keys}");
 
-            // A tap would close the menu that `m` opens.
+            // A tap would run an item of the menu that `m` opens.
             let mut app = mouse_app();
             tap_at(&mut app, ROW, 0);
             feed(&mut app, keys, &test_fs::fixture_fs());

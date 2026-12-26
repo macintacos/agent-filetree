@@ -152,8 +152,8 @@ impl Workers {
     }
 }
 
-/// Draws `app`, then redraws only when input, an event, an animation frame, a due
-/// auto-collapse or a due move to the agent's directory asks for it, until one of them asks to
+/// Draws `app`, then redraws only when input, an event, an animation frame, the end of a tap's wait
+/// or anything else due by `App::next_wake` asks for it, until one of them asks to
 /// quit, a producer in `producers` fails, or the terminal hangs up mid-draw. Before each draw,
 /// `App::advance` brings reveal, follow and auto-collapse up to the frame's time, then the
 /// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
@@ -208,7 +208,6 @@ pub async fn run(
             show_title(terminal.backend_mut(), &mut title, app.root());
         }
         let wake_in = app.next_wake(SystemTime::now());
-        let tap_ends_in = app.next_tap_end(SystemTime::now());
         let flow = tokio::select! {
             first = input.next() => match first {
                 Some(first) => {
@@ -236,10 +235,8 @@ pub async fn run(
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
             _ = glide_tick.tick(), if app.is_gliding() => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
-                Flow::Redraw
-            }
-            () = tokio::time::sleep(tap_ends_in.unwrap_or_default()), if tap_ends_in.is_some() => {
-                app.finish_tap(SystemTime::now(), &RealFs)
+                // Not in `App::advance`, which runs after the clipboard is taken below.
+                app.finish_tap(SystemTime::now(), &RealFs).max(Flow::Redraw)
             }
             _ = colour_tick.tick(), if app.polls_colours() => {
                 app.request_colours();

@@ -310,6 +310,14 @@ impl CursorState {
             Self::Away => Ground::Hover,
         }
     }
+
+    /// Whether the keys act on the row, or on its open menu.
+    pub fn has_keys(self) -> bool {
+        match self {
+            Self::Keys | Self::MenuOpen | Self::Tapped => true,
+            Self::Away => false,
+        }
+    }
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -532,8 +540,8 @@ impl App {
         self.cursor_state().ground()
     }
 
-    /// The tree's cursor, whose keys are away while the feed, the page or a palette has them,
-    /// unless a press is on its row.
+    /// The tree's cursor: tapped while a finger's tap on its row waits for a second. Otherwise its
+    /// keys are away while the feed, the page or a palette has them, unless a press is on its row.
     pub fn tree_cursor_state(&self) -> CursorState {
         if self.menu.is_some() {
             return CursorState::MenuOpen;
@@ -682,14 +690,15 @@ impl App {
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
     /// the tree's due move to the agent's directory, the agent's next file, the end of a
-    /// resting pointer's hover, a change in what the corner or a running call's row says, or a page
-    /// saying that it is loading; `None` while none waits.
+    /// resting pointer's hover, the end of a tap's wait for a second, a change in what the corner or
+    /// a running call's row says, or a page saying that it is loading; `None` while none waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         [
             self.next_collapse(now),
             self.next_agent_move(now),
             self.next_follow(now),
             self.next_hover_end(now),
+            self.next_tap_end(now),
             self.next_agent_change(now),
             self.next_running_count(now),
             self.next_slow_page(now),
@@ -822,10 +831,12 @@ impl App {
             self.view.keep(row, lines);
             if let Some((id, line)) = pointed
                 && let Some(row) = self.rows.iter().position(|row| row.id == id)
-                && self.hold_row(row, line)
-                && !has_jumped
             {
-                self.keep_rest();
+                let is_held = self.hold_row(row, line);
+                self.carry_coast();
+                if is_held && !has_jumped {
+                    self.keep_rest();
+                }
             }
         }
         self.close_stale_menu();
@@ -986,7 +997,8 @@ pub enum Flow {
     Quit,
 }
 
-/// A key press clears the hover and the notice, and goes to `flow_for_key`; losing focus clears
+/// A key press does what a waiting tap asks, clears the hover and the notice, and goes to
+/// `flow_for_key`; losing focus clears
 /// the hover, dims the cursor and hands it back to the agent; gaining it lights the cursor, has
 /// Rex asked what device the pane is on and requests the terminal's colours, once
 /// `App::reread_colours_on_focus` turned that on; a resize redraws, has Rex asked that too, asks
@@ -996,9 +1008,10 @@ pub enum Flow {
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            app.act_on_tap(fs);
+            let tap_flow = app.act_on_tap(fs);
             let hint_flow = app.move_pointer(None);
-            hint_flow.max(clearing_notice(app, |app| flow_for_key(app, key, fs)))
+            let key_flow = clearing_notice(app, |app| flow_for_key(app, key, fs));
+            tap_flow.max(hint_flow).max(key_flow)
         }
         Event::FocusLost => {
             app.focus_source = FocusSource::Terminal;

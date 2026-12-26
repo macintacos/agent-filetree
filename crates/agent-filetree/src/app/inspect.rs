@@ -123,7 +123,7 @@ impl App {
     /// Whether the page's cursor shows: anywhere on a file's page, and on the diff alone on a call's,
     /// because no key acts on a field.
     pub fn is_page_cursor_shown(&self) -> bool {
-        self.inspected().is_none() || self.page_cursor_rows().start >= self.first_diff_row()
+        self.inspected().is_none() || self.drawn_page_cursor_rows().start >= self.first_diff_row()
     }
 
     /// The row of a call's page its diff starts on; past every row while it has none.

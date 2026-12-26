@@ -131,9 +131,14 @@ The tree stays where it is when:
 - When a jump moves the cursor or the view more than a row, such as `G`, `<C-d>` or a
   click, both glide there in 0.15 seconds. Keys and clicks act at once, without waiting
   for the glide.
-- A turn of the wheel scrolls one row. A fast scroll of the tree or a page trails your
-  hand by a few rows and comes to rest about 0.2 seconds after it. A slow one shows each
-  row at once. With `[shimmer] enabled = false`, so does every scroll, and nothing glides.
+- Your terminal sends one or more turns of the wheel as you scroll, and each scrolls one
+  row. Rex sends a turn for each row your fingers cross on a trackpad. How many another
+  terminal sends, or one click of a mouse's wheel, is up to the terminal.
+- A fast scroll of the tree or a page trails the turns by a few rows. It slows to a stop
+  about 0.2 seconds after the last turn, which on a Mac's trackpad can come after you lift
+  your fingers. A slow scroll shows each row at once, and the feed and the lists always
+  do. With `[shimmer] enabled = false`, every scroll shows each row at once, and nothing
+  glides.
 - `}` goes to the next row that is no deeper than this one, past what is in this folder.
   `{` goes back the same way, which from the first row in a folder is the folder's own
   row.
@@ -213,7 +218,7 @@ name turns bold instead, and an underline three letters wide moves along it.
 The companion draws about 30 frames a second while a row is lit,
 [a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
 [in another folder](#following-the-agents-directory), about 60 while the tree or a page
-[glides or slows to its rest](#moving-and-folding), and none otherwise.
+[glides or slows to a stop](#moving-and-folding), and none otherwise.
 `[shimmer] enabled = false` stops all of these, and shows a menu and a new folder's rows
 whole at once. A row's running seconds still count.
 
@@ -901,11 +906,14 @@ app.
 - **While `P` keeps a peek open**, a tap on the tree opens the page of the cursor's file,
   because that peek doesn't fold.
 - **A tap on the tree waits a quarter of a second for a second one**, and only then opens
-  or closes the row. The row lights up at once, so you see that the tap arrived. A second
-  tap in that time opens the menu instead. A swipe or a key ends the wait early.
+  or closes the row. A tap on the highlighted row's `⋮` or its peek waits too. The row
+  lights up at once, so you see that the tap arrived. A second tap in that time opens the
+  menu instead. A swipe or a key makes the waiting tap act at once.
 - **While a menu is open, you can tap anywhere**, on the menu or beside it. One tap does
-  what the highlighted item says, after the same wait, and two taps close the menu and do
-  nothing else.
+  what the highlighted item says, after the same wait. The highlight goes out until then,
+  so you see that the tap arrived. Two taps close the menu and do nothing else.
+- **With no menu open, a tap anywhere else acts at once**: on a `⤢`, a page's header, a
+  list, the feed, the header or the footer.
 - **Only Rex's iOS app gets this.** The companion asks Rex which device you last used its
   pane from, when it starts, when the pane changes size or gains the focus, and when a
   press or a scroll comes with no move of the pointer before it. In that app, a press or a

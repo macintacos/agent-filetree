@@ -41,7 +41,7 @@ With `NO_COLOR` set, the same step drops every colour instead.
   | `Hover` | the pointer, a mark, a peek, and the cursor of a region without the keys |
   | `Open` | a row whose menu is open |
   | `Menu` | the menu's items |
-  | `Picked` | the item picked in the menu |
+  | `Picked` | the item picked in the menu, and a row of the tree that a finger has just tapped |
   | `Added`, `Removed` | a diff's changed lines, 1.35:1 off what they lie on in every theme |
 
   `Band` and `Hover` step on top of a tint, never in its place.
@@ -84,8 +84,9 @@ What each slot means to a user is the table in
   `Shades::risen` mixes the text that far out of its ground.
 - **A jump:** the view and the cursor glide for `GLIDES`. `glided` says how far they have
   gone at a given age, on the menu's curve.
-- **A scroll:** what a fast scroll has yet to show shrinks to about a third every
-  `COASTS`. `coasted` says how much is left after a given time.
+- **A scroll:** each turn of the wheel adds its row to what is left to show, which shrinks
+  to about a third every `COASTS`. `coasted` says how much is left after a given time.
+  Only whole rows are drawn, so a turn on its own shows at once.
 - **A commit's cascade:** `cascade_step` says how long each row of one commit waits after
   the row above it, from `CASCADE_STEP` and `CASCADE_SPREAD`.
 

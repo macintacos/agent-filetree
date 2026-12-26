@@ -187,9 +187,10 @@ fn menu_hint(app: &App, width: u16) -> Option<Line<'static>> {
     };
 
     let text = whole
-        .filter(|text| Span::raw(text).width() <= usize::from(width))
-        .unwrap_or_else(|| short.to_owned());
-    let text = cut_end(&text, usize::from(width), app.glyphs().ellipsis);
+        .as_deref()
+        .filter(|text| Span::raw(*text).width() <= usize::from(width))
+        .unwrap_or(short);
+    let text = cut_end(text, usize::from(width), app.glyphs().ellipsis);
 
     Some(Line::styled(text, app.shades().ink(Ink::Quiet)))
 }

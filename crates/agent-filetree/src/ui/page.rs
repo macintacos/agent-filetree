@@ -360,7 +360,7 @@ fn draw_rows(
         .take(usize::from(body.height))
         .collect();
     let shows_cursor = app.is_page_open() && app.is_page_cursor_shown() && app.menu().is_none();
-    let lit = app.page_cursor_rows();
+    let lit = app.drawn_page_cursor_rows();
     let is_file = app.inspected().is_none();
 
     for ((index, row), area) in drawn.into_iter().zip(body.rows()) {

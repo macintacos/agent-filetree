@@ -10,7 +10,7 @@ use agent_filetree::rex::HostMouse;
 use agent_filetree::theme::Ground;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::{Position, Rect, Size};
+use ratatui::layout::{Position, Rect};
 
 use super::launch::EDIT;
 use super::menu::Opener;
@@ -220,7 +220,7 @@ pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const SHIFT_GRACE: Duration = Duration::from_millis(200);
 /// How many rows one turn of the wheel scrolls. Rex sends a turn for each row a trackpad or a finger
 /// crosses, so what is under it stays there.
-const WHEEL_ROWS: usize = 1;
+pub(super) const WHEEL_ROWS: usize = 1;
 /// How long the header counts as hovered after the last mouse event: its toggles cover the branch,
 /// and a pointer that leaves the pane says nothing.
 const HOVER_FOR: Duration = Duration::from_secs(3);
@@ -241,7 +241,8 @@ const AIM_FOR: Duration = Duration::from_secs(10);
 /// query. Anything else, and everything on the header, the tree and the feed while a palette is
 /// open, is ignored. A press or a wheel turn also clears the notice.
 ///
-/// A finger's clicks and turns of the wheel go to `App::tap` and `App::swipe` instead.
+/// A finger's clicks and turns of the wheel go to `App::tap` and `App::swipe` instead. Any event
+/// that can't be a waiting tap's second one first does what that tap asks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let reported = Position::new(event.column, event.row);
     let at = app.mouse.text_cell(reported);
@@ -253,15 +254,17 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         is_before_focus_loss: false,
     });
     app.note_pointing(event.kind, reported);
-    let is_touch = matches!(
+    let can_be_second_tap = matches!(
         event.kind,
         MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
     );
-    if !is_touch {
-        app.act_on_tap(fs);
-    }
+    let tap_flow = if can_be_second_tap {
+        Flow::Continue
+    } else {
+        app.act_on_tap(fs)
+    };
 
-    match event.kind {
+    let flow = match event.kind {
         MouseEventKind::Moved => {
             // A release outside the pane is never reported, but no button is down by now.
             let had_press = app.mouse.press.take().is_some();
@@ -285,7 +288,9 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         MouseEventKind::ScrollDown => app.turn(at, Direction::Down),
         MouseEventKind::ScrollUp => app.turn(at, Direction::Up),
         _ => Flow::Continue,
-    }
+    };
+
+    tap_flow.max(flow)
 }
 
 impl App {
@@ -369,11 +374,13 @@ impl App {
     }
 
     /// The target a press at `at` acts on, if any, and the cells of the one drawn there; while a
-    /// palette or the menu is open, only one drawn over the tree.
+    /// palette or the menu is open, only one drawn over the tree. While the menu is open, a finger
+    /// gets the item under its cursor wherever it touches, and the whole pane as its cells.
     fn reachable_at(&self, at: Position) -> Option<(Target, Rect)> {
-        if let Some(menu) = self.menu().filter(|_| self.is_by_finger()) {
-            let touched = Rect::from((at, Size::new(1, 1)));
-            return Some((Target::Item(menu.cursor()), touched));
+        if self.is_by_finger()
+            && let Some(menu) = self.menu()
+        {
+            return Some((Target::Item(menu.cursor()), self.mouse.text));
         }
 
         let is_tree_covered = self.is_palette_open();
@@ -796,8 +803,9 @@ impl App {
                 Target::Key(_) | Target::CornerCall(_) | Target::PageHeader | Target::Expander => {
                     true
                 }
-                // A finger's second tap on these opens or closes the menu.
-                Target::Item(_) | Target::Peek => !self.is_by_finger(),
+                // A finger's second tap on a peek or on a menu's item opens or closes the menu.
+                Target::Peek => !self.is_by_finger(),
+                Target::Item(_) => self.menu.is_none() || !self.is_by_finger(),
                 _ => false,
             };
             if can_uncover_another {
@@ -1101,7 +1109,7 @@ impl App {
     pub(super) fn scroll(&mut self, scrolled: Scrolled, direction: Direction) -> Flow {
         let region = match scrolled {
             Scrolled::List => return self.wheel_list(direction, WHEEL_ROWS),
-            Scrolled::Feed => return self.wheel_feed(direction, WHEEL_ROWS),
+            Scrolled::Feed => return self.wheel_feed(direction),
             Scrolled::Region(region) => region,
         };
         self.give_to_user();
@@ -1113,13 +1121,13 @@ impl App {
             }
             Region::Page => {
                 let is_by_finger = self.is_by_finger();
-                let (view, len) = self.page_view();
-                let before = view.offset();
+                let page = self.page_mut();
+                let before = page.view.offset();
+                let (view, len) = page.view_mut();
                 view.scroll(direction, WHEEL_ROWS, len);
-                let after = view.offset();
                 // What a finger is on stays under it.
                 if !is_by_finger {
-                    self.glide.page.turn(before, after);
+                    page.coast.turn(before, page.view.offset());
                 }
             }
         }
@@ -1264,6 +1272,7 @@ pub(crate) mod tests {
     /// The fixture app, five tree rows tall, drawn at `TREE` with no page.
     pub(in crate::app) fn mouse_app() -> App {
         let mut app = app();
+        app.set_text_area(Rect::new(0, 0, 80, 7));
         app.set_viewport(5);
         app.set_areas(TREE, None);
         app

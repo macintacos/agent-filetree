@@ -521,12 +521,24 @@ are the same two for a page.
 
 A jump runs on a clock, over `theme::GLIDES`. These start no glide: a finger's swipe, a
 single step, a row held in place as others come or go, a change of the tree's height, and
-anything without `App::is_shimmer_on`. A scroll has no clock, because the next turn can
-come at any time. `Coast` keeps how many rows are left to show, adds each turn to them,
-and has `theme::coasted` shrink them by the time since the last frame. It drops them when
-anything but the wheel has moved the view since, and a jump then sets out from where the
-last frame drew the tree. As the rows go by, `App::glide` puts the hover back on the one
-under the pointer, which `App::note_shift` has just cleared.
+anything without `App::is_shimmer_on`.
+
+A scroll has no clock, because the next turn can come at any time. `Coast` keeps how many
+rows are left to show, adds each turn to them, and has `theme::coasted` shrink them by the
+time since the last frame. `Glide` holds the tree's, and `Page` in `src/app/page.rs` holds
+a page's beside its `View`. Only whole rows are drawn, and no constant says which scroll
+is fast. Turns that come one at a time show at once, because less than a row is left by
+the first frame, while quick ones add up. Without `App::is_shimmer_on`, every scroll shows
+at once.
+
+`Coast` drops what is left when anything but the wheel or a refresh of the rows has moved
+the view since, and a jump then sets out from where the last frame drew the tree.
+`App::refresh_rows` carries a scroll in progress on with `App::carry_coast`, so a call or
+a new file doesn't cut it short. As the rows go by, `App::glide` records the one now under
+the pointer with `App::rest_pointer`, so the next frame's `App::note_shift` sees no shift
+and the hover stays. While a page is drawn short of its rest,
+`App::drawn_page_cursor_rows` keeps the cursor the wheel drags at the edge of what is
+drawn.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -545,9 +557,9 @@ than on the root itself, that shimmers (`app::shimmer_of`, which the tree view s
 a menu or a new root's tree still opening in the frame on screen, so the frame that clears
 them is always drawn. One sleep wakes the loop at `App::next_wake(now)`, the soonest of
 the next auto-collapse, the next second a row counts for a running call while the shimmer
-is off, a due move to the agent's directory and a file waiting for the cursor. A glide has
-a faster tick of its own, which runs only while `App::is_gliding()`, so nothing runs while
-nothing is lit, opening, gliding or waiting.
+is off, a due move to the agent's directory, a file waiting for the cursor and the end of
+a tap's wait for a second. A glide has a faster tick of its own, which runs only while
+`App::is_gliding()`, so nothing runs while nothing is lit, opening, gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
@@ -698,11 +710,11 @@ While an answer is on its way, it waits for that answer and is then asked once m
 is a finger's, and input is a mouse's until the next touch.
 
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
-finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row, or
-the item under the menu's cursor. `App::swipe` moves that cursor by one, the way the
-finger goes, or scrolls what else is there. `App::tap` keeps a tap on the tree or on an
-open menu as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
-Otherwise the event loop, which `App::next_tap_end` tells how long to sleep, calls
+finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.
+`App::swipe` moves the cursor of the tree or of an open menu by one, the way the finger
+goes, or scrolls what else is there. `App::tap` keeps a tap on the tree or on an open menu
+as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
+`App::next_wake` covers the end of that wait. When it is up, the event loop calls
 `App::finish_tap`, and `App::act_on_tap` does what one tap asks. `CursorState::Tapped`
 lights the row meanwhile. While a menu is open, `App::reachable_at` gives a finger the
 menu's highlighted item wherever it is. A swipe takes the pointer away, and

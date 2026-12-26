@@ -142,7 +142,7 @@ tree is drawn.
 - **A row held in place** as others come or go stays still, and a new height of the tree
   shows at once.
 - **The wheel** has its own way to rest; see [A scroll](#a-scroll).
-- **A finger on a phone** moves the cursor directly too, one row for each it crosses, with
+- **A finger on a phone** moves the cursor directly, one row for each it crosses, with
   three rows shown past the cursor.
 - **A long jump** crosses one screen of rows at most.
 - **A click** goes to the row drawn under the pointer, even during a glide.
@@ -151,16 +151,23 @@ tree is drawn.
 ## A scroll
 
 A turn of the wheel scrolls one row, because Rex sends one for each row that a trackpad's
-fingers cross. After a fast scroll of the tree or a page, `app/glide.rs` draws the view a
-few rows short of where it rests, and closes that distance over about 0.2 seconds, fast
-and then slower.
+fingers cross. During a fast scroll of the tree or a page, `app/glide.rs` draws the view a
+few rows short of where it rests. It closes that distance about 0.2 seconds after the last
+turn, fast and then slower.
 
-- **A slow scroll** shows each row at once.
-- **The cursor** stays on its row, and the row under the pointer lights up as it comes.
+- **A fast scroll** is one whose turns come quickly enough to add up to a row or more
+  still to show. No constant sets the speed.
+- **A slow scroll** shows each row at once, because less than a row is left to show by the
+  first frame.
+- **The tree's cursor** stays on its row, and the row under the pointer lights up as it
+  comes.
+- **A page's cursor** stays on its row until the edge of what is drawn reaches it, then
+  stays at that edge.
+- **Rows that come or go** during a fast scroll don't cut it short.
 - **Anything else that moves the view** shows at once, or glides from where the view is
   drawn.
 - **The feed, a list and a finger's swipe** show each row at once.
-- **With `[shimmer] enabled = false`,** every scroll does.
+- **With `[shimmer] enabled = false`,** every scroll shows each row at once.
 
 The light on a row the agent touches, a menu opening, a tree on a new root, a jump's glide
 and a fast scroll's slowing are the only animations. Nothing else moves unless the user

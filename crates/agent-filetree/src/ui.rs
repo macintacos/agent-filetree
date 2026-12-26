@@ -957,6 +957,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_tapped_row_lights_up_until_the_tap_acts() {
+        let mut app = app(test_fs::fixture());
+        app.set_shades(&van_helsing_shades());
+        render(&mut app);
+        touch::tests::swipe(&mut app, (20, 2), 5);
+        let ground_of = |app: &mut App| render(app).backend().buffer()[(20, 4)].bg;
+        let lit = |ground| van_helsing_shades().on(ground, Color::Reset).unwrap().bg;
+        let before = ground_of(&mut app);
+
+        touch::tests::touch_at(&mut app, (20, 2), 0);
+
+        assert_eq!(Some(ground_of(&mut app)), lit(Ground::Picked));
+        app.finish_tap(
+            test_fs::now() + Duration::from_secs(1),
+            &test_fs::fixture_fs(),
+        );
+        assert_eq!(ground_of(&mut app), before);
+    }
+
+    #[test]
     fn draws_the_tree_partway_through_a_glide() {
         let mut app = app(test_fs::fixture());
         render(&mut app);

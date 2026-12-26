@@ -9,21 +9,22 @@ Add new entries at the top, dated.
 ## 2026-12-26: A trackpad scroll slows to its rest
 
 - **Asked:** scrolling with the Mac's trackpad "feels less polished compared to how it
-  works with the touchpad now". It "should feel like it has a little inertia" and "should
-  feel more smooth".
+  works with the touchpad [the phone] now". It "should feel like it has a little inertia"
+  and "should feel more smooth".
 - **Measured:** what Rex sends for the maintainer's trackpad. It sends one turn of the
   wheel for each row the fingers travel, and macOS's own momentum is part of that, so
   three rows a turn ran three times too fast.
 - **Compared:** three builds, tried on that Mac. "Follows your fingers" scrolls a row a
-  turn and stops when the turns stop. "Short coast" scrolls a row a turn too, and trails a
-  fast scroll by a few rows that it makes up as it slows. "Fast, long coast" goes further
-  for each turn and slows for longer.
+  turn and stops when the turns stop. "Short coast" scrolls a row a turn too. During a
+  fast scroll it draws the view a few rows short of where it rests, and it closes that
+  distance as the scroll slows. "Fast, long coast" goes further for each turn and slows
+  for longer.
 - **Won:** "Short coast", which "felt the most natural". What is left to show shrinks to
-  about a third every 90 ms, so the view rests about 0.2 seconds after the last turn. The
-  tree and a page do this. The feed and the lists scroll a row a turn too, and show it at
-  once.
-- **Why:** a turn a row keeps the view with the fingers, and the trailing rows take the
-  jolts out of a fast scroll. A slow one shows each row at once, so nothing feels late.
+  about a third every 90 ms, so the view rests about 0.2 seconds after the last turn. On
+  the trackpad, macOS's momentum can send that turn after the fingers lift. The tree and a
+  page do this. The feed and the lists scroll a row a turn too, and show it at once.
+- **Why:** a row a turn keeps the view with the fingers, and the rows still to show make a
+  fast scroll look continuous. A slow one shows each row at once, so nothing feels late.
 - **Costs:** a mouse whose wheel clicks from notch to notch now scrolls a row for each
   turn Rex sends, not three.
 
@@ -43,18 +44,17 @@ Add new entries at the top, dated.
   goes the way the thumb goes. In "Thumb moves rows", the rows follow the thumb and the
   highlight stays near the middle of the screen.
 - **Won:** "Thumb moves highlight". A tap anywhere on the tree opens or closes the
-  highlighted row, and a double tap opens its menu, where a swipe and a tap do the same to
-  the items. While the menu is open, a tap anywhere runs the highlighted item, and a
-  double tap closes the menu. The highlighted row also keeps the `⋮`, on a target six
-  cells wide.
+  highlighted row, and a double tap opens its menu. In the menu, a swipe moves the
+  highlight, a tap anywhere runs the highlighted item, and a double tap closes the menu.
+  The highlighted row also keeps the `⋮`, on a target six cells wide.
 - **Why:** a row is about 16 points high on that phone, and Apple asks for 44, so a tap
   aimed at a row often hits its neighbour. Of the gestures that arrive, only the double
   tap was left for the menu, and the same one closes it.
 - **Then changed:** at first a tap acted at once and a second undid it. In use, "the
   initial tap does the operation instead of waiting to see if the user actually wanted the
   menu". So a tap now waits 250 ms for a second, because the maintainer's two came 100 to
-  200 ms apart. The row or item lights up at once, so the wait doesn't look like a missed
-  tap.
+  200 ms apart. The tree's row lights up at once, and the menu's highlight goes out, so
+  the wait doesn't look like a missed tap.
 - **Left alone:** a mouse's clicks. Rex says which app the pane is used from, and only a
   phone's counts as touch.
 

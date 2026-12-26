@@ -3,7 +3,9 @@
 //!
 //! A tap comes as a click, and a swipe as turns of the wheel. A row is too thin to hit with a
 //! fingertip, so a swipe over the tree moves its cursor, and a tap anywhere there acts on the
-//! cursor's row; a second tap opens that row's menu, where they do the same to its items.
+//! cursor's row; a second tap opens that row's menu. While it is open, a swipe moves its cursor, a
+//! tap anywhere runs the item under that, and a second tap closes it. Each tap waits `DOUBLE_TAP`
+//! for a second before it acts.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -61,10 +63,20 @@ enum DeviceQuestion {
 /// A finger's tap on the tree or a row's menu, which waits `DOUBLE_TAP` for a second.
 #[derive(Debug)]
 struct WaitingTap {
-    target: Target,
+    on: Tapped,
     /// The cursor's row, which the tap is for.
     path: PathBuf,
     at: SystemTime,
+}
+
+/// What a tap that waits is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tapped {
+    Row,
+    Peek,
+    MenuButton,
+    /// The open menu's item at this index.
+    Item(usize),
 }
 
 impl App {
@@ -192,40 +204,36 @@ impl App {
         }
     }
 
-    /// Has a tap on the tree or a row's menu wait for a second, which opens the menu, or closes it.
-    /// A tap on anything else clicks it.
+    /// Has a tap on the tree or a row's menu wait for a second, which opens the menu, or closes it,
+    /// wherever it lands. A tap on anything else clicks it.
     pub(super) fn tap(&mut self, target: Target, fs: &impl Fs, now: SystemTime) -> Flow {
         // The loop may not have got to a tap whose time is up.
-        self.finish_tap(now, fs);
+        let last_flow = self.finish_tap(now, fs);
         if self.touch.waiting.take().is_some() {
             self.flip_menu();
             return Flow::Redraw;
         }
 
-        let is_on_tree = matches!(
-            target,
-            Target::Row(_) | Target::Peek | Target::MenuButton(_)
-        );
-        if !is_on_tree && self.menu.is_none() {
-            return self.click_target(target, KeyModifiers::NONE, fs, now);
-        }
-
-        if is_on_tree {
+        let on = match target {
+            Target::Row(_) => Tapped::Row,
+            Target::Peek => Tapped::Peek,
+            Target::MenuButton(_) => Tapped::MenuButton,
+            Target::Item(index) if self.menu.is_some() => Tapped::Item(index),
+            _ => return last_flow.max(self.click_target(target, KeyModifiers::NONE, fs, now)),
+        };
+        if !matches!(on, Tapped::Item(_)) {
             self.give_to_user();
             self.take_keys_to_tree();
             self.view.move_to(self.cursor(), self.tree_lines());
         }
-        self.touch.waiting = self.row_path(self.cursor()).map(|path| WaitingTap {
-            target,
-            path,
-            at: now,
-        });
+        self.touch.waiting =
+            (self.row_path(self.cursor())).map(|path| WaitingTap { on, path, at: now });
 
         Flow::Redraw
     }
 
     /// How long a tap still waits at `now` for a second, if one does.
-    pub fn next_tap_end(&self, now: SystemTime) -> Option<Duration> {
+    pub(super) fn next_tap_end(&self, now: SystemTime) -> Option<Duration> {
         let tap = self.touch.waiting.as_ref()?;
         let waited = now.duration_since(tap.at).unwrap_or_default();
 
@@ -250,18 +258,16 @@ impl App {
             return Flow::Redraw;
         }
 
-        match tap.target {
-            Target::Row(_) => {
+        match tap.on {
+            Tapped::Row => {
                 self.marks.drop_range();
                 self.flip_cursors_row(fs);
             }
-            Target::Peek => {
+            Tapped::Peek => {
                 self.enter_page();
             }
-            Target::Item(index) => {
-                self.run_item(index, fs);
-            }
-            _ => self.flip_menu(),
+            Tapped::MenuButton => self.flip_menu(),
+            Tapped::Item(index) => return self.run_item(index, fs).max(Flow::Redraw),
         }
 
         Flow::Redraw
@@ -306,6 +312,7 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use agent_filetree::rex::News;
+    use agent_filetree::watch::Changes;
     use crossterm::event::Event;
     use ratatui::layout::Rect;
 
@@ -318,8 +325,6 @@ pub(crate) mod tests {
     use crate::app::{AppEvent, CursorState, flow_for_event, flow_for_input, look};
     use crate::test_fs;
 
-    const DOUBLE_TAP_MS: u64 = 250;
-
     /// Touches `at` with a finger and lets go, on the phone the pane is on.
     pub(crate) fn touch_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         app.device_found(Device::Touchscreen);
@@ -330,7 +335,7 @@ pub(crate) mod tests {
     /// Taps `at` once, and lets the time for a second tap pass.
     pub(crate) fn tap_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         touch_at(app, at, millis);
-        app.finish_tap(after(millis + DOUBLE_TAP_MS), &test_fs::fixture_fs())
+        app.finish_tap(after(millis) + DOUBLE_TAP, &test_fs::fixture_fs())
     }
 
     /// Taps `at` twice, as fast as a finger does.
@@ -411,7 +416,7 @@ pub(crate) mod tests {
         for kind in [PRESS, RELEASE] {
             send_over(&mut app, kind, (NAME, 15), 0, &fs);
         }
-        app.finish_tap(after(DOUBLE_TAP_MS), &fs);
+        app.finish_tap(after(0) + DOUBLE_TAP, &fs);
 
         assert!(is_open(&app, "long"));
         assert_eq!((app.cursor(), app.offset()), (0, 0));
@@ -472,16 +477,17 @@ pub(crate) mod tests {
         touch_at(&mut app, (NAME, 5), 0);
         assert!(is_open(&app, "crates"));
         assert_eq!(app.tree_cursor_state(), CursorState::Tapped, "seen at once");
-        let left = app.next_tap_end(after(100));
-        assert_eq!(left, Some(Duration::from_millis(DOUBLE_TAP_MS - 100)));
+        let step = Duration::from_millis(1);
+        let end = after(0) + DOUBLE_TAP;
+        assert_eq!(app.next_wake(end - step), Some(step));
 
-        app.finish_tap(after(DOUBLE_TAP_MS - 1), &test_fs::fixture_fs());
+        app.finish_tap(end - step, &test_fs::fixture_fs());
         assert!(is_open(&app, "crates"), "too soon");
 
-        app.finish_tap(after(DOUBLE_TAP_MS), &test_fs::fixture_fs());
+        app.finish_tap(end, &test_fs::fixture_fs());
         assert!(!is_open(&app, "crates"));
         assert_eq!(app.tree_cursor_state(), CursorState::Keys);
-        assert_eq!(app.next_tap_end(after(DOUBLE_TAP_MS)), None);
+        assert_eq!(app.next_wake(end), None);
     }
 
     #[test]
@@ -507,7 +513,8 @@ pub(crate) mod tests {
 
         // The second comes before the loop has got to the first.
         touch_at(&mut app, (NAME, 5), 0);
-        touch_at(&mut app, (NAME, 5), DOUBLE_TAP_MS + 1);
+        let too_late = u64::try_from(DOUBLE_TAP.as_millis()).unwrap() + 1;
+        touch_at(&mut app, (NAME, 5), too_late);
         assert!(app.menu().is_none());
         assert!(!is_open(&app, "crates"));
 
@@ -539,11 +546,39 @@ pub(crate) mod tests {
         swipe(&mut app, (NAME, 2), 3);
         touch_at(&mut app, (NAME, 5), 0);
 
-        app.view.move_to(3, app.rows.len());
-        app.finish_tap(after(DOUBLE_TAP_MS), &test_fs::fixture_fs());
+        let mut fs = test_fs::fixture_fs();
+        let root = fs.dirs.get_mut(Path::new(test_fs::ROOT)).unwrap();
+        root.retain(|entry| entry.name != "crates");
+        let changes = Changes {
+            paths: [Path::new(test_fs::ROOT).join("crates")].into(),
+            ..Changes::default()
+        };
+        flow_for_event(&mut app, AppEvent::Changed(changes), &fs);
+        let rows = app.rows().len();
+        app.finish_tap(after(0) + DOUBLE_TAP, &fs);
 
-        assert!(is_open(&app, "crates"));
+        assert_eq!(app.rows().len(), rows);
         assert!(!app.is_peek_on_cursor());
+    }
+
+    #[test]
+    fn what_a_tap_did_shows_when_what_follows_it_changes_nothing_else() {
+        let nowhere = (0, 0);
+        for by_key in [true, false] {
+            let mut app = mouse_app();
+            swipe(&mut app, (NAME, 2), 3);
+            double_tap_at(&mut app, (NAME, 5), 0);
+            touch_at(&mut app, nowhere, 1_000);
+
+            let flow = if by_key {
+                feed(&mut app, "<F5>", &test_fs::fixture_fs())
+            } else {
+                send(&mut app, MouseEventKind::ScrollUp, nowhere, 1_100)
+            };
+
+            assert!(app.menu().is_none(), "{by_key}");
+            assert_eq!(flow, Flow::Redraw, "{by_key}");
+        }
     }
 
     #[test]

@@ -299,14 +299,15 @@ Skip this section if you have no iPhone with Rex on it.
    going down one row for each row you cross, and rows still showing below it at the
    bottom of the screen. Flick. Look for: the highlight running on, then slowing to a
    stop.
-3. With a file highlighted, tap another row. Look for: the highlighted file's peek, and
-   the highlight where it was. Tap the peek. Look for: the file's page. Tap the page's top
-   row. Look for: the tree.
+3. With a file highlighted, tap another row. Look for: the highlighted row lighting up at
+   once, then its peek, and the highlight where it was. Tap the peek. Look for: the file's
+   page. Tap the page's top row. Look for: the tree.
 4. Tap twice, quickly. Look for: the highlighted row's menu, with the peek or the folder
    never opening or closing, and `tap to run, tap twice to close` in the footer. Swipe to
    `copy path`. Look for: the menu's highlight moving, and the tree's staying. Tap a
-   different item. Look for: the menu closing, and `copied 1 path` in the footer. Open the
-   menu again and tap twice beside it. Look for: the menu closing, and nothing else.
+   different item. Look for: `copy path` running, not the item you tapped, with the menu
+   closing and `copied 1 path` in the footer. Open the menu again and tap twice beside it.
+   Look for: the menu closing, and nothing else.
 5. Back on the Mac, click a row. Look for: that row opening. Scroll slowly on the
    trackpad. Look for: the rows staying under your fingers, and the highlight staying on
    its row. Flick. Look for: the rows running on, then slowing to a stop.

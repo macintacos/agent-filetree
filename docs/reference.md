@@ -216,7 +216,7 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
 | the icon at the bottom right | click | open or close the feed |
 | the words beside that icon | click | go to [what they name](#the-corner) |
-| the tree, a page, the feed or a list | turn the wheel | scroll it a row a turn; Rex sends a turn for each row your fingers cross on a trackpad |
+| the tree, a page, the feed or a list | turn the wheel | scroll it [a row a turn](behaviour.md#moving-and-folding) |
 
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.
@@ -226,7 +226,8 @@ iTerm2.
 In Rex's iPhone app, your finger moves the highlight, which is the cursor's row, and a tap
 acts on that row wherever in the tree you tap. So you never have to hit a row, which is
 thinner than a fingertip. A row's menu works the same way, and there you can tap anywhere.
-A single tap acts after a quarter of a second, once no second tap has come.
+A single tap on the tree or in an open menu
+[waits for a second one](behaviour.md#a-finger) before it acts.
 
 | On | Do this | To |
 | --- | --- | --- |

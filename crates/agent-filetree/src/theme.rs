@@ -705,7 +705,8 @@ pub enum Ground {
     Open,
     /// The items of an open menu, raised above its row, and that row's button while it is lit.
     Menu,
-    /// The item under the cursor of an open menu.
+    /// The item under the cursor of an open menu, and a row of the tree that a finger has just
+    /// tapped.
     Picked,
     /// A line a diff adds.
     Added,

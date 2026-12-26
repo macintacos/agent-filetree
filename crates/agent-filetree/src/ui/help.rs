@@ -125,6 +125,8 @@ pub(super) fn footer(app: &App) -> Option<Line<'static>> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use agent_filetree::theme::GlyphSet;
     use crossterm::event::MouseEventKind;
     use ratatui::Terminal;
@@ -132,6 +134,7 @@ mod tests {
 
     use super::*;
     use crate::app::mouse::tests::wheel_at;
+    use crate::app::touch::tests::touch_at;
     use crate::test_fs;
     use crate::ui::tests::{
         app_with_config, app_with_glyphs, click_at, move_to, press, render_pane, render_sized,
@@ -286,21 +289,28 @@ mod tests {
     }
 
     #[test]
-    fn a_double_click_on_a_key_leaves_the_tree_the_sheet_covered_alone() {
-        let mut app = typed("?");
-        let sheet = render_sized(&mut app, 34, 24);
-        let row = (0..24)
-            .find(|&y| row_text(&sheet, y).starts_with("P "))
-            .unwrap();
-        let rows = app.rows().len();
+    fn a_double_click_or_tap_on_a_key_leaves_the_tree_the_sheet_covered_alone() {
+        for press_at in [click_at, touch_at] {
+            // On an open folder, which a tap anywhere on the tree closes.
+            let mut app = typed("j?");
+            let sheet = render_sized(&mut app, 34, 24);
+            let row = (0..24)
+                .find(|&y| row_text(&sheet, y).starts_with("P "))
+                .unwrap();
+            let rows = app.rows().len();
 
-        for millis in [0, 200] {
-            click_at(&mut app, (0, row), millis);
-            render_sized(&mut app, 34, 24);
+            for millis in [0, 200] {
+                press_at(&mut app, (1, row), millis);
+                render_sized(&mut app, 34, 24);
+            }
+            app.finish_tap(
+                test_fs::now() + Duration::from_secs(1),
+                &test_fs::fixture_fs(),
+            );
+
+            assert!(app.keeps_peek() && !app.is_help_open());
+            assert_eq!((app.cursor(), app.rows().len()), (1, rows));
         }
-
-        assert!(app.keeps_peek() && !app.is_help_open());
-        assert_eq!((app.cursor(), app.rows().len()), (0, rows));
     }
 
     #[test]

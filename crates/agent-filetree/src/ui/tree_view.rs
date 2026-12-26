@@ -233,17 +233,16 @@ impl Subject<'_> {
 
     /// Whether the cursor is on it and the keys act on it, or on its open menu.
     fn has_keys(&self) -> bool {
-        matches!(
-            self.pointed,
-            Pointed::Cursor(CursorState::Keys | CursorState::MenuOpen)
-        )
+        matches!(self.pointed, Pointed::Cursor(state) if state.has_keys())
     }
 
     /// A mark lies on the pointer's ground, and on the band once it is pointed at, so the cursor
     /// still shows among marks.
     fn ground(&self) -> Ground {
         match (self.is_marked, self.pointed) {
-            (_, Pointed::Cursor(CursorState::MenuOpen)) => Ground::Open,
+            (_, Pointed::Cursor(state @ (CursorState::MenuOpen | CursorState::Tapped))) => {
+                state.ground()
+            }
             (true, Pointed::No) => Ground::Hover,
             (true, Pointed::Hover | Pointed::Cursor(_)) => Ground::Band,
             (false, _) => self.unmarked_ground(),
@@ -1722,6 +1721,7 @@ mod tests {
         for (cursor_state, look) in [
             (CursorState::Keys, (text, bold_italic)),
             (CursorState::MenuOpen, (text, bold_italic)),
+            (CursorState::Tapped, (text, bold_italic)),
             (
                 CursorState::Away,
                 (dim_on_hover.fg.unwrap(), Modifier::ITALIC),
@@ -1838,6 +1838,8 @@ mod tests {
     fn a_marked_row_is_checked_and_lies_a_step_up_from_where_it_would() {
         let scene = marked(Scene::new(), "v");
         let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
+        let picked = van_helsing_shades().on(Ground::Picked, Color::Reset);
+        let picked = picked.unwrap().bg.unwrap();
         let docs = scene.index("docs");
         let draw = |cursor, hovered, cursor_state| {
             scene.draw(34, |view| TreeView {
@@ -1866,6 +1868,12 @@ mod tests {
                 "cursor",
                 draw(docs, None, CursorState::Keys),
                 band,
+                Modifier::BOLD,
+            ),
+            (
+                "tapped",
+                draw(docs, None, CursorState::Tapped),
+                picked,
                 Modifier::BOLD,
             ),
             (

@@ -15,7 +15,7 @@ use ratatui::layout::{Position, Rect};
 use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
-use super::mouse::{DOUBLE_CLICK, Target};
+use super::mouse::{DOUBLE_CLICK, Target, WHEEL_ROWS};
 use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{self, SWITCH_REGION};
 use super::view::{Direction, View};
@@ -558,11 +558,11 @@ impl App {
         Flow::Redraw
     }
 
-    /// Scrolls the feed `rows` rows; one that doesn't hold the keys follows its newest line again
-    /// once that is back on screen.
-    pub(super) fn wheel_feed(&mut self, direction: Direction, rows: usize) -> Flow {
+    /// Scrolls the feed by a turn of the wheel; one that doesn't hold the keys follows its newest
+    /// line again once that is back on screen.
+    pub(super) fn wheel_feed(&mut self, direction: Direction) -> Flow {
         let (view, len) = self.feed_view();
-        view.scroll(direction, rows, len);
+        view.scroll(direction, WHEEL_ROWS, len);
         let is_at_newest = view.offset() + view.height().get() >= len;
 
         if !self.is_feed_active() {

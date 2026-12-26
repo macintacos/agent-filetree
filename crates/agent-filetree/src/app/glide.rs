@@ -11,6 +11,7 @@ use agent_filetree::tree::NodeId;
 use super::App;
 use super::frame_clock::FrameClock;
 use super::row_lines::RowLines;
+use super::view::Direction;
 
 /// How far into its way the first frame is, so that a jump or a turn of the wheel shows as soon as
 /// it is made.
@@ -26,19 +27,19 @@ pub(super) struct Glide {
     clock: FrameClock,
     /// How far from its rest the frame being drawn shows it.
     to_go: Distance,
-    /// The wheel's part of that.
+    /// The wheel's part of that. A page keeps its own `Coast`.
     pub(super) tree: Coast,
-    pub(super) page: Coast,
 }
 
 /// A view's way to where the wheel has scrolled it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Coast {
     /// How many rows below its rest the last frame drew the view, or above it when negative.
     to_go: f64,
     /// How many rows the wheel has scrolled it up since that frame, or down when negative.
     turned: i32,
-    /// The first row the wheel left it on.
+    /// The view's first row as the wheel last left it. Any other means that something else has
+    /// moved the view.
     rest: usize,
     drawn_at: Option<SystemTime>,
 }
@@ -51,9 +52,8 @@ impl Coast {
         self.rest = to;
     }
 
-    /// Works out how far from `offset`, the first row it rests on, the frame at `now` draws a view
-    /// `height` rows tall, a screen at most. Whatever else has moved it since the wheel did shows
-    /// at once.
+    /// Works out how many rows from `offset`, its rest, the frame at `now` draws the view: at most
+    /// `height`, a screen. A view that something besides the wheel has moved shows at its rest.
     fn advance(&mut self, offset: usize, height: NonZeroUsize, now: SystemTime) {
         if offset != self.rest {
             *self = Self::default();
@@ -70,13 +70,12 @@ impl Coast {
     }
 
     /// `to_go` in whole rows.
-    fn rows(&self) -> isize {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a part of a row can't be drawn"
-        )]
-        let rows = self.to_go as isize;
-        rows
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a part of a row can't be drawn"
+    )]
+    pub(super) fn rows(&self) -> isize {
+        self.to_go as isize
     }
 }
 
@@ -140,7 +139,7 @@ impl App {
     /// Works out how far from its rest the frame at `now` draws the tree, setting out anew when a
     /// jump has moved it since the last frame, and how far from its own it draws the page.
     pub(super) fn glide(&mut self, now: SystemTime) {
-        let coasted = self.glide.tree.rows();
+        let last_to_go = self.glide.tree.rows();
         let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
@@ -154,23 +153,47 @@ impl App {
             self.glide.tree = Coast::default();
         }
 
-        if self.is_shimmer_on() {
-            let (offset, height) = (self.offset(), self.view.height());
-            self.glide.tree.advance(offset, height, now);
-            let page = self.shown_page_view();
-            let (offset, height) = (page.offset(), page.height());
-            self.glide.page.advance(offset, height, now);
-        } else {
-            self.glide.tree = Coast::default();
-            self.glide.page = Coast::default();
-        }
+        self.coast(now);
         self.glide.to_go = self.glide.to_go_at(now) + self.tree_coast();
         self.glide.rest = self.rest();
 
         // The user's own hand brings these rows under the pointer, so they light up there.
-        if self.glide.tree.rows() != coasted {
+        if self.glide.tree.rows() != last_to_go {
             self.rest_pointer();
         }
+    }
+
+    /// Works out how far from their rests the wheel has the frame at `now` draw the tree and the
+    /// page.
+    fn coast(&mut self, now: SystemTime) {
+        if !self.is_shimmer_on() {
+            self.glide.tree = Coast::default();
+            self.shown_page_mut().coast = Coast::default();
+            return;
+        }
+
+        let (offset, height) = (self.offset(), self.view.height());
+        self.glide.tree.advance(offset, height, now);
+
+        let page = self.shown_page_mut();
+        let (offset, height) = (page.view.offset(), page.view.height());
+        page.coast.advance(offset, height, now);
+    }
+
+    /// Scrolls on by the rows the wheel has yet to show, after a row was held where it is drawn.
+    pub(super) fn carry_coast(&mut self) {
+        let rows = self.glide.tree.rows();
+        if rows != 0 {
+            let direction = if rows < 0 {
+                Direction::Down
+            } else {
+                Direction::Up
+            };
+            self.view
+                .wheel(direction, rows.unsigned_abs(), self.tree_lines());
+        }
+
+        self.glide.tree.rest = self.offset();
     }
 
     /// How far from its rest the wheel has the frame being drawn show the tree, whose cursor stays
@@ -187,13 +210,7 @@ impl App {
     /// Whether the last frame drew the tree or the page short of its rest, which is what arms the
     /// glide tick.
     pub fn is_gliding(&self) -> bool {
-        self.glide.to_go != Distance::default() || self.glide.page.rows() != 0
-    }
-
-    /// The first row the frame being drawn shows of the page.
-    pub fn drawn_page_offset(&self) -> usize {
-        self.page_offset()
-            .saturating_add_signed(self.glide.page.rows())
+        self.glide.to_go != Distance::default() || self.page().coast.rows() != 0
     }
 
     /// Whether something has moved the view since the last frame in a way that glides.
@@ -352,11 +369,16 @@ mod tests {
 
     /// Adds six files between the second and the third, as another program does.
     fn add_files_after_the_second(app: &mut App) {
+        add_files(app, "f001");
+    }
+
+    /// Adds six files under the one named `above`.
+    fn add_files(app: &mut App, above: &str) {
         let mut fs = test_fs::flat_fs(40);
-        let added = (0..6).map(|n| test_fs::file(&format!("f001-{n}"), 1, 1));
+        let added = (0..6).map(|n| test_fs::file(&format!("{above}-{n}"), 1, 1));
         fs.dirs.get_mut(Path::new("/w")).unwrap().extend(added);
         let changes = Changes {
-            paths: [PathBuf::from("/w/f001-0")].into(),
+            paths: [PathBuf::from(format!("/w/{above}-0"))].into(),
             ..Changes::default()
         };
         flow_for_event(app, AppEvent::Changed(changes), &fs);
@@ -515,6 +537,110 @@ mod tests {
             assert_eq!(line(&app), before, "frame {frame}");
         }
         assert_eq!(app.drawn_offset(), 10);
+    }
+
+    #[test]
+    fn a_fast_scroll_carries_on_as_the_rows_are_refreshed() {
+        let same_rows = |app: &mut App| app.refresh_rows(app.cursor_node());
+        let above = |app: &mut App| add_files(app, "f001");
+        let below = |app: &mut App| add_files(app, "f039");
+        for (case, refresh, rest) in [
+            ("same rows", &same_rows as &dyn Fn(&mut App), 10),
+            ("files above the pointer", &above, 16),
+            ("files below it", &below, 10),
+        ] {
+            for is_drawn in [true, false] {
+                let mut app = app();
+                mouse(&mut app, MouseEventKind::Moved, 6);
+                turn_wheel(&mut app, 10);
+                if is_drawn {
+                    app.glide(test_fs::now());
+                }
+                let pointed = |app: &App| app.rows()[app.row_under_pointer().unwrap()].id;
+                let before = pointed(&app);
+
+                refresh(&mut app);
+
+                assert_eq!(pointed(&app), before, "{case}, {is_drawn}");
+                app.glide(test_fs::now() + FRAME);
+                assert!(app.is_gliding(), "{case}, {is_drawn}");
+                app.glide(test_fs::now() + 20 * FRAME);
+                assert_eq!(app.drawn_offset(), rest, "{case}, {is_drawn}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_during_a_fast_scroll_gets_where_it_goes_as_the_rows_are_refreshed() {
+        let mut app = app();
+        turn_wheel(&mut app, 10);
+        app.glide(test_fs::now());
+        press(&mut app, "G");
+        mouse(&mut app, MouseEventKind::Moved, 6);
+
+        app.refresh_rows(app.cursor_node());
+
+        app.glide(test_fs::now() + FRAME);
+        app.glide(later());
+        assert_eq!((app.drawn_offset(), app.drawn_cursor()), (30, 39));
+    }
+
+    #[test]
+    fn a_page_the_wheel_drags_the_cursor_of_keeps_it_at_the_edge_that_is_drawn() {
+        let mut app = app_with_page_beside();
+        let mut now = later();
+        for (turn, line) in [
+            (MouseEventKind::ScrollDown, 0),
+            (MouseEventKind::ScrollUp, 4),
+        ] {
+            for _ in 0..10 {
+                wheel_at(&mut app, (45, 2), turn);
+            }
+
+            for frame in 0..=20 {
+                app.glide(now + FRAME * frame);
+                let lit = app.drawn_page_cursor_rows().start;
+                assert_eq!(lit - app.drawn_page_offset(), line, "{turn:?}, {frame}");
+            }
+            assert_eq!(app.drawn_page_cursor_rows(), app.page_cursor_rows());
+            now += 40 * FRAME;
+        }
+    }
+
+    #[test]
+    fn a_page_cursor_the_wheel_does_not_reach_stays_on_its_row() {
+        let mut app = app_with_page_beside();
+        press(&mut app, "4j");
+
+        for _ in 0..3 {
+            wheel_at(&mut app, (45, 2), MouseEventKind::ScrollDown);
+        }
+        app.glide(later());
+
+        assert!(app.drawn_page_offset() < app.page_offset());
+        assert_eq!(app.drawn_page_cursor_rows(), 4..5);
+    }
+
+    #[test]
+    fn the_next_files_page_shows_from_its_first_row_after_a_flick_to_the_top_of_the_last() {
+        let mut app = app_with_page_beside();
+        for turn in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+            for _ in 0..10 {
+                wheel_at(&mut app, (45, 2), turn);
+            }
+            app.glide(later());
+        }
+        assert_eq!(app.page_offset(), 0);
+        assert_ne!(app.drawn_page_offset(), 0);
+
+        press(&mut app, "<Esc>j<CR>");
+        let job = app.take_preview_request().unwrap();
+        app.apply_preview(done(job.path, 100));
+        app.lay_out_page(40, 5);
+        app.glide(later() + FRAME);
+
+        assert_eq!(app.drawn_page_offset(), 0);
+        assert!(!app.is_gliding());
     }
 
     #[test]

@@ -153,6 +153,7 @@ mod tests {
     use ratatui::text::Line;
 
     use super::*;
+    use crate::app::touch::tests::touch_at;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
@@ -377,6 +378,20 @@ mod tests {
                 .map(|(_, area)| area)
                 .collect(),
         )
+    }
+
+    #[test]
+    fn a_tapped_item_goes_out_while_the_tap_waits_and_its_row_stays_open() {
+        let mut app = coloured("", "3jm");
+        render_open_pane(&mut app, 34, 24);
+
+        touch_at(&mut app, (10, 1), 0);
+        let terminal = render_open_pane(&mut app, 34, 24);
+
+        let mut expected = vec![Area::Item; 9];
+        expected[0] = Area::Row;
+        assert_eq!(card(&app, &terminal), (5, expected));
+        insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
