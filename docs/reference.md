@@ -216,7 +216,7 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
 | the icon at the bottom right | click | open or close the feed |
 | the words beside that icon | click | go to [what they name](#the-corner) |
-| the tree, a page, the feed or a list | turn the wheel | scroll it three rows a turn |
+| the tree, a page, the feed or a list | turn the wheel | scroll it a row a turn; Rex sends a turn for each row your fingers cross on a trackpad |
 
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.
@@ -225,21 +225,22 @@ iTerm2.
 
 In Rex's iPhone app, your finger moves the highlight, which is the cursor's row, and a tap
 acts on that row wherever in the tree you tap. So you never have to hit a row, which is
-thinner than a fingertip. A row's menu works the same way.
+thinner than a fingertip. A row's menu works the same way, and there you can tap anywhere.
+A single tap acts after a quarter of a second, once no second tap has come.
 
 | On | Do this | To |
 | --- | --- | --- |
 | the tree | swipe up or down | move the highlight that way, a row for each row you cross |
 | the tree | flick | keep it moving after you let go, slower and slower |
 | the tree | tap, or touch and hold | open or close the highlighted folder, or the highlighted file's [peek](behaviour.md#the-peek) |
-| the tree | tap twice, within 350 ms | open [the highlighted row's menu](behaviour.md#the-menu-for-a-row) |
+| the tree | tap twice, within 250 ms | open [the highlighted row's menu](behaviour.md#the-menu-for-a-row) |
 | the highlighted row's `⋮`, or up to five cells left of it | tap | open its menu |
 | the highlighted file's peek | tap | open the file's [page](behaviour.md#the-page) |
 | the last row of that peek, or a page's header | tap the `⤢` | show the file [across the window](behaviour.md#the-look) |
 | a page's header | tap | go back |
-| a row's menu | swipe up or down | move the menu's highlight that way |
-| a row's menu | tap | do what the highlighted item says |
-| anywhere beside a row's menu | tap | close it |
+| anywhere, while a row's menu is open | swipe up or down | move the menu's highlight that way |
+| anywhere, while a row's menu is open | tap | do what the highlighted item says |
+| anywhere, while a row's menu is open | tap twice, within 250 ms | close the menu |
 | a page, the feed or a list | swipe up or down | scroll it, a row for each row you cross |
 
 Anywhere else, a tap does what a click does. A finger can't mark rows or resize the feed,

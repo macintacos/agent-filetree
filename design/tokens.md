@@ -84,6 +84,8 @@ What each slot means to a user is the table in
   `Shades::risen` mixes the text that far out of its ground.
 - **A jump:** the view and the cursor glide for `GLIDES`. `glided` says how far they have
   gone at a given age, on the menu's curve.
+- **A scroll:** what a fast scroll has yet to show shrinks to about a third every
+  `COASTS`. `coasted` says how much is left after a given time.
 - **A commit's cascade:** `cascade_step` says how long each row of one commit waits after
   the row above it, from `CASCADE_STEP` and `CASCADE_SPREAD`.
 

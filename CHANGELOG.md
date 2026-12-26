@@ -8,8 +8,8 @@ Each release has a section here, which becomes its GitHub release notes.
 
 - Shows where the tree is in your project. When the agent works in a folder inside it, the top row keeps the project's name, and the row below gives the folder's path, such as `crates/core`. The tree's rows fade in from the top down when it goes to another folder, unless `[shimmer] enabled` is `false`.
 - Glides the tree and the selection to where a jump, such as `G` or a click, takes them, in 0.15 seconds, unless `[shimmer] enabled` is `false`.
-- Works by thumb in Rex's iPhone app. Swipe up or down to move the highlight, which is the cursor's row, one row for each row you cross. Tap anywhere on the tree to open or close the highlighted row, and tap twice for its menu. A swipe and a tap work the same way in the menu. A mouse and a trackpad work as before.
-- Scrolls a page, the feed and a list one row for each row your finger crosses in Rex's iPhone app. Before, they scrolled three.
+- Works by thumb in Rex's iPhone app. Swipe up or down to move the highlight, which is the cursor's row, one row for each row you cross. Tap anywhere on the tree to open or close the highlighted row, and tap twice for its menu. In the menu, swipe to an item and tap anywhere to run it, or tap twice to close the menu. A single tap acts after a quarter of a second, once no second tap has come.
+- Scrolls one row for each turn of the wheel, not three. Rex sends a turn for each row your fingers cross on a trackpad, so the rows now keep up with them. After a fast scroll, the tree or a page slows to its rest, unless `[shimmer] enabled` is `false`. A mouse wheel that clicks may scroll less for each click than before.
 - Keeps up with a fast scroll or a flick over a slow connection, by drawing once for turns of the wheel that arrive together.
 - Is tested with OpenCode 2.6.7. Beside any other version, the bottom corner says `untested` until the agent's first call.
 - Gives the background of a marked row, and of the row under the cursor or the pointer, a little more room around the text. The room above and below needs a terminal that shows pictures through the Kitty graphics protocol, such as Rex.

@@ -326,14 +326,14 @@ The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel, a frame tick that runs only while something
-animates, and a faster one that runs only while the tree glides. Wheel turns that have
-already arrived share one frame. The terminal holds its picture while a frame is drawn,
-because a new size wipes the screen before the frame is laid out. SIGTERM, SIGHUP and the
-`--parent-pid` watch quit through that channel. Terminal input comes from a thread of its
-own (`event_loop::spawn_input`), because crossterm's read spins once the terminal hangs up
-and would starve that channel. crossterm reads a colour reply as key presses, so that
-thread also passes every event through `terminal_colours::ReplyFilter`, which takes those
-keys out of the input and gives the colours they carry, sent on as
+animates, and a faster one that runs only while the tree or a page glides. Wheel turns
+that have already arrived share one frame. The terminal holds its picture while a frame is
+drawn, because a new size wipes the screen before the frame is laid out. SIGTERM, SIGHUP
+and the `--parent-pid` watch quit through that channel. Terminal input comes from a thread
+of its own (`event_loop::spawn_input`), because crossterm's read spins once the terminal
+hangs up and would starve that channel. crossterm reads a colour reply as key presses, so
+that thread also passes every event through `terminal_colours::ReplyFilter`, which takes
+those keys out of the input and gives the colours they carry, sent on as
 `AppEvent::TerminalColours` (see Terminal colours below). `opencode::follow_session`,
 following `--service-file` or the default service file, reports what it hears through it
 as `AppEvent::Followed`, wrapping a `follow::Followed` from `src/follow.rs`, connection
@@ -511,13 +511,22 @@ As with the menu, the first frame that draws the tree starts its clock
 the text of the drawn rows back toward their grounds with `Shades::risen`. It is off
 without `App::is_shimmer_on`, and while the terminal's colours are unknown.
 
-`src/app/glide.rs` draws the tree's way to where a jump took it. The view itself moves at
-once, so keys and requests see where it rests, and `App::glide`, called last in
-`App::advance`, works out how far from there the frame shows it. `App::drawn_offset` and
-`App::drawn_cursor` are what a view draws and what the pointer is tested against, and
-`App::offset` and `App::cursor` are where the tree rests. These start no glide: the wheel,
-a finger's swipe, a single step, a row held in place as others come or go, a change of the
-tree's height, and anything without `App::is_shimmer_on`.
+`src/app/glide.rs` draws the tree's way to where a jump took it, and the tree's or a
+page's way to where the wheel scrolled it. The view itself moves at once, so keys and
+requests see where it rests, and `App::glide`, called last in `App::advance`, works out
+how far from there the frame shows it. `App::drawn_offset` and `App::drawn_cursor` are
+what a view draws and what the pointer is tested against, and `App::offset` and
+`App::cursor` are where the tree rests. `App::drawn_page_offset` and `App::page_offset`
+are the same two for a page.
+
+A jump runs on a clock, over `theme::GLIDES`. These start no glide: a finger's swipe, a
+single step, a row held in place as others come or go, a change of the tree's height, and
+anything without `App::is_shimmer_on`. A scroll has no clock, because the next turn can
+come at any time. `Coast` keeps how many rows are left to show, adds each turn to them,
+and has `theme::coasted` shrink them by the time since the last frame. It drops them when
+anything but the wheel has moved the view since, and a jump then sets out from where the
+last frame drew the tree. As the rows go by, `App::glide` puts the hover back on the one
+under the pointer, which `App::note_shift` has just cleared.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -691,11 +700,15 @@ is a finger's, and input is a mouse's until the next touch.
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
 finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row, or
 the item under the menu's cursor. `App::swipe` moves that cursor by one, the way the
-finger goes, or scrolls what else is there by `SWIPE_ROWS`. `App::tap` tells the second
-tap of a pair, which undoes what `Tapped` says the first did and opens the menu. A swipe
-takes the pointer away, and `App::menu_button_row` in `src/app/mouse.rs` then gives the
-menu's button to the cursor's row. `App::turn` there picks `App::wheel` or `App::swipe`,
-which share `App::scrolled_at` and `App::scroll`.
+finger goes, or scrolls what else is there. `App::tap` keeps a tap on the tree or on an
+open menu as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
+Otherwise the event loop, which `App::next_tap_end` tells how long to sleep, calls
+`App::finish_tap`, and `App::act_on_tap` does what one tap asks. `CursorState::Tapped`
+lights the row meanwhile. While a menu is open, `App::reachable_at` gives a finger the
+menu's highlighted item wherever it is. A swipe takes the pointer away, and
+`App::menu_button_row` in `src/app/mouse.rs` then gives the menu's button to the cursor's
+row. `App::turn` there picks `App::wheel` or `App::swipe`, which share `App::scrolled_at`
+and `App::scroll`.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies

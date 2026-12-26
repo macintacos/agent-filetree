@@ -130,8 +130,10 @@ The tree stays where it is when:
   scroll the view by a row, and the cursor moves only to stay on screen.
 - When a jump moves the cursor or the view more than a row, such as `G`, `<C-d>` or a
   click, both glide there in 0.15 seconds. Keys and clicks act at once, without waiting
-  for the glide. The wheel moves the view directly, and nothing glides with
-  `[shimmer] enabled = false`.
+  for the glide.
+- A turn of the wheel scrolls one row. A fast scroll of the tree or a page trails your
+  hand by a few rows and comes to rest about 0.2 seconds after it. A slow one shows each
+  row at once. With `[shimmer] enabled = false`, so does every scroll, and nothing glides.
 - `}` goes to the next row that is no deeper than this one, past what is in this folder.
   `{` goes back the same way, which from the first row in a folder is the folder's own
   row.
@@ -210,10 +212,10 @@ name turns bold instead, and an underline three letters wide moves along it.
 
 The companion draws about 30 frames a second while a row is lit,
 [a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
-[in another folder](#following-the-agents-directory), about 60 while the tree
-[glides](#moving-and-folding), and none otherwise. `[shimmer] enabled = false` stops the
-shimmer and the glide, and shows a menu and a new folder's rows whole at once. A row's
-running seconds still count.
+[in another folder](#following-the-agents-directory), about 60 while the tree or a page
+[glides or slows to its rest](#moving-and-folding), and none otherwise.
+`[shimmer] enabled = false` stops all of these, and shows a menu and a new folder's rows
+whole at once. A row's running seconds still count.
 
 While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
 agent reads or changes. A file inside a closed folder is revealed while its call runs and
@@ -235,8 +237,9 @@ footer says, and forgets the folders that activity opened so far.
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
 pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
-closes the menu. On a phone, tap twice to open it for the cursor's row. That row shows the
-`⋮` after a tap or a swipe, because a finger doesn't rest on a row as a pointer does.
+closes the menu. On a phone, [tap twice](#a-finger) to open it for the cursor's row, and
+twice again to close it. That row shows the `⋮` after a tap or a swipe, because a finger
+doesn't rest on a row as a pointer does.
 
 The menu lists what else you can do there, each with its key: open or close, edit, show a
 file across the whole window, Quick Look on macOS, give it to the agent, name it in the
@@ -251,8 +254,8 @@ until the menu closes.
 The row's facts, such as its line counts, move two cells left to make room for the `⋮`.
 Where the name needs that room, the facts go first, then two more cells from the name's
 middle, never from its end. While a menu it opened is up, the footer says
-`right-click or m opens it`, until you have opened one either way. A tap on the `⋮`
-doesn't bring up that hint.
+`right-click or m opens it`, until you have opened one either way. While one that you
+opened with a finger is up, it says `tap to run, tap twice to close`.
 
 On [a page](#the-page), `m` opens the menu under the page's header, for its file, and the
 first item closes the page. Closing the menu leaves you on the same line.
@@ -897,8 +900,12 @@ app.
 - **A tap acts on the cursor's row even when it is off screen**, and scrolls back to it.
 - **While `P` keeps a peek open**, a tap on the tree opens the page of the cursor's file,
   because that peek doesn't fold.
-- **The second tap of a double tap undoes the first**, then opens the menu. So a folder or
-  a peek is as you left it, though you may see it open or close for a moment.
+- **A tap on the tree waits a quarter of a second for a second one**, and only then opens
+  or closes the row. The row lights up at once, so you see that the tap arrived. A second
+  tap in that time opens the menu instead. A swipe or a key ends the wait early.
+- **While a menu is open, you can tap anywhere**, on the menu or beside it. One tap does
+  what the highlighted item says, after the same wait, and two taps close the menu and do
+  nothing else.
 - **Only Rex's iOS app gets this.** The companion asks Rex which device you last used its
   pane from, when it starts, when the pane changes size or gains the focus, and when a
   press or a scroll comes with no move of the pointer before it. In that app, a press or a
