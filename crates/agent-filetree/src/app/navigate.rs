@@ -8,7 +8,7 @@ use std::path::Path;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Row, Tree};
 
-use super::arrival::Arrival;
+use super::frame_clock::FrameClock;
 use super::page::Page;
 use super::preview::Region;
 use super::row_lines::RowLines;
@@ -295,9 +295,9 @@ impl App {
     }
 
     /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree shows it, else on
-    /// the first row; the sort order and name filter carry over, the old tree's expansion and git
-    /// statuses don't. Logs and returns false, leaving the tree as it is, when `dir` cannot be
-    /// listed.
+    /// the first row, and finds the project of the new root; the sort order and name filter carry
+    /// over, the old tree's expansion and git statuses don't. Logs and returns false, leaving the
+    /// tree as it is, when `dir` cannot be listed.
     // ponytail: `root_at_agent` reopens folders for the agent's moves; do the same here if users
     // miss them. The watcher's git folder stays the startup worktree's, so after a re-root into
     // another worktree or repo only the git poll sees commits made outside the agent.
@@ -316,7 +316,7 @@ impl App {
         self.search.drop_hidden(&tree);
         self.tree = tree;
         self.note_project(fs);
-        self.arrival = Some(Arrival::default());
+        self.arrival = Some(FrameClock::default());
         // Their ids name nodes of the old tree.
         self.rows.clear();
         self.repo = None;

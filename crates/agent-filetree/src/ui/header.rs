@@ -352,7 +352,11 @@ mod tests {
             // Each of these characters is two cells wide, and the buffer pads each with a blank.
             ("/work/日本語のプロジェクト", 10, "日 本 語 の ~"),
         ] {
-            let tree = Tree::new(Path::new(root), SortOrder::default(), &MemFs::default()).unwrap();
+            let fs = MemFs {
+                dirs: HashMap::from([(root.into(), Vec::new())]),
+                ..MemFs::default()
+            };
+            let tree = Tree::new(Path::new(root), SortOrder::default(), &fs).unwrap();
 
             let row = header(&mut app_with_config(tree, ""), width);
 
@@ -397,6 +401,9 @@ mod tests {
             Path::new(test_fs::ROOT).join(".git"),
             "gitdir: /src/orbit/.git/modules/wt\n".to_owned(),
         );
+        submodule
+            .dirs
+            .insert("/src/orbit/.git/modules/wt".into(), Vec::new());
         for (fs, project) in [
             (worktree_of("/src/orbit/.git"), "orbit"),
             (worktree_of("/src/orbit/.bare"), "orbit"),
@@ -416,15 +423,6 @@ mod tests {
         }
     }
 
-    /// `fs`, where neither `crates` nor `crates/core` is a repository of its own.
-    fn nested(mut fs: MemFs) -> MemFs {
-        for folder in ["crates", "crates/core"] {
-            let git = Path::new(test_fs::ROOT).join(folder).join(".git");
-            fs.links.insert(git, None);
-        }
-        fs
-    }
-
     /// An app whose tree went to `folder` of the fixture's root with the agent.
     fn moved_to(folder: &str, fs: &MemFs) -> App {
         let mut app = typed("");
@@ -436,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_root_inside_the_project_shows_its_path_under_the_projects_name() {
-        let fs = nested(test_fs::fixture_fs());
+        let fs = test_fs::fixture_fs();
         for (folder, height, expected) in [
             ("crates", 24, ["agent-filetree", "crates", "", "core"]),
             (
@@ -477,7 +475,7 @@ mod tests {
 
     #[test]
     fn a_tree_that_starts_inside_the_project_shows_its_path_before_git_is_read() {
-        let mut app = started_in_core(&nested(test_fs::fixture_fs()));
+        let mut app = started_in_core(&test_fs::fixture_fs());
 
         assert_eq!(header(&mut app, 40), "agent-filetree");
         assert_eq!(hint(&mut app, 40).trim_end(), "crates/core");
@@ -485,14 +483,12 @@ mod tests {
 
     #[test]
     fn a_root_whose_repo_goes_away_is_its_own_project() {
-        let mut fs = nested(test_fs::fixture_fs());
+        let mut fs = test_fs::fixture_fs();
         let mut app = started_in_core(&fs);
         read_git(&mut app, Some(on_branch_repo("main")), &fs);
         assert_eq!(header(&mut app, 40), "agent-filetree git main");
 
-        for folder in Path::new(test_fs::ROOT).ancestors() {
-            fs.links.insert(folder.join(".git"), None);
-        }
+        fs.links.insert(Path::new(test_fs::ROOT).join(".git"), None);
         read_git(&mut app, None, &fs);
 
         assert_eq!(header(&mut app, 40), "core");
@@ -500,8 +496,23 @@ mod tests {
     }
 
     #[test]
+    fn a_root_that_becomes_a_repo_inside_another_is_its_own_project() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = started_in_core(&fs);
+        read_git(&mut app, Some(on_branch_repo("main")), &fs);
+        assert_eq!(header(&mut app, 40), "agent-filetree git main");
+
+        let git = Path::new(test_fs::ROOT).join("crates/core/.git");
+        fs.dirs.insert(git, Vec::new());
+        read_git(&mut app, Some(on_branch_repo("trunk")), &fs);
+
+        assert_eq!(header(&mut app, 40), "core git trunk");
+        assert_eq!(hint(&mut app, 40).trim_end(), "");
+    }
+
+    #[test]
     fn draws_a_tree_inside_the_project_under_its_path() {
-        let fs = nested(test_fs::fixture_fs());
+        let fs = test_fs::fixture_fs();
         let mut app = started_in_core(&fs);
         read_git(&mut app, Some(on_branch_repo("main")), &fs);
 
@@ -510,7 +521,7 @@ mod tests {
 
     #[test]
     fn the_roots_path_is_cut_from_the_left_and_a_name_too_long_for_the_row_from_the_right() {
-        let fs = nested(test_fs::fixture_fs());
+        let fs = test_fs::fixture_fs();
         for (width, expected) in [
             (11, "crates/core"),
             (10, "~/core"),
@@ -525,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_root_inside_a_worktree_keeps_its_main_checkouts_name() {
-        let fs = nested(worktree_of("/src/orbit/.git"));
+        let fs = worktree_of("/src/orbit/.git");
 
         assert_eq!(header(&mut moved_to("crates/core", &fs), 40), "orbit");
     }
@@ -533,9 +544,7 @@ mod tests {
     #[test]
     fn the_cursors_folder_goes_on_from_the_roots_path_in_a_quieter_colour() {
         let mut fs = deep_fs();
-        for folder in ["/w/crates", "/w/crates/api", "/w/crates/api/src"] {
-            fs.links.insert(Path::new(folder).join(".git"), None);
-        }
+        fs.dirs.insert("/w/.git".into(), Vec::new());
         let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
         let mut app = app_with_config(tree, "");
         app.set_shades(&van_helsing_shades());
@@ -562,9 +571,7 @@ mod tests {
         let files = fs.dirs[Path::new("/w/crates/api/src")].clone();
         fs.dirs.insert(crates.into(), vec![test_fs::dir(long, 1)]);
         fs.dirs.insert(crates.join(long), files);
-        for folder in [crates, &crates.join(long)] {
-            fs.links.insert(folder.join(".git"), None);
-        }
+        fs.dirs.insert("/w/.git".into(), Vec::new());
         let tree = Tree::new(crates, SortOrder::default(), &fs).unwrap();
         let mut app = app_with_config(tree, "");
         app.note_project(&fs);

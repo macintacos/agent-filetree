@@ -11,6 +11,7 @@ mod corner;
 mod feed;
 mod folds;
 mod follow;
+mod frame_clock;
 mod git;
 mod grep;
 pub(crate) mod hands;
@@ -199,8 +200,8 @@ pub struct App {
     project: PathBuf,
     /// What `App::main_checkout` returns.
     main_checkout: Option<String>,
-    /// `None` until the first re-root.
-    arrival: Option<arrival::Arrival>,
+    /// Times the tree coming up on a new root; `None` until the first re-root.
+    arrival: Option<frame_clock::FrameClock>,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,

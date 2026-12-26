@@ -505,10 +505,10 @@ says how much of it shows by then. Every item has its target from that first fra
 
 `src/app/arrival.rs` times the tree coming up on a new root, which `App::re_root` starts.
 As with the menu, the first frame that draws the tree starts its clock
-(`App::time_arrival`). `theme::row_arrived` says how far up each row is by then, and
-`raise` in `src/ui.rs` mixes the text of the drawn rows back toward their grounds with
-`Shades::risen`. It is off without `App::is_shimmer_on`, and while the terminal's colours
-are unknown.
+(`App::time_arrival`); both clocks are the `FrameClock` of `src/app/frame_clock.rs`.
+`theme::row_arrived` says how far up each row is by then, and `raise` in `src/ui.rs` mixes
+the text of the drawn rows back toward their grounds with `Shades::risen`. It is off
+without `App::is_shimmer_on`, and while the terminal's colours are unknown.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -908,8 +908,8 @@ file's row, and a closed folder's, with its line counts. Outside a repo all of t
 `App::project` is the git worktree that holds the root, or the root outside git, and
 `App::main_checkout` names it by its main checkout's folder when it is a linked worktree.
 `App::note_project` finds both at startup and on every re-root, so the header names the
-project before git answers. It runs again when a read of git finds a repo where the last
-one found none, or none where it found one.
+project before git answers. It runs again on each read of git that changes what is shown,
+because a repo may have appeared or gone away.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the
