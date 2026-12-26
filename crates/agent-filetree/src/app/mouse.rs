@@ -779,7 +779,7 @@ impl App {
         };
 
         if let Some((target, cells)) = pressed {
-            let can_leave_another = match target {
+            let can_uncover_another = match target {
                 Target::Key(_)
                 | Target::Item(_)
                 | Target::CornerCall(_)
@@ -789,7 +789,7 @@ impl App {
                 Target::Peek => !self.is_by_finger(),
                 _ => false,
             };
-            if can_leave_another {
+            if can_uncover_another {
                 self.mouse.spent = Some(Spent {
                     target,
                     cells,

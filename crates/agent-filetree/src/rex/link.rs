@@ -231,9 +231,9 @@ impl Desk {
 
     fn device(&self) -> anyhow::Result<Device> {
         let owner = place::owner(&self.view()?, self.own()?)?.context("no app owns the pane")?;
-        let client = json!({"client_id": owner}).to_string();
+        let params = json!({"client_id": owner}).to_string();
 
-        device::parse(&self.ask(&["api", "call", "client.inspect", &client])?)
+        device::parse(&self.ask(&["api", "call", "client.inspect", &params])?)
     }
 
     /// Zooms `window`'s focused pane, or puts the layout back. By window rather than by pane,

@@ -170,11 +170,11 @@ impl App {
 
     fn rest(&self) -> Option<Rest> {
         let lines = self.tree_lines();
-        let top = lines.row_to(self.offset());
+        let top_row = lines.row_to(self.offset());
 
         Some(Rest {
-            top: self.rows.get(top)?.id,
-            past_top: self.offset().saturating_sub(lines.line_of(top)),
+            top: self.rows.get(top_row)?.id,
+            past_top: self.offset().saturating_sub(lines.line_of(top_row)),
             cursor: self.rows.get(self.shown_cursor())?.id,
         })
     }

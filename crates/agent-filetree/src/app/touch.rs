@@ -30,7 +30,7 @@ const SWIPE_ROWS: usize = 1;
 
 /// What tells a finger from a mouse, and one tap from the next.
 #[derive(Debug, Default)]
-pub(super) struct Touch {
+pub(super) struct TouchInput {
     /// The cell the last move or drag reported, not its `text_cell`, which a new layout changes.
     reached: Option<Position>,
     /// What the last press, turn of the wheel or move came from.

@@ -170,7 +170,7 @@ pub struct App {
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
     mouse: mouse::Mouse,
-    touch: touch::Touch,
+    touch: touch::TouchInput,
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
@@ -345,7 +345,7 @@ impl App {
             notice: None,
             clipboard: None,
             mouse: mouse::Mouse::default(),
-            touch: touch::Touch::default(),
+            touch: touch::TouchInput::default(),
             glyphs,
             time_zone: TimeZone::UTC,
             shades: Shades::default(),

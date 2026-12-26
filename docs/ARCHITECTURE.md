@@ -680,10 +680,10 @@ Rex's iPhone app sends what a finger does as mouse input. Measured with
 
 A mouse reports a move to a cell before it presses or turns the wheel there. So
 `App::note_pointing` takes a press or a turn with no such move for a finger's, but only
-while Rex says the pane is on a phone (`Touch::device`): some terminals report no moves at
-all. The question is due at the start. `App::ask_device` makes it due again on a new size,
-on a focus and on such a press or turn from a computer, once for each cell. While an
-answer is on its way, it waits for that answer and is then asked once more.
+while Rex says the pane is on a phone (`TouchInput::device`): some terminals report no
+moves at all. The question is due at the start. `App::ask_device` makes it due again on a
+new size, on a focus and on such a press or turn from a computer, once for each cell.
+While an answer is on its way, it waits for that answer and is then asked once more.
 `App::take_device_question` hands it to the loop. When the answer names another device,
 `App::device_found` forgets the mouse's last cell and the pointer, so a touch on that cell
 is a finger's, and input is a mouse's until the next touch.
