@@ -230,8 +230,10 @@ impl Desk {
     }
 
     fn device(&self) -> anyhow::Result<Device> {
-        let owner = place::owner(&self.view()?, self.own()?)?.context("no app owns the pane")?;
-        let params = json!({"client_id": owner}).to_string();
+        let own = self.own_id()?;
+        let size = self.ask(&["block", "call", "-s", own, "-b", own, "size"])?;
+        let client = device::client(&size)?.context("no app shows the pane")?;
+        let params = json!({"client_id": client}).to_string();
 
         device::parse(&self.ask(&["api", "call", "client.inspect", &params])?)
     }
@@ -324,9 +326,9 @@ mod tests {
     /// Long enough for a loaded machine to start a script.
     const LIMIT: Duration = Duration::from_secs(20);
 
-    /// A folder holding a fake `rex` that answers `session.view`, `program_status` and
-    /// `client.inspect` of `client:phone` with the files `view`, `status` and `client` in it, and
-    /// fails when there is no such file or for another client. For anything else it adds a line
+    /// A folder holding a fake `rex` that answers `session.view`, `program_status`, `size` and
+    /// `client.inspect` of `client:phone` with the files `view`, `status`, `size` and `client` in it,
+    /// and fails when there is no such file or for another client. For anything else it adds a line
     /// with its arguments to `calls` and takes `next` for its `view`, if there is one.
     struct FakeRex(tempfile::TempDir);
 
@@ -336,6 +338,7 @@ mod tests {
             let script = format!(
                 "#!/bin/sh\ncd '{}'\ncase \"$*\" in\n*session.view*) cat view;;\n\
                  *program_status*) cat status;;\n\
+                 *' -b block:tree size') cat size;;\n\
                  *client.inspect*'\"client_id\":\"client:phone\"'*) cat client;;\n\
                  *client.inspect*) exit 1;;\n\
                  *) echo \"$*\" >> calls\n[ ! -e next ] || mv next view;;\nesac\n",
@@ -410,25 +413,43 @@ mod tests {
     }
 
     #[test]
-    fn the_device_is_that_of_the_app_that_owns_the_pane() {
-        let rex = FakeRex::new();
-        let mut window = window_of("window:w", "block:tree", None);
-        rex.answers("client", r#"{"client": {"info": {"platform": "ios"}}}"#);
+    fn the_device_is_the_owners_or_without_one_the_last_to_size_the_pane() {
+        let asked = |client: &str, second: u8| {
+            json!({
+                "client_id": client,
+                "columns": 38,
+                "rows": 46,
+                "updated_at": format!("2026-12-26T17:26:{second}.5-05:00"),
+            })
+        };
+        let (phone, mac) = ("client:phone", "client:mac");
+        for (owner, desired, device) in [
+            (Some(phone), json!([asked(mac, 59)]), Device::Touchscreen),
+            (Some(mac), json!([asked(phone, 59)]), Device::Computer),
+            (
+                None,
+                json!([asked(phone, 57), asked(mac, 12)]),
+                Device::Touchscreen,
+            ),
+            (
+                None,
+                json!([asked(phone, 12), asked(mac, 57)]),
+                Device::Computer,
+            ),
+            (None, json!([]), Device::Computer),
+            (None, json!(null), Device::Computer),
+        ] {
+            let rex = FakeRex::new();
+            rex.answers("client", r#"{"client": {"info": {"platform": "ios"}}}"#);
+            let size = json!({"columns": 38, "rows": 46, "owner": owner, "desired": desired});
+            rex.answers("size", size.to_string());
 
-        rex.answers("view", view("window:w", &[window.clone()]));
-        assert_eq!(
-            rex.run([Request::FindDevice]),
-            [News::Device(Device::Computer)],
-            "no app owns it"
-        );
-
-        window["layers"][0]["blocks"] =
-            json!([{"block_id": "block:tree", "owner": "client:phone"}]);
-        rex.answers("view", view("window:w", &[window]));
-        assert_eq!(
-            rex.run([Request::FindDevice]),
-            [News::Device(Device::Touchscreen)]
-        );
+            assert_eq!(
+                rex.run([Request::FindDevice]),
+                [News::Device(device)],
+                "{size}"
+            );
+        }
     }
 
     #[test]

@@ -1642,8 +1642,9 @@ pub(super) mod tests {
     #[test]
     fn a_finger_scrolls_the_feed_a_line_at_a_time_and_lights_none() {
         let mut app = app_with_open_feed(12);
-        let newest = app.feed_offset();
         app.device_found(Device::Touchscreen);
+        drawn(&mut app);
+        let newest = app.feed_offset();
 
         mouse(
             &mut app,

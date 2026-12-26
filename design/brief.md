@@ -50,8 +50,12 @@ must also hold from 28 to 48 columns and at 16 rows.
   focus leave the row under the pointer where it is, or the press goes to the row the user
   saw.
 - **Show a control where the pointer is.** The header's toggles appear under the pointer
-  and leave with it, so a narrow pane rests on content. A finger leaves no pointer behind,
-  so after a tap or a swipe the menu's button is on the cursor's row.
+  and leave with it, so a narrow pane rests on content.
+- **On a touchscreen, show each control and make it look like a button.** A finger has no
+  hover, so a control that waits for one can't be found. The header's toggles, `?`, the
+  corner's icon, and the chevron and `⤢` of a page over the tree each lie on a ground of
+  their own, and the toggles have words too. The menu's button is on the cursor's row. A
+  tap close to a small control presses it.
 - **On a phone, let the finger move the cursor and a tap act on it.** A row is thinner
   than a fingertip, so nobody has to hit one. A swipe moves the cursor of the tree or of a
   row's menu one row for each row the finger crosses, the way the finger goes. A tap

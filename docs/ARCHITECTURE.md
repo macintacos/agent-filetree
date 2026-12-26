@@ -655,18 +655,20 @@ the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over th
 below. Otherwise `header::draw_place` draws that row: the root's path in `App::project`,
 then the way on to `App::folder_above`, the cursor's folder once its row has scrolled off.
 `ui::draw` gives a pane under 24 rows that row too while the root is not the project's
-top. `ui/footer.rs` draws the help key or the kept search, the line of a page over the
-pane where `corner::width` leaves it room, and the counts, or a notice in their place, and
-words every `Notice`. `ui/corner.rs` draws the icon at the footer's right end and what the
-agent is doing beside it, which `App::agent_state` in `app/corner.rs` works out from the
-connection and the shown family's feed, or the pointer to its file off screen, or the keys
-sheet's own line; `ui/command.rs` shortens the command it names. `App::advance` notes
-which call the corner names, so that a name stays for 1.5 seconds, and `App::note_input`
-ends its word on the files the last turn changed. Each control draws within cells that do
-not depend on what it says, so nothing moves under the pointer. `App::next_agent_change`
-and the 3 s limit on a pointer resting on the header join `App::next_wake`, so the loop
-redraws when a running command's seconds or a line's age change and nothing else would
-wake it.
+top. While `App::is_on_touchscreen`, it also gives `toggles::draw_bar` two rows under the
+header for the same toggles as buttons, and `ground::raise_control` lays a ground under
+the small controls of the footer and of a page over the tree. `ui/footer.rs` draws the
+help key or the kept search, the line of a page over the pane where `corner::width` leaves
+it room, and the counts, or a notice in their place, and words every `Notice`.
+`ui/corner.rs` draws the icon at the footer's right end and what the agent is doing beside
+it, which `App::agent_state` in `app/corner.rs` works out from the connection and the
+shown family's feed, or the pointer to its file off screen, or the keys sheet's own line;
+`ui/command.rs` shortens the command it names. `App::advance` notes which call the corner
+names, so that a name stays for 1.5 seconds, and `App::note_input` ends its word on the
+files the last turn changed. Each control draws within cells that do not depend on what it
+says, so nothing moves under the pointer. `App::next_agent_change` and the 3 s limit on a
+pointer resting on the header join `App::next_wake`, so the loop redraws when a running
+command's seconds or a line's age change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -707,7 +709,8 @@ new size, on a focus and on such a press or turn from a computer, once for each 
 While an answer is on its way, it waits for that answer and is then asked once more.
 `App::take_device_question` hands it to the loop. When the answer names another device,
 `App::device_found` forgets the mouse's last cell and the pointer, so a touch on that cell
-is a finger's, and input is a mouse's until the next touch.
+is a finger's. From then on a touchscreen counts as used by a finger, and a computer as
+used by a mouse, until the next input says otherwise.
 
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
 finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.
@@ -719,8 +722,10 @@ as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
 lights the row meanwhile. While a menu is open, `App::reachable_at` gives a finger the
 menu's highlighted item wherever it is. A swipe takes the pointer away, and
 `App::menu_button_row` in `src/app/mouse.rs` then gives the menu's button to the cursor's
-row. `App::turn` there picks `App::wheel` or `App::swipe`, which share `App::scrolled_at`
-and `App::scroll`.
+row. Before a finger's press or release looks for its target, `App::touched_cell` moves it
+onto a small control within `FINGERTIP` of it, which `App::nearest_control` finds in the
+hit map. `App::turn` there picks `App::wheel` or `App::swipe`, which share
+`App::scrolled_at` and `App::scroll`.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies
@@ -1023,16 +1028,18 @@ the call then fails like any other. `Request::Locate` reads `session.view`, whic
 width, whether it is zoomed and whether it has the focus. The loop asks for the place once
 at start, after focus reporting is on, so a companion opened beside the agent draws out of
 focus at once; a focus change the terminal reports outranks the answer.
-`Request::FindDevice` finds the pane's owner in `session.view`, the Rex app the user last
-used the pane from, and `src/rex/device.rs` reads from `client.inspect` whether that app
-runs on iOS. A phone becomes the owner only with its first touch, so that touch is still a
-mouse's. Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its
-window. `Unzoom` first checks that the companion's pane is the one zoomed, and answers
-with the place the pane has after it. `Float` wraps its program in a shell that focuses
-the companion's pane once the program is done, because Rex picks the next pane by its
-place in the layout; one that can't open comes back as `News::FloatFailed` for the footer.
-While a look is open, the thread reads the agent's `program_status` every second
-(`STATUS_POLL`), and `src/rex/status.rs` picks the record to show.
+`Request::FindDevice` asks for the pane's `size`. In the answer, `src/rex/device.rs` finds
+the pane's owner, the Rex app the user last used it from. While the pane has no owner, it
+takes the last app that asked for a size. Then it reads from `client.inspect` whether that
+app runs on iOS. A phone becomes the owner of a Mac's pane only with its first touch, so
+that touch is still a mouse's. Zooming goes by window, because `rex zoom -b` also focuses
+the pane and shows its window. `Unzoom` first checks that the companion's pane is the one
+zoomed, and answers with the place the pane has after it. `Float` wraps its program in a
+shell that focuses the companion's pane once the program is done, because Rex picks the
+next pane by its place in the layout; one that can't open comes back as
+`News::FloatFailed` for the footer. While a look is open, the thread reads the agent's
+`program_status` every second (`STATUS_POLL`), and `src/rex/status.rs` picks the record to
+show.
 
 The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`

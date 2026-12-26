@@ -6,6 +6,28 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-26: Buttons in view on a touchscreen
+
+- **Asked:** "when the agent filetree is being viewed on a touch device", "more of the
+  buttons need to be visible", such as those at the top, "since there isn't a hover state
+  like there is when I'm on a desktop with a mouse". The layout could change to suit.
+- **Measured:** the panes the maintainer uses. On the iPad the tree has 38 columns and 46
+  rows, with cells of 10 by 19 points. On the iPhone a pane has 44 columns, and 15 rows
+  over the keyboard, with cells of 8 by 16 points. Apple asks for targets of 44 points.
+- **Compared:** the toggles always in the header row, against a bar of buttons under it.
+  In the header each is three cells wide and one row tall, about 30 by 19 points on the
+  iPad, and the branch has no room.
+- **Won:** the bar. A button is six to eight cells wide and two rows tall, and a tap on
+  the row below presses it too. That makes about 60 by 57 points on the iPad. Over the
+  iPhone's keyboard there is no blank row, and a button is about 60 by 32 points. `?`, the
+  corner's icon, and a page's chevron and `⤢` lie on grounds of their own, and a tap close
+  to one presses it.
+- **Why:** a finger can't look for a control by hovering, and an icon alone doesn't say
+  what it does. The words cost nothing where the button is already as wide as a fingertip.
+- **Costs:** two rows of the tree, on touchscreens only.
+- **Left alone:** the layout on a computer. There are no new buttons for what only keys
+  do, such as search.
+
 ## 2026-12-26: A trackpad scroll slows to its rest
 
 - **Asked:** scrolling with the Mac's trackpad "feels less polished compared to how it

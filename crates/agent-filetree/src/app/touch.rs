@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::rex::Device;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseEventKind};
-use ratatui::layout::Position;
+use ratatui::layout::{Margin, Position};
 
 use super::menu::Opener;
 use super::mouse::{Scrolled, Target};
@@ -26,6 +26,8 @@ use super::{App, Flow};
 const DOUBLE_TAP: Duration = Duration::from_millis(250);
 /// How many rows show past the cursor as a finger moves it, so that the user sees what comes.
 const SWIPE_CONTEXT: usize = 3;
+/// How many cells a fingertip covers to each side of the one it is on, and above and below it.
+const FINGERTIP: Margin = Margin::new(3, 1);
 
 /// What tells a finger from a mouse, and one tap from the next.
 #[derive(Debug, Default)]
@@ -100,9 +102,25 @@ impl App {
         };
     }
 
-    /// Whether the last press, turn of the wheel or move was a finger's.
+    /// Whether the last press, turn of the wheel or move was a finger's, or the pane is on a
+    /// touchscreen and none has come yet.
     pub(super) fn is_by_finger(&self) -> bool {
         self.touch.pointing == Pointing::Finger
+    }
+
+    /// Whether the pane is on a phone or a tablet, whose controls show without a pointer on them.
+    pub fn is_on_touchscreen(&self) -> bool {
+        self.touch.device == Device::Touchscreen
+    }
+
+    /// The cell that a finger at `at` means: the nearest one of a small control that the fingertip
+    /// covers, unless it is on something with a tap of its own.
+    pub(super) fn touched_cell(&self, at: Position) -> Position {
+        if !self.is_by_finger() || self.menu.is_some() || self.is_palette_open() {
+            return at;
+        }
+
+        self.nearest_control(at, FINGERTIP).unwrap_or(at)
     }
 
     /// Has Rex asked what the pane is used on, once more when it has yet to answer.
@@ -127,8 +145,8 @@ impl App {
         is_due
     }
 
-    /// Takes in what Rex says the pane is used on. Another device than before starts with no finger
-    /// down and no pointer in the pane.
+    /// Takes in what Rex says the pane is used on. Another device than before starts with no pointer
+    /// in the pane, and a touchscreen as if a finger had just left it.
     pub(super) fn device_found(&mut self, device: Device) -> Flow {
         let is_due_again = self.touch.question == DeviceQuestion::AskedTooSoon;
         self.touch.question = if is_due_again {
@@ -141,7 +159,10 @@ impl App {
         if has_changed {
             self.touch.device = device;
             self.touch.reached = None;
-            self.touch.pointing = Pointing::Mouse;
+            self.touch.pointing = match device {
+                Device::Computer => Pointing::Mouse,
+                Device::Touchscreen => Pointing::Finger,
+            };
             self.forget_pointer();
         }
 

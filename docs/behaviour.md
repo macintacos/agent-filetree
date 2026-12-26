@@ -913,14 +913,20 @@ app.
   what the highlighted item says, after the same wait. The highlight goes out until then,
   so you see that the tap arrived. Two taps close the menu and do nothing else.
 - **With no menu open, a tap anywhere else acts at once**: on a `⤢`, a page's header, a
-  list, the feed, the header or the footer.
-- **Only Rex's iOS app gets this.** The companion asks Rex which device you last used its
-  pane from, when it starts, when the pane changes size or gains the focus, and when a
-  press or a scroll comes with no move of the pointer before it. In that app, a press or a
-  scroll that no move led to is a finger's. Everything else is a mouse's, in Rex and in
-  any other terminal.
-- **Your first touch acts as a click or a turn of the wheel** when you go from a Mac to
-  your phone, because Rex names your phone only once you have touched the pane.
+  list, the feed, a button or the footer.
+- **You don't have to hit a small control exactly.** A tap up to three cells beside `?`,
+  the icon in the bottom corner, a page's header or a `⤢`, or on the row above or below
+  one, presses it, even when it lands on the tree or a peek. Near the `⤢` in a page's
+  header, the `⤢` wins. A tap on a line of the feed or on a button does what that says.
+- **Only Rex's iOS app gets this**, on an iPhone or an iPad. The companion asks Rex which
+  device you last used its pane from. If you have used it from none yet, it asks which one
+  showed it last. It asks when it starts, when the pane changes size or gains the focus,
+  and when a press or a scroll comes with no move of the pointer before it. In that app, a
+  press or a scroll that no move led to is a finger's. Everything else is a mouse's, in
+  Rex and in any other terminal.
+- **Your first touch acts as a click or a turn of the wheel** when you last used the pane
+  from a Mac, because until you touch it Rex still names the Mac. The
+  [buttons](#the-buttons-on-a-touchscreen) come up with that touch too.
 
 ## The header
 
@@ -947,8 +953,23 @@ focus, and after 3 seconds without a mouse event, because a pointer that leaves 
 says nothing. They also work while the `/` prompt is open, and a click leaves it open.
 While a palette, the keys sheet or a row's menu is open, the header stays as it is.
 
-While the pointer is off the header, the row under it says where the tree is in the
-project:
+### The buttons on a touchscreen
+
+In Rex on an iPhone or an iPad, the five toggles are
+[a row of buttons](reference.md#the-headers-toggles) under the header, and the header
+keeps the branch. They are there with a trackpad or a mouse too. The row under the
+buttons, blank or with a path, belongs to them: a tap on it presses the button above. For
+3 seconds after a tap, that row says what the next tap does. The buttons work while the
+`/` prompt is open.
+
+A list or a page covers the buttons. Under 26 columns they show their icons without the
+words. A pane under 12 rows leaves them out, and a tap on the header there shows the
+toggles in it for 3 seconds.
+
+### The row under the header
+
+While the pointer is off the header, the row under it, or under the buttons, says where
+the tree is in the project:
 
 - **At the project's top**, it is blank until the row of the cursor's folder scrolls off
   the top. Then it shows that folder's path. A pane under 24 rows has no such row.
@@ -957,7 +978,8 @@ project:
   the path goes on to that folder in a quieter colour.
 
 Paths start at the project's top and are cut from the left to fit. When not even the last
-name fits, the path is cut from the right instead. A click on the row does nothing.
+name fits, the path is cut from the right instead. A click on the row does nothing, except
+under a button.
 
 ## The footer
 

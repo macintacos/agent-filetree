@@ -67,6 +67,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
     } else {
         frame.render_widget(words, right_end(area, 1 + words_width));
         frame.render_widget(icon, right_end(area, 1));
+        ground::raise_control(frame, app, right_end(area, 1));
     }
 }
 

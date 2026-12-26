@@ -12,8 +12,9 @@ does.
 
 From top to bottom, the pane holds the header, the root's path while the tree is in a
 folder inside the project, a blank row, the tree, the activity feed while it is open,
-another blank row, and the footer. The blank rows need a pane of 24 rows. A page covers
-the header and the tree.
+another blank row, and the footer. The blank rows need a pane of 24 rows. On a touchscreen
+the [buttons](#buttons-on-a-touchscreen) come right under the header. A page covers the
+header, the buttons and the tree.
 
 The widths in this file count the pane's columns. The code measures the text area, which
 is two narrower, because the pane's first and last column hold no text.
@@ -90,7 +91,8 @@ round a new ground:
   ground, but not when it lies inside one, as the menu's picked item does.
 
 A diff's tinted lines, and the small controls in a header, a footer or a frame's title,
-stay square.
+stay square. On a touchscreen, those in the footer and in the header of a page over the
+tree lie on round grounds, as [Buttons on a touchscreen](#buttons-on-a-touchscreen) says.
 
 Where its corners are round, a ground also has a little room above and below its text.
 `ground::spread` draws each ground in `App::rounded` that has `Sides::Out` on into the
@@ -198,7 +200,33 @@ branch: sort, folds, auto-collapse, keeping a peek open, and details. Each is th
 wide. The row below says what a click on the pointed one does and its key, such as
 `collapse every folder zM`. With the pointer beside the toggles, that row says what the
 header had to cut, then the last git call. The toggles leave with the pointer, on a key,
-when the pane loses the focus, or three seconds after the last mouse event.
+when the pane loses the focus, or three seconds after the last mouse event. Where a
+touchscreen shows the buttons, the header keeps the branch. In a pane too short for them,
+a tap on the header brings up the toggles in it.
+
+## Buttons on a touchscreen
+
+On an iPhone or an iPad (`App::is_on_touchscreen`), a finger can't rest on a control to
+bring it up or to light it. So the controls show at all times, on the ground a mouse's
+hover would give them (`Ground::Hover`).
+
+`toggles::draw_bar` draws the five toggles as buttons under the header, two rows tall,
+with a blank cell between them. They share the width of the text. Each has the toggle's
+icon over one short word: `sort`, `fold` or `open`, `auto`, `peek` and `info`. The icon of
+a switch that is off is faint, and its word is `Ink::Dim`. A pressed button steps up to
+the menu's ground. After a tap, the row below the buttons says what the next tap does, as
+it does for a pointer.
+
+What gives way: under 26 columns the words don't fit, so the icons stand alone, and a pane
+under 12 rows has no buttons. A list covers the buttons. A search with no results yet
+draws under them.
+
+`ground::raise_control` puts the same ground under `?`, the corner's icon, and the chevron
+and `⤢` of a page over the tree, with a blank cell at each side of the glyph. These stay
+one row tall, so `App::nearest_control` lets a tap up to three cells beside one, or one
+row above or below it, press it. One that lands on the tree or a peek still presses the
+control. One on a line of the feed or on a button does what that says. In a page's header
+the `⤢` wins over the way back.
 
 ## Footer
 
@@ -440,10 +468,11 @@ the menu is open. The pill goes out while a tap waits to see whether a second co
 the user sees that the tap arrived. A tapped row of the tree lies on `Picked` for as long.
 
 `Glyphs::menu` is its button, at the right end of the row under the pointer, or of the
-cursor's row after a tap or a swipe. A mouse presses it on the row's last three cells, and
-a finger on the last six. Lit, it lies on the menu's own ground. It takes its two cells
-from the row's facts, then from the middle of the name, and never from the name's end.
-After a click on it, the footer says that a right-click or `m` opens the menu too.
+cursor's row on a touchscreen while no pointer moves. A mouse presses it on the row's last
+three cells, and a finger on the last six. Lit, it lies on the menu's own ground. It takes
+its two cells from the row's facts, then from the middle of the name, and never from the
+name's end. After a click on it, the footer says that a right-click or `m` opens the menu
+too.
 
 ## Prompts
 

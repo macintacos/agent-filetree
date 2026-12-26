@@ -223,10 +223,10 @@ iTerm2.
 
 ### On a phone
 
-In Rex's iPhone app, your finger moves the highlight, which is the cursor's row, and a tap
-acts on that row wherever in the tree you tap. So you never have to hit a row, which is
-thinner than a fingertip. A row's menu works the same way, and there you can tap anywhere.
-A single tap on the tree or in an open menu
+In Rex's iOS app, on an iPhone or an iPad, your finger moves the highlight, which is the
+cursor's row, and a tap acts on that row wherever in the tree you tap. So you never have
+to hit a row, which is thinner than a fingertip. A row's menu works the same way, and
+there you can tap anywhere. A single tap on the tree or in an open menu
 [waits for a second one](behaviour.md#a-finger) before it acts.
 
 | On | Do this | To |
@@ -239,14 +239,19 @@ A single tap on the tree or in an open menu
 | the highlighted file's peek | tap | open the file's [page](behaviour.md#the-page) |
 | the last row of that peek, or a page's header | tap the `⤢` | show the file [across the window](behaviour.md#the-look) |
 | a page's header | tap | go back |
+| a button under the header | tap | do what [the toggles' table](#the-headers-toggles) says |
+| the `?` at the bottom left | tap | list every key, or close the list |
+| the icon at the bottom right | tap | open or close the feed |
 | anywhere, while a row's menu is open | swipe up or down | move the menu's highlight that way |
 | anywhere, while a row's menu is open | tap | do what the highlighted item says |
 | anywhere, while a row's menu is open | tap twice, within 250 ms | close the menu |
 | a page, the feed or a list | swipe up or down | scroll it, a row for each row you cross |
 
-Anywhere else, a tap does what a click does. A finger can't mark rows or resize the feed,
-so use [the keys](#keys) for those. Rex passes on nothing for two fingers or a sideways
-swipe. A tap with three fingers arrives as a tap with one, so it can't do anything else.
+The `?`, the icon at the bottom right, a page's header and a `⤢` also take a tap
+[close beside them](behaviour.md#a-finger). Anywhere else, a tap does what a click does. A
+finger can't mark rows or resize the feed, so use [the keys](#keys) for those. Rex passes
+on nothing for two fingers or a sideways swipe. A tap with three fingers arrives as a tap
+with one, so it can't do anything else.
 
 A mouse or a trackpad works as [The mouse](#the-mouse) says on every device, because only
 [a finger](behaviour.md#a-finger) gets these.
@@ -254,16 +259,18 @@ A mouse or a trackpad works as [The mouse](#the-mouse) says on every device, bec
 ### The header's toggles
 
 Rest the pointer on the header, the top row, to see five toggles in the branch's place. A
-click on one runs its key's action, and the row below says what a click does. From left to
-right:
+click on one runs its key's action, and the row below says what a click does. In Rex on an
+iPhone or an iPad they are
+[buttons under the header](behaviour.md#the-buttons-on-a-touchscreen) instead, whatever
+you point with. From left to right:
 
-| Toggle | Keys | Its icon shows |
-| --- | --- | --- |
-| Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
-| Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
-| Auto-collapse | `zA` | on, or off in a faint grey |
-| Peek | `P` | on, or off in a faint grey |
-| Details | `I` | on, or off in a faint grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
+| Toggle | Keys | Its icon shows | Its button says |
+| --- | --- | --- | --- |
+| Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name | `sort` |
+| Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all | `fold`, or `open` when a tap expands all |
+| Auto-collapse | `zA` | on, or off in a faint grey | `auto` |
+| Peek | `P` | on, or off in a faint grey | `peek` |
+| Details | `I` | on, or off in a faint grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` | `info` |
 
 ## Signs and colours
 

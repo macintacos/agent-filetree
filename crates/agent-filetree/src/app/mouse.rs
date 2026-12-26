@@ -10,7 +10,7 @@ use agent_filetree::rex::HostMouse;
 use agent_filetree::theme::Ground;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::{Margin, Position, Rect};
 
 use super::launch::EDIT;
 use super::menu::Opener;
@@ -241,7 +241,8 @@ const AIM_FOR: Duration = Duration::from_secs(10);
 /// query. Anything else, and everything on the header, the tree and the feed while a palette is
 /// open, is ignored. A press or a wheel turn also clears the notice.
 ///
-/// A finger's clicks and turns of the wheel go to `App::tap` and `App::swipe` instead. Any event
+/// A finger's clicks and turns of the wheel go to `App::tap` and `App::swipe` instead, and a click
+/// beside a small control presses it, because a fingertip is wider than one. Any event
 /// that can't be a waiting tap's second one first does what that tap asks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let reported = Position::new(event.column, event.row);
@@ -258,6 +259,11 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         event.kind,
         MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
     );
+    let at = if can_be_second_tap {
+        app.touched_cell(at)
+    } else {
+        at
+    };
     let tap_flow = if can_be_second_tap {
         Flow::Continue
     } else {
@@ -359,6 +365,50 @@ impl App {
             let button = row_end(area, self.menu_button_cells());
             self.place_target(button, Target::MenuButton(row));
         }
+    }
+
+    /// The cell nearest to `at` of the small controls within `reach` of it, if any. What has a click
+    /// of its own at `at` keeps it, except that the way back from a page gives way to the expander
+    /// at its end.
+    pub(super) fn nearest_control(&self, at: Position, reach: Margin) -> Option<Position> {
+        let is_on_header = match self.mouse.target_at(at).map(|(target, _)| target) {
+            Some(Target::PageHeader) => true,
+            None
+            | Some(
+                Target::Tree
+                | Target::Row(_)
+                | Target::Fold(_)
+                | Target::Peek
+                | Target::Feed
+                | Target::Page,
+            ) => false,
+            Some(_) => return None,
+        };
+
+        let controls = self
+            .mouse
+            .targets
+            .iter()
+            .filter(|(_, target)| match target {
+                Target::Expander => true,
+                Target::Key(_) | Target::Corner | Target::CornerCall(_) | Target::PageHeader => {
+                    !is_on_header
+                }
+                _ => false,
+            });
+        controls
+            .filter(|(cells, _)| !cells.is_empty() && cells.outer(reach).contains(at))
+            .map(|&(cells, target)| {
+                let nearest = Position {
+                    x: at.x.clamp(cells.x, cells.right() - 1),
+                    y: at.y.clamp(cells.y, cells.bottom() - 1),
+                };
+                // A cell is about twice as tall as it is wide.
+                let distance = nearest.x.abs_diff(at.x) + 2 * nearest.y.abs_diff(at.y);
+                (target != Target::Expander, distance, nearest)
+            })
+            .min_by_key(|&(is_other, distance, _)| (is_other, distance))
+            .map(|(.., nearest)| nearest)
     }
 
     /// Places a target on each header toggle, drawn side by side in `strip`, which a narrow

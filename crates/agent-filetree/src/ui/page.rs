@@ -80,6 +80,9 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
     }
     draw_rows(frame, app, body, &fields, now);
     ground::draw_ends(frame, app, rows);
+    if spot == Spot::Cover {
+        raise_controls(frame, app, area);
+    }
     if app.inspected().is_none() && app.shown_content().is_none() && app.is_page_slow(now) {
         draw_loading(frame, app, body);
     }
@@ -126,6 +129,22 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) ->
     }
 
     body
+}
+
+/// On a touchscreen, raises the chevron and the expander at the ends of the header's first row in
+/// `area`, unless that row lies on a ground of its own.
+fn raise_controls(frame: &mut Frame, app: &mut App, area: Rect) {
+    if area.is_empty() || app.menu().is_some() || app.is_hovered(Target::PageHeader) {
+        return;
+    }
+
+    let chevron = Rect::new(area.x, area.y, 1, 1);
+    ground::raise_control(frame, app, chevron);
+    if let Some(control) = expander::target(app, Rect { height: 1, ..area })
+        && !app.is_hovered(Target::Expander)
+    {
+        ground::raise_control(frame, app, expander::glyph(control));
+    }
 }
 
 fn past_chevron(row: Rect) -> Rect {
@@ -654,6 +673,7 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
+    use crate::app::touch::tests::touch_at;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT, patch_line as line};
     use crate::ui::tests::{
@@ -1606,5 +1626,40 @@ mod tests {
             app.tree().path(app.rows()[app.cursor()].id),
             Path::new(ROOT).join("docs/config.md")
         );
+    }
+
+    #[test]
+    fn a_fingertip_beside_the_way_back_or_the_expander_presses_it() {
+        #[derive(Debug, PartialEq)]
+        enum Did {
+            WentBack,
+            Expanded,
+            Nothing,
+        }
+        for (at, expected) in [
+            ((10, 0), Did::WentBack),
+            ((10, 1), Did::WentBack),
+            ((10, 2), Did::Nothing),
+            ((27, 0), Did::WentBack),
+            ((28, 0), Did::Expanded),
+            ((34, 1), Did::Expanded),
+        ] {
+            let mut app = on_readme(edited());
+            render_sized(&mut app, 34, 30);
+            locate(&mut app);
+            render_sized(&mut app, 34, 30);
+            app.take_rex_requests();
+
+            touch_at(&mut app, at, 0);
+
+            let did = if !app.is_page_covering() {
+                Did::WentBack
+            } else if app.take_rex_requests().is_empty() {
+                Did::Nothing
+            } else {
+                Did::Expanded
+            };
+            assert_eq!(did, expected, "{at:?}");
+        }
     }
 }

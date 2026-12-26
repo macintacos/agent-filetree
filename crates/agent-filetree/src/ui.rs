@@ -85,8 +85,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let pane = look.map_or(frame.area(), |look| look.tree);
     let text = pane.inner(MARGIN);
     let is_tall = pane.height >= TALL;
-    let [header, place, body, footer] = Layout::vertical([
+    let [header, bar, place, body, footer] = Layout::vertical([
         Constraint::Length(1),
+        Constraint::Length(toggles::bar_rows(app, pane.height)),
         Constraint::Length(u16::from(is_tall) + u16::from(app.root() != app.project())),
         Constraint::Fill(1),
         Constraint::Length(1),
@@ -111,7 +112,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         page::draw(frame, app, over, Spot::Cover, now);
         tree
     } else {
-        header::draw(frame, app, header);
+        header::draw(frame, app, header, !bar.is_empty());
+        if !app.is_list_shown() {
+            toggles::draw_bar(frame, app, bar, place);
+        }
 
         let shows_page = app.is_page_shown() || app.inspected().is_some();
         let (rows, beside) = match look {
@@ -139,9 +143,16 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 
     footer::draw(frame, app, footer, now);
-    draw_palette(frame, app, place.union(body));
+    let under_header = bar.union(place).union(body);
+    let has_no_bar = app.is_page_covering() || app.is_list_shown();
+    let for_palette = if has_no_bar {
+        under_header
+    } else {
+        place.union(body)
+    };
+    draw_palette(frame, app, for_palette);
     let (row, below) = if app.is_page_covering() {
-        (pane.y, place.union(body))
+        (pane.y, under_header)
     } else {
         let line = app.tree_lines().line_of(app.cursor());
         let columns = Rect {
@@ -962,11 +973,11 @@ pub(crate) mod tests {
         app.set_shades(&van_helsing_shades());
         render(&mut app);
         touch::tests::swipe(&mut app, (20, 2), 5);
-        let ground_of = |app: &mut App| render(app).backend().buffer()[(20, 4)].bg;
+        let ground_of = |app: &mut App| render(app).backend().buffer()[(20, 6)].bg;
         let lit = |ground| van_helsing_shades().on(ground, Color::Reset).unwrap().bg;
         let before = ground_of(&mut app);
 
-        touch::tests::touch_at(&mut app, (20, 2), 0);
+        touch::tests::touch_at(&mut app, (20, 8), 0);
 
         assert_eq!(Some(ground_of(&mut app)), lit(Ground::Picked));
         app.finish_tap(
