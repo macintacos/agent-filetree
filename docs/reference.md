@@ -272,9 +272,7 @@ A running call is cyan, and counts its seconds.
 | --- | --- |
 | counts, `+9 −1` | lines added and deleted since the last commit; on a closed folder, the sum for its files |
 | a letter | git's letter for a changed file whose lines aren't counted |
-| a red `denied` | a guard stopped an edit here in the agent's current turn |
 | a red `conflict` | a merge is stopped here |
-| a lock | the row is guarded; the lock turns red with `denied` |
 | a check | the row is marked |
 | a badge, on a closed folder | what the agent did inside: a pencil when it changed files in more than one way |
 | seconds in cyan, `14s` | how long the call on this row has run |
@@ -299,7 +297,6 @@ wins:
 | the agent's session ended while the tree stays open, as when you started the tree by hand; the tree and the feed stay as they were | `Claude Code has exited` |
 | OpenCode's service is not running | `OpenCode isn't running` |
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
-| a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
 | a call failed in the last 5 seconds, or the agent's last call did; a command that reaches 2 seconds after the failure replaces it | `cargo test · exit 101` |
 | the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](behaviour.md#following-the-agents-files) | `↑ ✎ session.rs  f`, or `✎ session.rs  f` over another file's page |
 | a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
@@ -349,7 +346,6 @@ Two commands do something else:
 | --- | --- |
 | [your settings](config.md) | `<config>/agent-filetree/config.toml` |
 | logs, one file a day for seven days | `<state>/agent-filetree/logs/` |
-| the paths you guard, one file per git worktree | `<state>/agent-filetree/guards/` |
 | [recent folders](behaviour.md#the-jump-picker), when zoxide has none | `<state>/agent-filetree/roots` |
 | what each Claude Code session did, and the files you gave it with `a` | `<state>/agent-filetree/claude/` |
 | which session each Rex pane shows | `<state>/agent-filetree/block_<uuid>.json`, and in OpenCode a `.sock` beside it |

@@ -95,13 +95,8 @@ Moving the tree doesn't change which edits count as
 [outside the project](#edits-outside-the-project), except that another worktree of the
 same repository joins the project once the agent works there.
 
-Two limits:
-
-- OpenCode has no working directory that a `cd` changes. The tree follows the `workdir`
-  the agent gives a shell call, and returns to the session's folder on a shell call
-  without one.
-- While the tree shows another worktree, `x` guards that worktree's files, but Claude Code
-  enforces only the guards of the worktree its session started in.
+OpenCode has no working directory that a `cd` changes. The tree follows the `workdir` the
+agent gives a shell call, and returns to the session's folder on a shell call without one.
 
 ### Naming a file in a prompt
 
@@ -160,10 +155,10 @@ merge conflict and a broken link.
   in its latest turn. A deleted file keeps a row, struck through, which dims once that
   turn is over. A file git ignores has a slanted name, dimmer than the rest, and a dimmer
   icon.
-- **The right end** shows the first of these that applies: `denied`, the lines added and
-  deleted, `conflict`, or git's letter. A guard's lock, a mark's check and a closed
-  folder's badge show beside it. Beside a dimmed name, the line counts, the age and git's
-  letter are as dim as the name, until you point at the row.
+- **The right end** shows the first of these that applies: the lines added and deleted,
+  `conflict`, or git's letter. A mark's check and a closed folder's badge show beside it.
+  Beside a dimmed name, the line counts, the age and git's letter are as dim as the name,
+  until you point at the row.
 - **The row you point at**, with the cursor or the mouse, says one more thing when its
   right end is empty: `ignored`, `untracked` or an age.
 
@@ -193,7 +188,9 @@ name is bold and in the colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed, shimmers cyan.
+another call, or a call that failed, shimmers cyan. When OpenCode's permission rules deny
+a call, its light goes out at once, even during its first crossing. Claude Code doesn't
+report a call it refused, so that light runs until the turn ends or two minutes pass.
 
 A search lights the folder it searches while it runs, and its feed line names that folder;
 a search of the root, or of a folder above it, lights nothing until its found files light,
@@ -205,15 +202,13 @@ until the last ends, the newer call's light on top. A call whose end never arriv
 after two minutes. A subagent's touches shimmer too.
 
 When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can glow. The
-name turns bold instead, and an underline three letters wide moves along it. A denied
-edit's name is then reversed for its 0.7 seconds.
+name turns bold instead, and an underline three letters wide moves along it.
 
 The companion draws about 30 frames a second while a row is lit,
 [a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
 [in another folder](#following-the-agents-directory), and none otherwise.
-`[shimmer] enabled = false` stops the shimmer, shows a menu and a new folder's rows whole
-at once, and holds a denied edit's flash still for its 0.7 seconds. A row's running
-seconds still count.
+`[shimmer] enabled = false` stops the shimmer, and shows a menu and a new folder's rows
+whole at once. A row's running seconds still count.
 
 While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
 agent reads or changes. A file inside a closed folder is revealed while its call runs and
@@ -237,8 +232,8 @@ footer says, and forgets the folders that activity opened so far.
 pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
 closes the menu. The menu lists what else you can do there, each with its key: open or
 close, edit, show a file across the whole window, Quick Look on macOS, give it to the
-agent, name it in the prompt, guard it, copy its path, or open a shell there. While rows
-are marked, the four that take marks say how many they act on.
+agent, name it in the prompt, copy its path, or open a shell there. While rows are marked,
+the three that take marks say how many they act on.
 
 The menu opens out of its row, downward or, near the bottom of the pane, upward. It takes
 keys and clicks from its first frame. Its row lies on a faint ground, the menu a step
@@ -313,42 +308,6 @@ says why: `no agent pane attached`, `@ needs Rex`, `name isn't safe to send` or
 quote, or isn't UTF-8, and one such path keeps every marked path from being added.
 OpenCode shows a path longer than about 150 characters as `[Pasted ~1 lines]`.
 
-### Guards
-
-`x` guards the paths, so the agent's edits there are denied: by the guards plugin in
-OpenCode, and by the Claude Code plugin in Claude Code.
-[What guards don't catch](#what-guards-dont-catch) gives the limits. Pressing `x` again
-when every one is guarded unguards them, and the footer says `guarded N paths` or
-`unguarded N paths`.
-
-A guarded row ends with a lock, a row under a guarded folder shows one while you point at
-it, and the footer shows `N guarded`. Guards are kept in one file per worktree, outside
-the worktree, so they survive a companion restart.
-
-When the agent's edit is denied:
-
-- Its row flashes red once, for 0.7 seconds, or the nearest folder shown when the edit
-  would have created a file. When the tree hides the file by its name, the nearest folder
-  shown flashes instead, and nothing flashes for a hidden file directly under the root.
-- The footer's corner names the file, and the feed shows the reason.
-- The file's row ends with `denied`, and its lock turns red, until the agent's next turn
-  or until an edit of it lands. This holds for a denial from before the companion started
-  too.
-
-When `x` fails, the footer says why: `guard file is invalid`, `can't read guards here`,
-`guards not saved` or `nothing here to guard`. A guard file that can't be opened shows no
-count and no locks until `x` says why. While it is invalid, the plugins ask you before
-every edit in the worktree.
-
-#### What guards don't catch
-
-OpenCode's guards plugin and the Claude Code plugin both deny edit tools under a guarded
-path, and in the folder that holds the guards. In Claude Code those tools are Edit, Write
-and NotebookEdit. Both plugins ask you before a shell command that names a guarded path.
-
-They miss a shell command that builds the path as it runs: from a variable, a glob, or a
-`cd` followed by a relative path. They also miss MCP tools that write files.
-
 ## A file's peek and page
 
 A file opens the way a folder does, a step at a time. `l` unfolds a peek under its row,
@@ -369,7 +328,7 @@ show. The cursor passes over it. Its rows are, from the top:
 - The calls the agent made on the file, oldest first, each as its badge and how long ago.
   The oldest leave when the pane is narrow, and the whole row in a pane of few rows. When
   the last call was denied or failed, the next row says why in red, as in
-  `edit denied · guarded`.
+  `Permission denied: edit`.
 - The lines around a change, starting with the first, or the start of a file with no
   changes. A long line is cut. An empty file says `empty file`, and one that isn't text
   says so with its size, as in `binary · 10 KB`.
@@ -727,9 +686,9 @@ Each line is one call. From left to right it shows:
 - **What it happened to**: the file's name, the command, or a commit's subject. A long
   name or command loses its middle, a subject its end. `+2` after a name means the call
   named two more files.
-- **What went wrong**, in red, such as `exit 101`, `guarded` or `denied`. When nothing
-  did, the file's folder, cut from the left to fit, or on a subagent's first line on
-  screen, the subagent's type.
+- **What went wrong**, in red, such as `exit 101` or `denied`. When nothing did, the
+  file's folder, cut from the left to fit, or on a subagent's first line on screen, the
+  subagent's type.
 - **When it started**, such as `16m` ago, or `<1m` for under a minute. While it runs, how
   long it has run so far, in the working colour.
 
@@ -960,8 +919,8 @@ The footer is the companion's last row. From left to right:
   [search you kept](#name-search).
 - Over a page, the line its cursor is on, then what the page is short of, such as
   `first 1 MiB of 1.0M`.
-- How many files are `marked`, `in context`, written `outside` the project and `guarded`,
-  each only when there are any. A narrow pane drops whole counts from the right.
+- How many files are `marked`, `in context` and written `outside` the project, each only
+  when there are any. A narrow pane drops whole counts from the right.
 - The corner, which says the same over a page as over the tree. When its words leave the
   page's line no room, the line goes.
 
@@ -977,14 +936,17 @@ pointer it says so. While the feed is closed, the icon and the words before it s
 the agent is doing. [Reference](reference.md#the-corner) lists the words, in the order
 that decides which show.
 
-- A click on the words for a denial, a failure or a command opens the feed, gives it the
-  keys and puts its cursor on that call.
+- A click on the words for a failure or a command opens the feed, gives it the keys and
+  puts its cursor on that call.
 - A narrow pane shortens the words, then leaves them out.
 - A command that reaches 2 seconds after a failure replaces the failure. The words for a
   command or a failure stay for at least 1.5 seconds.
 - While the keys sheet is open, the words say how to run a key instead.
-- Once you open the feed, the corner stops showing that denial or failure, even after you
-  close the feed.
+- Once you open the feed, the corner stops showing that failure, even after you close the
+  feed.
+- A call that OpenCode's permission rules denied has no words here. The feed marks it
+  `denied`. Claude Code doesn't report a call it refused, so the feed can't mark that one:
+  its line only stops running when the turn ends.
 
 ## Rebuilding the companion
 

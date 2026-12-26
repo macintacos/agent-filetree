@@ -36,9 +36,8 @@ columns wide:
   `refresh.rs`, edits `middleware.rs`, then runs a test that fails and one that passes.
 - `peek-dark.png` and `peek-light.png`: the tree after a turn, then `w` and `l`, so a peek
   is open on the first change of `middleware.rs`.
-- `activity-dark.png` and `activity-light.png`: a denied edit of `Cargo.lock`, which is
-  guarded with `x`, then `zM`, `A` and `<C-w>j`, so the feed's cursor is on the denied
-  call.
+- `activity-dark.png` and `activity-light.png`: a `cargo test` that fails with exit code
+  101, then `zM`, `A` and `<C-w>j`, so the feed's cursor is on the failed call.
 
 The text calls edited files yellow, so take a light picture in a terminal theme whose
 yellow looks yellow.

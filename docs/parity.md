@@ -71,7 +71,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted**: the companion draws a diff that fits under 60 columns, and the user's git pager a wider one | F29 | Diff | **adapted** | EXC-2488, [EXC-2617](https://linear.app/macintacos/issue/EXC-2617), [2026-12-23 overhaul](../design/decisions.md); post-MVP ([EXC-2504](https://linear.app/macintacos/issue/EXC-2504)) |
 | **done** | F30 | Open files, `t` shell | **same** | EXC-2493 |
 | **done** | F31 | Quick Look | On `gq` / **same** | EXC-2493, [2026-12-23 overhaul](../design/decisions.md) |
-| **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |
+| **dropped**: shipped in 0.0.1, then removed, because Claude Code had to wait for a hook before each tool call | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)); [EXC-2890](https://linear.app/macintacos/issue/EXC-2890) |
 | **adapted** | F33 | Outside-repo writes | Footer count, a glyph on the feed line, `O` to hide the edits and `go` to list the files; a footer notice in place of the toast / **adapted** | [EXC-2506](https://linear.app/macintacos/issue/EXC-2506) |
 | **adapted** | F34 | Vim keys and sorting | Own handler / **adapted** | EXC-2474 |
 | **adapted**: a sheet of grouped keys that filters them and runs the one pressed | F35 | `?` overlay | **same** | EXC-2474, [EXC-2620](https://linear.app/macintacos/issue/EXC-2620), [2026-12-23 overhaul](../design/decisions.md) |
@@ -90,7 +90,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | N6 | Rex targets | **new** | EXC-2493 |
 | **done** | N7 | Add a path to the prompt | `@` pastes it into the agent's pane through `rex send` / **new** | [EXC-2505](https://linear.app/macintacos/issue/EXC-2505) |
 | **done** | N8 | A file across the window | `<Space>` zooms the companion's pane in Rex and shows the file beside the tree, with the agent's status under it; `ga` goes to the agent's pane / **new** | [2026-12-23 overhaul](../design/decisions.md) |
-| **done** | N9 | The agent's state in the corner | The footer's corner names a running command, a denied edit or a failure, says how many files a turn changed, and opens the activity / **new** | [2026-12-23 overhaul](../design/decisions.md) |
+| **done** | N9 | The agent's state in the corner | The footer's corner names a running command or a failure, says how many files a turn changed, and opens the activity / **new** | [2026-12-23 overhaul](../design/decisions.md) |
 
 ## Settings
 

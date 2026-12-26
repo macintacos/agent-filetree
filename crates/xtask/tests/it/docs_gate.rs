@@ -200,7 +200,7 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/cli.rs", "CLI flags"),
         ("crates/agent-filetree/src/config.rs", "config keys"),
         ("crates/agent-filetree/src/tree/filter.rs", "config keys"),
-        ("plugins/opencode/reporter/tui.ts", "the OpenCode plugins"),
+        ("plugins/opencode/reporter/tui.ts", "the OpenCode plugin:"),
         ("plugins/claude/hooks/hooks.json", "the Claude Code plugin"),
         (".claude-plugin/marketplace.json", "the Claude Code plugin"),
         ("crates/agent-filetree/src/setup.rs", "the installer"),

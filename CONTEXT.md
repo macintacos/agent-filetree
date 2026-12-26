@@ -102,8 +102,8 @@ colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 the badge its call leaves, or cyan for a call that leaves none: a light that crosses the
-row's icon and name, pass after pass, and lifts the ground under them. A denied edit's row
-flashes instead, red and once. _Avoid_: Ripple, highlight, glow
+row's icon and name, pass after pass, and lifts the ground under them. It stops at once
+when the call is denied. _Avoid_: Ripple, highlight, glow
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
@@ -215,8 +215,8 @@ only folders the companion watches for outside changes. _Avoid_: Open folder, vi
 folder, watched folder
 
 **Mark**: A path the user picked in the tree with the mark keys or the mouse, kept until
-cleared; yank copies the marked paths, and guards, the context send and the prompt paste
-act on them. _Avoid_: Selection, bookmark
+cleared; yank copies the marked paths, and the context send and the prompt paste act on
+them. _Avoid_: Selection, bookmark
 
 **Recent folder**: A folder the jump picker offers under `zi` to root the tree at, ranked
 by zoxide when it is installed, otherwise by the root history. _Avoid_: Bookmark
@@ -233,19 +233,6 @@ agent sees it from its next turn, and `gc` removes it. _Avoid_: Attachment, sele
 **Context file**: The file holding a Claude Code session's Context and the companion's
 pid, at `<state>/agent-filetree/claude/<session_id>.context`; the companion writes it and
 the plugin's mod reads it. _Avoid_: selection file
-
-### Guards
-
-**Guard**: A user's flag on a path that stops the agent changing it: the guards plugin and
-the Claude Code hook deny edits to it and asks before shell commands that name it.
-_Avoid_: Lock, protection, block
-
-**Guard file**: The file outside the repo, keyed per worktree, that holds a worktree's
-guards and that the companion, the guards plugin and the Claude Code hook read. _Avoid_:
-Guard list, guards.json
-
-**Repo key**: The lowercase hex SHA-256 of a worktree root's path, naming that worktree's
-guard file. _Avoid_: Repo hash, worktree id
 
 ### Keys
 

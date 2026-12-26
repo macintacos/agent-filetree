@@ -148,17 +148,18 @@ Press it again to close it.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/activity-dark.png">
-    <img src="images/activity-light.png" width="300" alt="The activity open below the tree. One line reads Cargo.lock, guarded in red, and the row for Cargo.lock in the tree ends with denied and a red lock.">
+    <img src="images/activity-light.png" width="300" alt="The activity open below the tree, listing a read, three edits and a commit. The cursor is on the last line, which reads cargo test, then exit 101 in red.">
   </picture>
   <br>
-  <em>The activity after a denied edit.</em>
+  <em>The activity after a failed command.</em>
 </p>
 
 1. Look at the corner. A failed command shows its exit code, as in
-   `cargo test · exit 101`, and an edit you had blocked shows `Cargo.lock · guarded`.
+   `cargo test · exit 101`.
 2. Click those words. The activity opens with its cursor on that call. From the keyboard,
    press <kbd>A</kbd> to open the activity, <kbd>Ctrl-w j</kbd> to move into it, and
-   <kbd>k</kbd> to reach the line.
+   <kbd>k</kbd> to reach the line. Go this way for a call that OpenCode's permission rules
+   denied too, because the corner has no words for it.
 3. Press <kbd>Space</kbd>. The call's page shows its whole command, the full reason it
    failed, how long it took and which agent made it, then what has changed in its file
    since the last commit.

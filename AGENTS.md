@@ -2,8 +2,8 @@
 
 agent-filetree is a terminal file-tree companion that sits in a split beside OpenCode and
 shows what the agent is reading, editing and running. It is a Rust binary built on an
-agent-agnostic core, fed by an OpenCode adapter, two OpenCode plugins and a Claude Code
-plugin, written in TypeScript.
+agent-agnostic core, fed by an OpenCode adapter, an OpenCode plugin and a Claude Code
+plugin. The plugins are written in TypeScript.
 
 ## Rules for every change
 
@@ -75,22 +75,17 @@ also takes `claude`:
   Code in the caller's directory with `plugins/claude` loaded through `--plugin-dir` and
   the build first on its `PATH`. It fails outside Rex.
 - `mise run test opencode`: checks one turn emits tool events on the private server's SSE
-  stream, runs three guard turns (a guarded edit and an edit in the guard directory are
-  denied; a shell command naming a guarded path asks, and its refused call must end), then
-  runs the companion's live test through `--service-file` on a fifth turn, its
-  context-send test on a sixth, and on a seventh checks that a guard the companion writes
-  denies the agent's edit and reaches the companion as a denied activity. Bare
-  `mise run test` skips it.
+  stream and a second turn's refused shell call ends without running, then runs the
+  companion's live test through `--service-file` on a third turn and its context-send test
+  on a fourth. Bare `mise run test` skips it.
 - `mise run test claude`: validates `plugins/claude`, runs one `claude -p` turn with it in
   a throwaway `CLAUDE_CONFIG_DIR`, and checks the pane's state file names the turn's
-  session and the hook's session file holds its Activity, then starts a companion on the
-  turn's pane and checks it folds the turn's Activity, then runs two guard turns (a
-  guarded Write and a Write in the guard directory are denied and logged as `denied`) and
-  checks a companion following the first receives its denial, then a third whose refused
-  shell command naming a guarded path sends no end record and must be closed by its turn's
-  end. Last, the companion writes context for a fixed session, and a turn in that session
-  must name the selected file. It needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or
-  `ANTHROPIC_API_KEY`. Bare `mise run test` skips it.
+  session, the hook's session file holds a call's start, and a companion on the turn's
+  pane folds the turn's Activity. A second turn's refused `touch refused.txt` must not run
+  and sends no end record, so its turn's end must close it. Last, the companion writes
+  context for a fixed session, and a turn in that session must name the selected file. It
+  needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. Bare
+  `mise run test` skips it.
 
 `mise run build` installs the companion with cargo, and `mise run try tui` builds the
 companion, then opens an OpenCode TUI on the user's shared service with the reporter

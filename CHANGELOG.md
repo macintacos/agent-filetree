@@ -9,6 +9,17 @@ Each release has a section here, which becomes its GitHub release notes.
 - Shows where the tree is in your project. When the agent works in a folder inside it, the top row keeps the project's name, and the row below gives the folder's path, such as `crates/core`. The tree's rows fade in from the top down when it goes to another folder, unless `[shimmer] enabled` is `false`.
 - Is tested with OpenCode 2.6.7. Beside any other version, the bottom corner says `untested` until the agent's first call.
 - Gives the background of a marked row, and of the row under the cursor or the pointer, a little more room around the text. The room above and below needs a terminal that shows pictures through the Kitty graphics protocol, such as Rex.
+- Claude Code no longer waits for agent-filetree before each tool call. If the hook can't run, the tree misses the call instead of Claude Code blocking it. To get this, run `agent-filetree setup` after you upgrade, then restart Claude Code.
+
+### Removed
+
+- Guards. `x` no longer locks a path, and agent-filetree no longer stops the agent's edits. To keep an agent out of a file, use its own permission rules.
+
+If you used guards, do these when you upgrade:
+
+- With OpenCode, run `agent-filetree setup`, say yes to removing the guards plugin, and restart the OpenCode service. To remove it by hand instead, delete the entry ending in `plugins/opencode/guards` from `plugins` in your global `opencode.json` or `opencode.jsonc`, then restart the service. Until then, the old plugin still denies edits to every path you guarded.
+- If your config file sets `toggle_guard` under `[keymap]`, delete that line, because agent-filetree no longer starts with it there.
+- You can delete `~/.local/state/agent-filetree/guards/`, which held your guards.
 
 ## 0.0.2
 

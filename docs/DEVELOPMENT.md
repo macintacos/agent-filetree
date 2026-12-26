@@ -56,10 +56,6 @@ path, and the same `opencode` your service runs:
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode
 ```
 
-The guards plugin is a server plugin, so `try` can't load it into your shared service. To
-try guards, use the private server in § Running against a private OpenCode server, which
-loads guards and exports the reporter's config to the command it runs.
-
 To try the Claude Code adapter, run this in a Rex pane:
 
 ```bash
@@ -84,8 +80,6 @@ Then check by hand:
 2. Press `A` to open the feed, then ask for a turn that reads one file and edits another:
    both show in the tree and the feed.
 3. Select a file and press `a`: the next turn knows it. `gc` clears it.
-4. Guard a file with `x`, then ask Claude Code to edit it: the edit is denied, and the
-   feed shows the denial.
 
 To keep the session out of your Claude Code config, set `CLAUDE_CONFIG_DIR` to a throwaway
 directory, as § Loading the plugins shows. Without `ANTHROPIC_API_KEY` or
@@ -101,7 +95,7 @@ root:
 mise run build
 ```
 
-It runs `cargo install` and prints both OpenCode plugin directories. Without mise, run
+It runs `cargo install` and prints the reporter's directory. Without mise, run
 `cargo install --locked --path crates/agent-filetree`. Either way the binary lands in
 cargo's bin directory, `$CARGO_INSTALL_ROOT/bin` when that is set and `~/.cargo/bin`
 otherwise. Put that directory on your `PATH` ahead of any released copy.
@@ -122,13 +116,13 @@ it keeps.
 | `mise run lint` | every linter, and no formatter, through `xtask lint`, which runs `hk check --all` |
 | `mise run format` | every formatter, through `xtask format`, which runs `hk fix --all --no-stage` |
 | `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` and `mise run test claude` the live tests below, and `mise run test --help` lists them |
-| `mise run build` | `cargo install --locked` of the companion through `xtask build`, then the plugin directories and where each goes |
+| `mise run build` | `cargo install --locked` of the companion through `xtask build`, then prints the reporter's directory and the config it goes in |
 | `mise run try tui` | an OpenCode TUI on your shared service with this repo's reporter loaded and the companion built from the clone first on its `PATH`; local only |
 | `mise run try tui -t claude` | an interactive Claude Code with `plugins/claude` loaded and the companion built from the clone first on its `PATH`; needs Rex; local only |
-| `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
+| `mise run try sandbox` | a throwaway private `opencode serve`; local only |
 | `mise run try turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the refused shell call must end; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
-| `mise run test claude` | the Claude Code live test: `claude plugin validate`, then one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch `CLAUDE_CONFIG_DIR`, checking the pane's state file names the session and the hook wrote its session file, then starting a companion on the turn's pane and checking it folds the turn's Activity, then two guard turns: a Write under a guarded `secret/` and a Write in the guard directory must both be denied and leave `denied` lines in the session file, and a companion following the first must receive its denial; then a refused shell command naming a guarded path sends no end record, and the turn-end line must close it; last, the companion writes context for a fixed session, and a turn in that session must name the selected file; needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; local only, not part of `preflight` or CI |
+| `mise run test opencode` | the live test, four turns in a fresh sandbox: the first must emit tool events on its SSE stream; in the second, a refused shell call must end without running; in the third, the companion must stream live events through `--service-file`; in the fourth, a context send must reach the session as `session.instructions.updated`; local only, not part of `preflight` or CI |
+| `mise run test claude` | the Claude Code live test: `claude plugin validate`, then one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch `CLAUDE_CONFIG_DIR`, checking the pane's state file names the session, the session file holds a call's start, and a companion on the turn's pane folds the turn's Activity; then a turn whose refused `touch refused.txt` must not run and sends no end record, so the turn-end line must close it; last, the companion writes context for a fixed session, and a turn in that session must name the selected file; needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; local only, not part of `preflight` or CI |
 
 Every task forwards to `xtask`, the repo's internal CLI in `crates/xtask`: each task file
 ends in one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo
@@ -157,10 +151,11 @@ the one task that attaches to it, and it never reconfigures or restarts it. Use 
 anything if they differ or either version cannot be read. A missing shared service file
 passes the check.
 
-The sandbox starts the server in a temp root with its own XDG config and state dirs, loads
-the guards plugin into its config and denies skills, generates the server's password, and
-writes a service file for it at `<temp root>/state/opencode/service.json`. Its output goes
-to stderr and names the URL, never the password:
+The sandbox starts the server in a temp root with its own XDG config and state dirs,
+generates the server's password, and writes a service file for it at
+`<temp root>/state/opencode/service.json`. The server's config denies skills and asks
+before every shell command, and `opencode run`, which `try turn` uses, refuses each ask.
+The sandbox's output goes to stderr and names the URL, never the password:
 
 ```text
 try sandbox: ready at http://127.0.0.1:<port>
@@ -212,18 +207,15 @@ data dir. `OPENCODE_TURN_MODEL` picks another model, such as `opencode/claude-ha
 whose tool set has `edit` and `write`.
 
 `mise run test opencode` runs one turn in a fresh sandbox and checks the SSE stream for
-that session's tool events. Three guard turns follow: a guarded edit and an edit in the
-guard directory must be denied, and a shell command naming a guarded path must ask, and
-the refused call must end with a `session.tool.failed` or `session.tool.success`. It then
-runs the companion's live test, which follows the sandbox through `--service-file` across
-a fifth turn, and its context-send test, which puts an instructions entry on a new session
-and drives a sixth turn until the server reports `session.instructions.updated`. Its
-companion-written guard test then guards a file through `guards::open` and
-`guards::toggle` and drives a seventh turn until the companion follows the edit's denial,
-with the plugin's reason. Last, it checks your shared service file is unchanged. It fails
-before starting anything when `opencode` is not on `PATH`, and before the first turn when
-the turn model's provider has no credentials in your OpenCode data dir. It spends seven
-model turns, so bare `mise run test`, `preflight` and CI skip it.
+that session's tool events. In a second turn a shell command must ask, and the refused
+call must end with a `session.tool.failed` or `session.tool.success` without running. It
+then runs the companion's live test, which follows the sandbox through `--service-file`
+across a third turn, and its context-send test, which puts an instructions entry on a new
+session and drives a fourth turn until the server reports `session.instructions.updated`.
+Last, it checks your shared service file is unchanged. It fails before starting anything
+when `opencode` is not on `PATH`, and before the first turn when the turn model's provider
+has no credentials in your OpenCode data dir. It spends four model turns, so bare
+`mise run test`, `preflight` and CI skip it.
 
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`
@@ -280,11 +272,6 @@ plugin describes. The companion reads both through `focus::follow_pane`, and
 `tests/fixtures/contracts/pane-channels.jsonl` pins the naming rule for the Rust and
 TypeScript sides.
 
-The guards plugin is a server plugin. To install it at user level, add its directory to
-the `plugins` list in the global `opencode.json` or `opencode.jsonc`, under
-`${XDG_CONFIG_HOME:-~/.config}/opencode/`. The private server loads it from its own
-`opencode.jsonc` the same way.
-
 To check the Claude Code plugin by hand without touching your Claude Code configuration,
 run `try tui -t claude` (§ Try it) in a Rex pane with a throwaway config directory, seeded
 past Claude Code's first-run onboarding so the session reaches its prompt:
@@ -316,16 +303,16 @@ the check matches each line as a case-insensitive fixed string.
 `tests/fixtures/opencode/` holds the OpenCode event-stream (SSE) and control-lane
 recordings, the reference adapter's sample Activity and s1's expected Activity and the
 reporter's Focus records; `tests/fixtures/claude/` holds a Claude Code hook and transcript
-recording and the Activity they map to; `tests/fixtures/contracts/` holds the Focus and
-guard-file examples, repo-key vectors and guard decision cases (`guard-decisions.jsonl`)
-both languages test against. `opencode/adapter-activity.jsonl` and the transcript half of
-`claude/activity.jsonl` are the spike mappers' output renamed to the contract's field
-names, so they omit optional fields the recordings could support;
-`opencode/adapter-activity.jsonl` comes from a separate live run whose events were not
-recorded, so it is a sample of the shape, not the expected output of `s1-events.jsonl`.
-`opencode/s1-activity.jsonl` is that expected output: the Activity the adapter must map
-`s1-events.jsonl` to, written from the mapping rules independently of the adapter's code
-by the jq oracle `tests/oracle/opencode-activity.jq`. Regenerate it with
+recording and the Activity they map to; `tests/fixtures/contracts/` holds the Focus,
+pane-channel and context-file examples both languages test against.
+`opencode/adapter-activity.jsonl` and the transcript half of `claude/activity.jsonl` are
+the spike mappers' output renamed to the contract's field names, so they omit optional
+fields the recordings could support; `opencode/adapter-activity.jsonl` comes from a
+separate live run whose events were not recorded, so it is a sample of the shape, not the
+expected output of `s1-events.jsonl`. `opencode/s1-activity.jsonl` is that expected
+output: the Activity the adapter must map `s1-events.jsonl` to, written from the mapping
+rules independently of the adapter's code by the jq oracle
+`tests/oracle/opencode-activity.jq`. Regenerate it with
 `jq -n -c -f tests/oracle/opencode-activity.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-activity.jsonl`.
 `opencode/s1-backfill.jsonl` holds the session routes `s1-events.jsonl` implies, one
 `{"path", "body"}` line per route, generated by `tests/oracle/opencode-backfill.jq`.
@@ -340,9 +327,8 @@ from the spike's output to add each subagent call's `agentType`, the failed call
 mapping rules change, edit it by hand, never by regenerating it from the mapper. Each line
 of a `contracts/*-valid.jsonl` or `*-invalid.jsonl` file is
 `{"case": "<what it shows>", "value": <the example>}`, where invalid values are
-well-formed JSON that breaks the schema, and `repo-keys.jsonl` lines are
-`{"root": …, "key": …}`. Every fixture is JSONL, one record per line, or a raw SSE stream
-like `tool-turn.sse`, so no formatter rewrites it.
+well-formed JSON that breaks the schema. Every fixture is JSONL, one record per line, or a
+raw SSE stream like `tool-turn.sse`, so no formatter rewrites it.
 
 Tests that need a git repo build one with `fixture_repo()` in
 `crates/agent-filetree/tests/it/support.rs`, which ignores your git config and any `GIT_*`

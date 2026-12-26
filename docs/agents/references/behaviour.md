@@ -3,9 +3,9 @@
 *Audience: coding agents and contributors.*
 
 `docs/behaviour.md` says what each part of the companion does, exactly: following the
-agent, the tree, marks and guards, the peek, the page, the look, the searches, the jump
-picker, the feed, the keys sheet, the header and the footer. Users read it when the
-companion surprises them, and agents before they change a part.
+agent, the tree, marks, the peek, the page, the look, the searches, the jump picker, the
+feed, the keys sheet, the header and the footer. Users read it when the companion
+surprises them, and agents before they change a part.
 
 When to edit it:
 

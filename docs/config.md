@@ -133,14 +133,14 @@ command = "nvim"
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
 | `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
 | `theme.palette.<colour>` | your terminal's own colour | `#` and six hex digits; `<colour>` is one of the 16 names in [Palette overrides](#palette-overrides) | `src/theme.rs` |
-| `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the counts of added and deleted lines, the letter of a changed file without them, and the words `conflict`, `ignored` and `untracked`; the others start hidden until `I` shows them; without `modified` the row you point at doesn't show its age either; the order you list them in changes nothing; `[]` leaves only what the agent did, guards and marks | `src/app/columns.rs` |
+| `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the counts of added and deleted lines, the letter of a changed file without them, and the words `conflict`, `ignored` and `untracked`; the others start hidden until `I` shows them; without `modified` the row you point at doesn't show its age either; the order you list them in changes nothing; `[]` leaves only your marks and what the agent did | `src/app/columns.rs` |
 | `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in bold, in the same grey as the others, but a folder never does; it needs the `lines` column, which shows while `I` shows the details and the pane is at least 44 columns wide | `src/app/columns.rs` |
 | `tree.show_dotfiles` | `true` | `true`, `false` (the companion starts with every file and folder whose name starts with a dot hidden); `H` shows or hides them until the companion quits; hiding removes rows only, so a folder's size, counts and badge still cover what is hidden inside it | `src/app/columns.rs` |
 | `tree.ignore` | `[".git"]` | a list of file and folder names to hide, such as `[".git", "node_modules"]`; your list replaces the default, so `[]` shows `.git`; a name matches exactly, at any depth, with no wildcards, and can't be empty or hold a `/`; `H` doesn't show them; as with dotfiles, only the rows go | `src/app/columns.rs` |
 | `activity.kinds` | all six | a list of the kinds of call the feed and the tree show: any of `read`, `write`, `search`, `shell`, `git`, `other`, in any order; `[]` shows none; see [Activity kinds](#activity-kinds) | `src/app/activity.rs` |
 | `feed.shown` | `false` | `true` (the feed is open when the companion starts), `false` (it is closed) | `src/app/feed.rs` |
 | `feed.height` | `12` | the most rows an open feed takes, the rule above it included, at least 1; it takes a third of the rows it shares with the tree when that is fewer, until you resize it | `src/app/feed.rs` |
-| `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on, a row's menu opens in steps, and the tree's rows [fade in](behaviour.md#following-the-agents-directory) in another folder), `false` (none of them, and a denied edit's flash holds still) | `src/app/shimmer.rs` |
+| `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on, a row's menu opens in steps, and the tree's rows [fade in](behaviour.md#following-the-agents-directory) in another folder), `false` (none of them) | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true` (folders the agent's activity opened [close again](behaviour.md#auto-collapse)), `false`; `zA` switches it until the companion quits | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | how long after the agent's last call below a folder ends it closes, in whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
@@ -178,7 +178,7 @@ lights are mixed from the colours of the calls they stand for.
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
 | `black` | 0 | nothing of its own; syntax highlighting and pagers may use it |
-| `red` | 1 | deleted files and lines, denied edits, errors, conflicts, broken links, and the footer's messages about what a key could not do |
+| `red` | 1 | deleted files and lines, denied calls, errors, conflicts, broken links, and the footer's messages about what a key could not do |
 | `green` | 2 | files the agent created, the icons of shell scripts, added lines, and in a diff that lists files, the letter of an added or untracked one |
 | `yellow` | 3 | files the agent edited, the icons of JavaScript, JSON and licence files, warnings, and in a diff that lists files, the letter of a modified or renamed one |
 | `blue` | 4 | folders, read files, and the icons of Markdown, TypeScript, Python and Docker files |
@@ -277,8 +277,8 @@ kinds = ["write"]
 - An unlisted call has no feed line, badge, ghost row or shimmer, and doesn't open folders
   or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.
-- The header, the footer's `N outside`, `go`, following the agent's directory and what a
-  row shows of a denied edit ignore this setting.
+- The header, the footer's `N outside`, `go` and following the agent's directory ignore
+  this setting.
 
 When the feed has calls but none of a listed kind, it reads `Only other kinds, hidden`.
 
@@ -292,7 +292,7 @@ back to its default.
 | --- | --- | --- | --- |
 | `autoOpen` | `false` | `true`, `false` | opens the companion once, unfocused, when an OpenCode TUI or an interactive Claude Code starts (not in `claude -p` runs, where `/filetree` still works) |
 | `ratio` | `35` | a whole number from 1 to 99 | sets the companion's share of the agent's pane, in percent of its width |
-| `command` | `agent-filetree` | an absolute path, or a name on the `PATH` the agent starts with | names the companion program to run; the Claude Code plugin's [hooks](install.md#the-claude-code-plugin) run it too, so a program that can't run blocks every tool call |
+| `command` | `agent-filetree` | an absolute path, or a name on the `PATH` the agent starts with | names the companion program to run; the Claude Code plugin's [hooks](install.md#the-claude-code-plugin) run it too, so the tree misses Claude Code's calls when the program can't run |
 
 `agent-filetree setup` asks whether to turn on `autoOpen` when it first adds either
 plugin. When it moves one to another version, it keeps the options you already set.

@@ -76,7 +76,6 @@ What each slot means to a user is the table in
   is, how fast it moves, and how long it takes to fade and settle. `Shimmer` says how far
   it has taken each cell at a moment, and `Shades::light` turns that into colours. Nothing
   shimmers past `RUN_CAP`, from `agent_filetree_core`.
-- **The flash of a denied edit:** `shimmer::flash`, for `FLASH`.
 - **A row's menu:** it opens over `MENU_OPENS`, on the curve in `ease_out`, a whole row at
   a time.
 - **A tree on a new root:** it comes up over `TREE_ARRIVES`. `row_arrived` says how far up

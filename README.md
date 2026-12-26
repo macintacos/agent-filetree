@@ -25,8 +25,6 @@ With it you can:
   across the whole window.
 - **Ask.** Add files to your prompt, give them to the agent as context, and open the lines
   it names in its replies.
-- **Protect.** Guard a file or a folder, and the agent's edit tools can't change it.
-  [Shell commands can still get past a guard](docs/behaviour.md#what-guards-dont-catch).
 
 ## Install
 

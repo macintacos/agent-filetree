@@ -48,7 +48,7 @@ pub const USER_VISIBLE: &[Surface] = &[
         docs: &[CONFIG],
     },
     Surface {
-        name: "the OpenCode plugins: /filetree, its keybind and plugin options",
+        name: "the OpenCode plugin: /filetree, its keybind and plugin options",
         globs: &["plugins/opencode/*/*.ts"],
         docs: &[REFERENCE, BEHAVIOUR, CONFIG, INSTALL],
     },

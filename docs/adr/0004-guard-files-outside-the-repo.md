@@ -1,3 +1,7 @@
+---
+Status: superseded by ADR-0008
+---
+
 # Guard files outside the repo
 
 Guards live in a guard file outside the repo, keyed per worktree, which the companion
