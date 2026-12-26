@@ -282,8 +282,9 @@ command." Look for:
 
 ## A phone
 
-Run `touch file-{01..80}.txt` in the scratch repo, so its tree is longer than the screen.
-In Rex's iPhone app, open the Mac's session, then the window with the companion.
+Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo, so its tree is longer
+than the screen. In Rex's iPhone app, open the Mac's session, then the window with the
+companion.
 
 1. Put your thumb on a row and drag it slowly up the screen. Look for: that row staying
    under your thumb, and no other row lit. Flick. Look for: the rows running on, then

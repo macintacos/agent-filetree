@@ -961,12 +961,14 @@ impl App {
             before.row_from(offset)
         };
 
+        let has_jumped = self.has_jumped();
         change(self);
 
-        let after = self.tree_lines();
-        if after != before {
+        if self.tree_lines() != before {
             let line = before.line_of(row).saturating_sub(offset);
-            self.view.hold(row, line, after);
+            if self.hold_row(row, line) && !has_jumped {
+                self.keep_rest();
+            }
         }
     }
 

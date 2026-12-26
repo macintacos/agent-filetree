@@ -17,7 +17,7 @@ use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
-use crate::ui::{ICON_WIDTH, MARGIN, expander_target, indent, menu_button_target};
+use crate::ui::{ICON_WIDTH, MARGIN, expander_target, indent, row_end};
 
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +108,7 @@ impl Pointing {
         }
     }
 
-    /// How many rows apart the two clicks of a pair can land.
+    /// How many rows apart the two clicks of a pair on the tree can land.
     const fn pair_slack(self) -> u16 {
         match self {
             Pointing::Mouse => 0,
@@ -128,12 +128,12 @@ pub(super) struct Mouse {
     page: Option<Rect>,
     /// Every control and row the last frame drew, a later one lying over those before it.
     targets: Vec<(Rect, Target)>,
-    /// Where the pointer last moved to; `None` until it moves again after a key press, a focus
-    /// loss, or a change that put another row under it.
+    /// Where the pointer last moved to; `None` until it moves again after a key press, a finger's
+    /// scroll, a focus loss, or a change that put another row under it.
     pointer: Option<Position>,
     /// When the last mouse event came.
     moved_at: Option<SystemTime>,
-    /// The cell the last move or drag reported.
+    /// The cell the last move or drag reported, not its `text_cell`, which a new layout changes.
     reached: Option<Position>,
     /// What the last press, turn of the wheel or move came from.
     pointing: Pointing,
@@ -155,6 +155,7 @@ pub(super) struct Mouse {
 /// A mouse event the pane was sent.
 #[derive(Debug, Clone, Copy)]
 struct Seen {
+    /// The cell it reported.
     at: Position,
     when: SystemTime,
     /// This machine's mouse then; `None` when another machine's sent the event.
@@ -198,8 +199,8 @@ struct Shift {
 #[derive(Debug)]
 struct LastClick {
     path: PathBuf,
-    /// The screen row it was on.
-    y: u16,
+    /// The cell of the screen it was on.
+    cell: Position,
     at: SystemTime,
 }
 
@@ -270,7 +271,7 @@ impl Mouse {
     }
 }
 
-/// The longest gap between two clicks on one row that pairs them.
+/// The longest gap between two clicks that pairs them.
 pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How long after the rows or the feed's lines moved under the pointer a press still goes to the
 /// one that was there: too short a time to have seen the change and aimed again.
@@ -296,15 +297,16 @@ const AIM_FOR: Duration = Duration::from_secs(10);
 /// open, is ignored. A press or a wheel turn also clears the notice. A finger's tap comes as a
 /// click, and its scroll as turns of the wheel.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
-    let at = app.mouse.text_cell(Position::new(event.column, event.row));
+    let reported = Position::new(event.column, event.row);
+    let at = app.mouse.text_cell(reported);
     app.mouse.moved_at = Some(now);
     app.mouse.seen = Some(Seen {
-        at,
+        at: reported,
         when: now,
         host: app.mouse.host.filter(|host| host.used <= INPUT_LAG),
         is_before_focus_loss: false,
     });
-    app.mouse.note_pointing(event.kind, at);
+    app.mouse.note_pointing(event.kind, reported);
 
     match event.kind {
         MouseEventKind::Moved => {
@@ -359,14 +361,14 @@ impl App {
 
     /// Records the areas the tree and a page were drawn in, the tree's empty under a page that
     /// covers it, and places a target on each of the tree's rows on screen, on each folder's icon,
-    /// on the peek and on the button of the row under the pointer.
+    /// on the peek and on the menu button's cells of `menu_button_row`.
     pub fn set_areas(&mut self, tree: Rect, page: Option<Rect>) {
         self.mouse.tree = tree;
         self.mouse.page = page;
         self.place_target(tree, Target::Tree);
 
         let lines = self.tree_lines();
-        for (line, area) in (self.offset()..lines.len()).zip(tree.rows()) {
+        for (line, area) in (self.drawn_offset()..lines.len()).zip(tree.rows()) {
             let index = match lines.at(line) {
                 Some(LineAt::Row(index)) => index,
                 Some(LineAt::Block(row)) => {
@@ -391,10 +393,10 @@ impl App {
         }
 
         if let Some(row) = self.menu_button_row()
-            && let Some(line) = lines.line_of(row).checked_sub(self.offset())
+            && let Some(line) = lines.line_of(row).checked_sub(self.drawn_offset())
             && let Some(area) = tree.rows().nth(line)
         {
-            let button = menu_button_target(area, self.mouse.pointing.menu_button_cells());
+            let button = row_end(area, self.mouse.pointing.menu_button_cells());
             self.place_target(button, Target::MenuButton(row));
         }
     }
@@ -503,11 +505,11 @@ impl App {
     }
 
     /// Whether the last press, turn of the wheel or move was a finger's.
-    pub(super) fn is_by_finger(&self) -> bool {
+    fn is_by_finger(&self) -> bool {
         self.mouse.pointing == Pointing::Finger
     }
 
-    /// The row to draw the cursor on: the one a press is moving it to, else its own.
+    /// The row the cursor comes to rest on: the one a press is moving it to, else its own.
     pub fn shown_cursor(&self) -> usize {
         match self.pressed() {
             Some((Target::Row(index), _)) => index,
@@ -818,10 +820,7 @@ impl App {
         let pointer_flow = self.move_pointer(Some(at));
         let pressed = self.pressed();
         let Some(press) = self.mouse.press.take() else {
-            return match self.release_feed_rule() {
-                Flow::Continue => pointer_flow,
-                flow => flow,
-            };
+            return pointer_flow.max(self.release_feed_rule());
         };
 
         if let Some((target, cells)) = pressed {
@@ -904,7 +903,11 @@ impl App {
             Target::MenuButton(row) if !self.is_mid_double_tap(now) => {
                 self.give_to_user();
                 self.take_keys_to_tree();
-                self.open_menu(row, Opener::Button);
+                let opener = match self.mouse.pointing {
+                    Pointing::Mouse => Opener::Button,
+                    Pointing::Finger => Opener::Tap,
+                };
+                self.open_menu(row, opener);
             }
             Target::Row(row) | Target::MenuButton(row) => {
                 self.give_to_user();
@@ -960,16 +963,19 @@ impl App {
         let Some(path) = self.preview_path().map(Path::to_path_buf) else {
             return Flow::Redraw;
         };
-        let y = self.mouse.pointer.map_or(0, |pointer| pointer.y);
-        let is_second = self
-            .mouse
-            .last_click
-            .take()
-            .is_some_and(|last| last.path == path && last.y == y && last.can_pair(now));
+        let cell = self.mouse.pointer.unwrap_or_default();
+        let is_second =
+            self.mouse.last_click.take().is_some_and(|last| {
+                last.path == path && last.cell.y == cell.y && last.can_pair(now)
+            });
         if is_second && self.active_region() == Region::Page {
             return self.click_key(&EDIT, fs);
         }
-        self.mouse.last_click = Some(LastClick { path, y, at: now });
+        self.mouse.last_click = Some(LastClick {
+            path,
+            cell,
+            at: now,
+        });
 
         Flow::Redraw
     }
@@ -999,19 +1005,21 @@ impl App {
         }
     }
 
-    /// Whether a second tap would pair with the last one, which can have put the button under it.
+    /// Whether a tap on the menu button is the second of a pair, whose first landed at the row's
+    /// end and put the button there.
     fn is_mid_double_tap(&self, now: SystemTime) -> bool {
-        let last = self.mouse.last_click.as_ref();
+        let button = self.mouse.pointer.and_then(|at| self.mouse.target_at(at));
+        let (Some(last), Some((_, button))) = (&self.mouse.last_click, button) else {
+            return false;
+        };
+        let is_at_button = (button.left()..button.right()).contains(&last.cell.x);
 
-        self.is_by_finger() && last.is_some_and(|last| last.can_pair(now))
+        self.is_by_finger() && is_at_button && last.can_pair(now)
     }
 
     /// Tells a click on `row` from the second of a double-click.
     fn pair_click(&mut self, row: usize, now: SystemTime) -> Click {
-        let (Some(path), Some(y)) = (
-            self.row_path(row),
-            self.mouse.pointer.map(|pointer| pointer.y),
-        ) else {
+        let (Some(path), Some(cell)) = (self.row_path(row), self.mouse.pointer) else {
             return Click::FirstOnFile;
         };
         let is_folder = |app: &App, path: &Path| {
@@ -1026,7 +1034,7 @@ impl App {
             .take()
             .filter(|last| last.can_pair(now));
         let slack = self.mouse.pointing.pair_slack();
-        let is_in_place = |last: &LastClick| last.y.abs_diff(y) <= slack;
+        let is_in_place = |last: &LastClick| last.cell.y.abs_diff(cell.y) <= slack;
         // The first click of a pair can move the rows, so its second can land on another one.
         if last
             .as_ref()
@@ -1050,7 +1058,11 @@ impl App {
         } else {
             Click::FirstOnFile
         };
-        self.mouse.last_click = Some(LastClick { path, y, at: now });
+        self.mouse.last_click = Some(LastClick {
+            path,
+            cell,
+            at: now,
+        });
 
         click
     }
@@ -1101,7 +1113,7 @@ impl App {
         };
 
         if self.is_list_shown() {
-            return pointer_flow.or(self.wheel_list(direction, rows));
+            return pointer_flow.max(self.wheel_list(direction, rows));
         }
         if let Some((Target::Feed | Target::FeedRule | Target::FeedLine(_), _)) =
             self.mouse.target_at(at)
@@ -1834,15 +1846,20 @@ pub(crate) mod tests {
         assert_eq!(app.active_region(), Region::Tree);
     }
 
-    #[test]
-    fn the_wheel_scrolls_the_region_under_it() {
-        let fs = test_fs::fixture_fs();
+    /// The fixture app with its first file's page, five lines tall, drawn beside the tree.
+    fn app_with_page_beside() -> App {
         let mut app = mouse_app();
-        feed(&mut app, "7j<CR>", &fs);
+        feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
         app.take_preview_request();
         app.apply_preview(done(cursor_path(&app), 100));
         app.lay_out_page(40, 5);
         app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));
+        app
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_region_under_it() {
+        let mut app = app_with_page_beside();
 
         assert_eq!(
             wheel_at(&mut app, (45, 2), MouseEventKind::ScrollDown),
@@ -1955,12 +1972,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rows_keep_pace_with_the_thumb_that_drags_them() {
-        let mut app = mouse_app();
-        feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
-        app.take_preview_request();
-        app.apply_preview(done(cursor_path(&app), 100));
-        app.lay_out_page(40, 5);
-        app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));
+        let mut app = app_with_page_beside();
         let before = app.offset();
 
         drag_thumb_up(&mut app, (45, 5), 4);
@@ -1981,6 +1993,17 @@ pub(crate) mod tests {
         draw_rows(&mut app);
 
         assert_eq!(app.hovered_row(), None);
+    }
+
+    #[test]
+    fn a_mouse_at_rest_stays_one_when_its_cell_becomes_a_margin() {
+        let mut app = mouse_app();
+        send(&mut app, MouseEventKind::Moved, (31, 3), 0);
+
+        app.set_areas(Rect { width: 31, ..TREE }, None);
+        send(&mut app, MouseEventKind::ScrollDown, (31, 3), 10);
+
+        assert_eq!(app.offset(), 3);
     }
 
     #[test]

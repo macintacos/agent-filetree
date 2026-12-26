@@ -138,6 +138,8 @@ their way there over 150 ms, fast and then slower. The first frame has already s
 a key shows at once. Another jump sets out from where the tree is drawn.
 
 - **A single step** of `j` or `k` shows at once, because it is pressed over and over.
+- **A row held in place** as others come or go stays still, and a new height of the tree
+  shows at once.
 - **The wheel** moves the view directly, because the user's hand is already moving it. A
   mouse scrolls three rows a turn. A finger on a phone scrolls one, because it sends a
   turn for each row it crosses.

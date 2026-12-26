@@ -43,6 +43,11 @@ struct Gap {
 }
 
 impl Gap {
+    /// Whether it is no more than a single step, which shows at once.
+    fn is_step(self) -> bool {
+        self.scroll.abs() <= 1 && self.cursor.abs() <= 1
+    }
+
     /// What is left of it once a glide is `gone` thousandths of the way.
     fn after(self, gone: u64) -> Self {
         let left = isize::try_from(1000 - gone.min(1000)).unwrap_or(0);
@@ -67,8 +72,7 @@ impl App {
     /// than the wheel has moved it since.
     pub(super) fn glide(&mut self, now: SystemTime) {
         let left = self.glide.left_at(now);
-        let moved = self.gap_since_last_frame().unwrap_or_default();
-        if moved != Gap::default() {
+        if let Some(moved) = self.gap_since_last_frame() {
             let height = self.view.height().get().cast_signed();
             let mut clock = FrameClock::default();
             clock.start(now - HEAD_START);
@@ -83,9 +87,30 @@ impl App {
         self.glide.rest = self.rest();
     }
 
-    /// Whether the tree has yet to come to rest at `now`, which is what arms the glide tick.
-    pub fn is_gliding(&self, now: SystemTime) -> bool {
-        self.glide.from != Gap::default() && self.glide.clock.age(now, GLIDES).is_some()
+    /// Whether the last frame drew the tree short of its rest, which is what arms the glide tick.
+    pub fn is_gliding(&self) -> bool {
+        self.glide.left != Gap::default()
+    }
+
+    /// Whether something has moved the view since the last frame in a way that glides.
+    pub(super) fn has_jumped(&self) -> bool {
+        self.gap_since_last_frame().is_some()
+    }
+
+    /// Takes where the view is now as its rest, so that what just moved it starts no glide.
+    pub(super) fn keep_rest(&mut self) {
+        if self.glide.rest.is_some() {
+            self.glide.rest = self.rest();
+        }
+    }
+
+    /// Scrolls so that `row` shows on the view's line `line`, and returns whether the lines leave
+    /// room for that.
+    pub(super) fn hold_row(&mut self, row: usize, line: usize) -> bool {
+        let lines = self.tree_lines();
+        self.view.hold(row, line, lines);
+
+        lines.line_of(row) == self.offset() + line
     }
 
     /// The first line the frame being drawn shows.
@@ -106,22 +131,29 @@ impl App {
         lines.row_to(line)
     }
 
-    /// How far what the last frame rested on is from where the view rests now; `None` when that is
-    /// no glide: the wheel moved it, a row it rested on is gone, or motion is off.
+    /// How far the view has moved from where the last frame rested; `None` when that starts no
+    /// glide: the wheel moved it, it moved no more than a step, a row it rested on is gone, or
+    /// motion is off.
     fn gap_since_last_frame(&self) -> Option<Gap> {
         if self.view.is_wheeled() || !self.is_shimmer_on() {
             return None;
         }
         let rest = self.glide.rest?;
         let lines = self.tree_lines();
-        let line_of = |id| Some(lines.line_of(self.row_with(id)?));
         let height = self.view.height().get();
 
-        let offset = line_of(rest.top)? + rest.past_top;
-        let was_at = line_of(rest.cursor)?.saturating_sub(offset).min(height - 1);
-        let is_at = line_on_screen(lines, self.shown_cursor(), self.offset());
+        let offset = lines.line_of(self.row_with(rest.top)?) + rest.past_top;
+        let old_cursor = self.row_with(rest.cursor)?;
+        let old_line = lines.line_of(old_cursor);
+        let was_on_screen = (offset..offset + height).contains(&old_line);
+        // Counted in rows, because a peek's lines can lie between the two.
+        if was_on_screen && old_cursor.abs_diff(self.shown_cursor()) == 1 {
+            return None;
+        }
 
-        Some(Gap {
+        let was_at = old_line.saturating_sub(offset).min(height - 1);
+        let is_at = line_on_screen(lines, self.shown_cursor(), self.offset());
+        let gap = Gap {
             scroll: offset.cast_signed() - self.offset().cast_signed(),
             // An open menu lies beside its row from its first frame.
             cursor: if self.menu.is_some() {
@@ -129,7 +161,9 @@ impl App {
             } else {
                 was_at.cast_signed() - is_at.cast_signed()
             },
-        })
+        };
+
+        (!gap.is_step()).then_some(gap)
     }
 
     fn rest(&self) -> Option<Rest> {
@@ -155,16 +189,21 @@ fn line_on_screen(lines: RowLines, row: usize, offset: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::watch::Changes;
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::flow_for_mouse;
+    use crate::app::mouse::tests::{click_at, tap_at};
+    use crate::app::preview::tests::done;
     use crate::app::tests::{app_with_tree, feed};
-    use crate::test_fs;
+    use crate::app::{AppEvent, flow_for_event, flow_for_mouse};
+    use crate::{test_fs, ui};
 
     const HEIGHT: usize = 10;
     const FRAME: Duration = Duration::from_millis(16);
@@ -181,6 +220,48 @@ mod tests {
 
     fn press(app: &mut App, keys: &str) {
         feed(app, keys, &test_fs::flat_fs(40));
+    }
+
+    /// Long after every glide that sets out at the fixture's now.
+    fn later() -> SystemTime {
+        test_fs::now() + 20 * GLIDES
+    }
+
+    /// Lets a glide run out.
+    fn settle(app: &mut App) {
+        app.glide(test_fs::now());
+        app.glide(test_fs::now() + GLIDES);
+    }
+
+    /// `app` at rest with the cursor on its 21st file, whose peek is open.
+    fn app_with_peek() -> App {
+        let mut app = app();
+        press(&mut app, "20jl");
+        let job = app.take_preview_request().unwrap();
+        app.apply_preview(done(job.path, 100));
+        settle(&mut app);
+        assert!(app.peek_row().is_some());
+        app
+    }
+
+    /// Adds six files between the second and the third, as another program does.
+    fn add_files_after_the_second(app: &mut App) {
+        let mut fs = test_fs::flat_fs(40);
+        let added = (0..6).map(|n| test_fs::file(&format!("f001-{n}"), 1, 1));
+        fs.dirs.get_mut(Path::new("/w")).unwrap().extend(added);
+        let changes = Changes {
+            paths: [PathBuf::from("/w/f001-0")].into(),
+            ..Changes::default()
+        };
+        flow_for_event(app, AppEvent::Changed(changes), &fs);
+    }
+
+    /// Draws `app`'s frame at `now` in a pane `height` rows tall, two of them not the tree's.
+    fn draw_frame(app: &mut App, height: u16, now: SystemTime) -> Terminal<TestBackend> {
+        app.advance(now, &test_fs::flat_fs(40));
+        let mut terminal = Terminal::new(TestBackend::new(42, height)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, app, now)).unwrap();
+        terminal
     }
 
     /// The first line and the cursor's line on screen that each frame shows, from `after` its first.
@@ -206,7 +287,7 @@ mod tests {
         assert_eq!(offsets[10], 30);
         let steps: Vec<_> = offsets.windows(2).map(|pair| pair[1] - pair[0]).collect();
         assert!(steps.iter().all(|&step| step <= 3), "{steps:?}");
-        assert!(!app.is_gliding(test_fs::now() + GLIDES));
+        assert!(!app.is_gliding());
     }
 
     #[test]
@@ -250,6 +331,7 @@ mod tests {
 
             assert_eq!(app.drawn_offset(), app.offset(), "after {keys}j");
             assert_eq!(app.drawn_cursor(), app.cursor(), "after {keys}j");
+            assert!(!app.is_gliding(), "after {keys}j");
         }
 
         let mut app = app();
@@ -292,16 +374,151 @@ mod tests {
     }
 
     #[test]
-    fn a_press_during_a_glide_goes_to_the_row_drawn_there() {
+    fn a_step_past_an_open_peek_shows_at_once() {
+        for (keys, step) in [("", "j"), ("j", "k")] {
+            let mut app = app_with_peek();
+            if !keys.is_empty() {
+                press(&mut app, keys);
+            }
+            settle(&mut app);
+
+            press(&mut app, step);
+            app.glide(later());
+
+            assert!(!app.is_gliding(), "{step}");
+            assert_eq!(app.drawn_offset(), app.offset(), "{step}");
+            assert_eq!(app.drawn_cursor(), app.cursor(), "{step}");
+        }
+    }
+
+    #[test]
+    fn a_step_during_a_glide_leaves_it_to_finish() {
         let mut app = app();
         press(&mut app, "G");
         app.glide(test_fs::now());
-        let drawn = app.drawn_offset();
-        assert_ne!(drawn, app.offset());
+        let before = app.drawn_offset();
 
-        mouse(&mut app, MouseEventKind::Moved, 3);
+        press(&mut app, "k");
+        app.glide(test_fs::now() + FRAME);
 
-        assert_eq!(app.row_under_pointer(), Some(drawn + 3));
+        assert!(app.is_gliding());
+        assert!((before..30).contains(&app.drawn_offset()));
+        app.glide(later());
+        assert_eq!((app.drawn_offset(), app.drawn_cursor()), (30, 38));
+    }
+
+    #[test]
+    fn a_step_glides_back_to_a_cursor_the_wheel_left_off_screen() {
+        let mut app = app();
+        for _ in 0..10 {
+            wheel_down(&mut app);
+        }
+        settle(&mut app);
+
+        press(&mut app, "j");
+        app.glide(later());
+
+        assert!(app.is_gliding());
+        assert!(app.drawn_offset() > app.offset());
+    }
+
+    #[test]
+    fn a_press_during_a_glide_goes_to_the_row_drawn_there() {
+        for press_at in [click_at, tap_at] {
+            let mut app = app();
+            press(&mut app, "G");
+            let terminal = draw_frame(&mut app, 12, test_fs::now());
+            assert_ne!(app.drawn_offset(), app.offset());
+
+            press_at(&mut app, (20, 4), 0);
+
+            let drawn = terminal.backend().to_string();
+            let row = drawn.lines().nth(4).unwrap();
+            let clicked = app.tree().node(app.rows()[app.cursor()].id).name();
+            assert!(
+                row.contains(clicked.to_str().unwrap()),
+                "{clicked:?}: {row}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_height_shows_at_once() {
+        let mut app = app();
+        press(&mut app, "G");
+        settle(&mut app);
+        draw_frame(&mut app, 12, later());
+
+        draw_frame(&mut app, 8, later());
+        assert_eq!(app.offset(), 34);
+        draw_frame(&mut app, 8, later());
+
+        assert_eq!(app.drawn_offset(), 34);
+        assert!(!app.is_gliding());
+    }
+
+    #[test]
+    fn the_pointed_row_stays_on_its_line_as_files_come_above_it() {
+        let mut app = app();
+        press(&mut app, "5j");
+        settle(&mut app);
+        mouse(&mut app, MouseEventKind::Moved, 6);
+
+        add_files_after_the_second(&mut app);
+
+        let frames = frames(&mut app, GLIDES);
+        assert!(frames.iter().all(|&frame| frame == (6, 5)), "{frames:?}");
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_line_as_a_peek_above_it_folds() {
+        let mut app = app_with_peek();
+        press(&mut app, "jj");
+        settle(&mut app);
+        let line = |app: &App| app.tree_lines().line_of(app.drawn_cursor()) - app.drawn_offset();
+        let before = line(&app);
+
+        app.fold_peek();
+
+        for frame in 0..=10 {
+            app.glide(later() + FRAME * frame);
+            assert_eq!(line(&app), before, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn a_jump_glides_when_a_peek_folds_in_the_same_frame() {
+        let mut app = app_with_peek();
+
+        press(&mut app, "G");
+        app.fold_peek();
+        app.glide(later());
+
+        assert!(app.drawn_offset() < app.offset());
+    }
+
+    #[test]
+    fn a_jump_glides_when_rows_are_held_in_the_same_frame() {
+        let point_and_add = |app: &mut App| {
+            mouse(app, MouseEventKind::Moved, 6);
+            add_files_after_the_second(app);
+        };
+        let jump = |app: &mut App| press(app, "G");
+        for steps in [
+            [&point_and_add as &dyn Fn(&mut App), &jump],
+            [&jump, &point_and_add],
+        ] {
+            let mut app = app();
+            press(&mut app, "5j");
+            settle(&mut app);
+
+            for step in steps {
+                step(&mut app);
+            }
+            app.glide(later());
+
+            assert!(app.drawn_offset() < app.offset());
+        }
     }
 
     #[test]
@@ -313,7 +530,7 @@ mod tests {
         app.glide(test_fs::now());
 
         assert_eq!((app.drawn_offset(), app.drawn_cursor()), (30, 39));
-        assert!(!app.is_gliding(test_fs::now()));
+        assert!(!app.is_gliding());
     }
 
     fn wheel_down(app: &mut App) {

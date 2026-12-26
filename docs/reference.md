@@ -230,7 +230,7 @@ In Rex's iPhone app, a finger works like the mouse, with these differences:
 | drag up or down | scroll what is under your finger, a row for each row you cross |
 | flick | keep scrolling after you let go, slower and slower |
 | tap, or touch and hold | do what a click does |
-| tap twice, at most one row apart | do what two clicks do, such as open a file's [page](behaviour.md#the-page) |
+| tap a file twice, at most one row apart | open its [page](behaviour.md#the-page) |
 | tap a row, then the `⋮` that appears at its right end, or up to five cells left of it | open [the row's menu](behaviour.md#the-menu-for-a-row) |
 
 A finger can't right-click, and its drag can't mark rows or resize the feed, so use the

@@ -42,8 +42,10 @@ pub struct Menu {
 /// What opened a menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Opener {
-    /// The button on its row.
+    /// A mouse's click on the button on its row.
     Button,
+    /// A finger's tap on that button.
+    Tap,
     /// A right-click or the key, which work on every row at once.
     Shortcut,
 }
@@ -163,7 +165,7 @@ impl App {
     /// else `menu_button_row`'s, unless a drag passes over it.
     pub fn menu_button(&self) -> Option<(usize, MenuButton)> {
         if let Some(menu) = &self.menu {
-            return (menu.opener == Opener::Button).then(|| (self.cursor(), MenuButton::Lit));
+            return (menu.opener != Opener::Shortcut).then(|| (self.cursor(), MenuButton::Lit));
         }
 
         let row = self.menu_button_row().filter(|_| !self.is_dragging())?;
@@ -184,7 +186,7 @@ impl App {
             .as_ref()
             .is_some_and(|menu| menu.opener == Opener::Button);
 
-        is_opened_by_button && !self.is_by_finger() && self.menu_shortcuts == Shortcuts::Untried
+        is_opened_by_button && self.menu_shortcuts == Shortcuts::Untried
     }
 
     /// How long the menu has been opening, at most `MENU_OPENS`, which is all of it at once while
@@ -532,6 +534,21 @@ mod tests {
 
         assert!(app.menu().is_some());
         assert!(!app.hints_at_menu_shortcuts());
+
+        move_to(&mut app, ROW);
+        assert!(!app.hints_at_menu_shortcuts(), "after a mouse's move");
+    }
+
+    #[test]
+    fn a_tap_on_the_button_right_after_one_on_the_name_opens_the_menu() {
+        let mut app = mouse_app();
+        tap_at(&mut app, ROW, 0);
+        draw_rows(&mut app);
+
+        tap_at(&mut app, BUTTON, 200);
+
+        assert!(app.menu().is_some());
+        assert_eq!(app.cursor(), 2);
     }
 
     #[test]

@@ -515,9 +515,9 @@ without `App::is_shimmer_on`, and while the terminal's colours are unknown.
 once, so keys and requests see where it rests, and `App::glide`, called last in
 `App::advance`, works out how far from there the frame shows it. `App::drawn_offset` and
 `App::drawn_cursor` are what a view draws and what the pointer is tested against, and
-`App::offset` and `App::cursor` are where the tree rests. The glide compares the rows it
-rested on by node, so rows that come or go above them start none. Neither does the wheel,
-a single step, or anything without `App::is_shimmer_on`.
+`App::offset` and `App::cursor` are where the tree rests. These start no glide: the wheel,
+a single step, a row held in place as others come or go, a change of the tree's height,
+and anything without `App::is_shimmer_on`.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -536,8 +536,9 @@ than on the root itself, that shimmers (`app::shimmer_of`, which the tree view s
 a menu or a new root's tree still opening in the frame on screen, so the frame that clears
 them is always drawn. One sleep wakes the loop at `App::next_wake(now)`, the soonest of
 the next auto-collapse, the next second a row counts for a running call while the shimmer
-is off, a due move to the agent's directory and a file waiting for the cursor, so nothing
-runs while nothing is lit, opening or waiting.
+is off, a due move to the agent's directory and a file waiting for the cursor. A glide has
+a faster tick of its own, which runs only while `App::is_gliding()`, so nothing runs while
+nothing is lit, opening, gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and

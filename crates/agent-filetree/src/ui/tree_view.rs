@@ -101,13 +101,8 @@ pub const fn indent(width: u16) -> u16 {
     if width < 42 { 1 } else { 2 }
 }
 
-/// The last `cells` of the row in `area`, which press the button for its menu.
-pub fn menu_button_target(area: Rect, cells: u16) -> Rect {
-    row_end(area, cells)
-}
-
 /// The last `cells` of the row in `area`, where a wide pane's row ends too.
-fn row_end(area: Rect, cells: u16) -> Rect {
+pub fn row_end(area: Rect, cells: u16) -> Rect {
     let end = area.width.min(EDGE_MAX);
     clamped(area, end.saturating_sub(cells)..end)
 }

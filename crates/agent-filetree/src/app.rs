@@ -427,14 +427,18 @@ impl App {
         self.view.cursor()
     }
 
+    /// The first line of the tree where it rests, for keys and requests. Anything that maps to the
+    /// screen takes `drawn_offset`.
     pub fn offset(&self) -> usize {
         self.view.offset()
     }
 
-    /// Records how many lines the tree view shows, scrolling so the cursor stays on screen.
+    /// Records how many lines the tree view shows, scrolling so the cursor stays on screen. A new
+    /// height shows at once, because the frame being drawn has it.
     pub fn set_viewport(&mut self, height: usize) {
         self.view.set_height(height, self.tree_lines());
         self.lay_out_peek();
+        self.keep_rest();
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
@@ -778,6 +782,7 @@ impl App {
     /// wheel scrolled stays where it is.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         let moves_cursor = keep.is_some() && keep != self.cursor_node();
+        let has_jumped = self.has_jumped();
         let lines = self.tree_lines();
         let pointed = self
             .row_under_pointer()
@@ -809,8 +814,10 @@ impl App {
             self.view.keep(row, lines);
             if let Some((id, line)) = pointed
                 && let Some(row) = self.rows.iter().position(|row| row.id == id)
+                && self.hold_row(row, line)
+                && !has_jumped
             {
-                self.view.hold(row, line, lines);
+                self.keep_rest();
             }
         }
         self.close_stale_menu();
@@ -959,8 +966,9 @@ pub enum AppEvent {
     Rex(rex::News),
 }
 
-/// What the loop does after one input, event or frame tick.
-#[derive(Debug, PartialEq, Eq)]
+/// What the loop does after one input, event or frame tick. A later variant outranks an earlier
+/// one, so `max` merges two.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Flow {
     /// Nothing visible changed.
     Continue,
@@ -968,16 +976,6 @@ pub enum Flow {
     Redraw,
     /// Leave the loop.
     Quit,
-}
-
-impl Flow {
-    /// What the loop does after this and then `next`.
-    pub fn or(self, next: Self) -> Self {
-        match next {
-            Flow::Continue => self,
-            next => next,
-        }
-    }
 }
 
 /// A key press clears the hover and the notice, and goes to `flow_for_key`; losing focus clears
@@ -990,10 +988,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             let hint_flow = app.move_pointer(None);
-            match clearing_notice(app, |app| flow_for_key(app, key, fs)) {
-                Flow::Continue => hint_flow,
-                flow => flow,
-            }
+            hint_flow.max(clearing_notice(app, |app| flow_for_key(app, key, fs)))
         }
         Event::FocusLost => {
             app.focus_source = FocusSource::Terminal;

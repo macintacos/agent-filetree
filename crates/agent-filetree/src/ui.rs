@@ -27,7 +27,7 @@ mod tree_view;
 
 pub(crate) use expander::target as expander_target;
 pub(crate) use feed::shown_paths;
-pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
+pub(crate) use tree_view::{ICON_WIDTH, indent, row_end};
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -930,6 +930,32 @@ pub(crate) mod tests {
     #[test]
     fn draws_the_four_regions() {
         let terminal = render(&mut typed("A"));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_menu_button_on_the_cursors_row_after_a_finger_scrolls() {
+        let mut app = app(test_fs::fixture());
+        render(&mut app);
+        mouse::tests::tap_at(&mut app, (20, 5), 0);
+        // A turn of the wheel with no move before it is a finger's.
+        pane_mouse_at(&mut app, MouseEventKind::ScrollDown, 20, 8);
+
+        let terminal = render(&mut app);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_tree_partway_through_a_glide() {
+        let mut app = app(test_fs::fixture());
+        render(&mut app);
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        press(&mut app, "G");
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        let terminal = render(&mut app);
 
         insta::assert_snapshot!(terminal.backend());
     }

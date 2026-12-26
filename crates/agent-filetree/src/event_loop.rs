@@ -212,11 +212,7 @@ pub async fn run(
                     if matches!(first, Event::Resize(..)) {
                         window = window_size().ok();
                     }
-                    let mut flow = flow_for_terminal(app, first);
-                    while let Some(turn) = next_ready_turn(&mut input) {
-                        flow = flow.or(flow_for_terminal(app, turn));
-                    }
-                    flow
+                    flow_with_ready_turns(app, first, &mut input)
                 }
                 None => Flow::Quit,
             },
@@ -234,7 +230,7 @@ pub async fn run(
                 app.rebuilt(built.context("waiting for the build").flatten())
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
-            _ = glide_tick.tick(), if app.is_gliding(drawn_at) => Flow::Redraw,
+            _ = glide_tick.tick(), if app.is_gliding() => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
             }
@@ -258,6 +254,20 @@ pub async fn run(
             Flow::Continue => {}
         }
     }
+}
+
+/// Does what `first` asks, then what the wheel turns right behind it in `input` ask.
+fn flow_with_ready_turns(
+    app: &mut App,
+    first: Event,
+    input: &mut Peekable<impl Stream<Item = io::Result<Event>> + Unpin>,
+) -> Flow {
+    let mut flow = flow_for_terminal(app, first);
+    while let Some(turn) = next_ready_turn(input) {
+        flow = flow.max(flow_for_terminal(app, turn));
+    }
+
+    flow
 }
 
 /// The wheel's next turn, when it is the next input and already here. A flick can send many between
@@ -295,7 +305,7 @@ fn flow_for_terminal(app: &mut App, input: Event) -> Flow {
     iter::once(input)
         .chain(click.into_iter().flatten().map(Event::Mouse))
         .fold(Flow::Continue, |flow, input| {
-            flow.or(flow_for_noted(app, input, now))
+            flow.max(flow_for_noted(app, input, now))
         })
 }
 
@@ -307,7 +317,7 @@ fn flow_for_noted(app: &mut App, input: Event, now: SystemTime) -> Flow {
         input => flow_for_input(app, &input, &RealFs),
     };
 
-    noted.or(flow)
+    noted.max(flow)
 }
 
 /// Installs the companion from `checkout` with its own build task, run by path because mise refuses
@@ -684,10 +694,13 @@ mod tests {
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
     use agent_filetree::terminal_colours::ReplyFilter;
+    use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::ScanDone;
-    use crossterm::event::{Event, KeyCode, KeyEvent};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    use futures_util::{FutureExt, StreamExt, stream};
     use nix::pty::openpty;
     use nix::unistd::Pid;
+    use ratatui::layout::Rect;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
     use tokio::time::timeout;
@@ -697,10 +710,11 @@ mod tests {
     use tokio::sync::watch;
 
     use super::{
-        ContextSinks, PARENT_POLL, forward, hung_up, next_events, spawn_parent_watch,
-        spawn_scan_results,
+        ContextSinks, PARENT_POLL, flow_with_ready_turns, forward, hung_up, next_events,
+        spawn_parent_watch, spawn_scan_results,
     };
-    use crate::app::AppEvent;
+    use crate::app::{App, AppEvent, Flow};
+    use crate::test_fs;
 
     struct Rig {
         sinks: ContextSinks,
@@ -876,6 +890,47 @@ mod tests {
 
         let once_dead = timeout(PARENT_POLL, events.recv()).await;
         assert_matches!(once_dead, Ok(Some(AppEvent::ParentExited)));
+    }
+
+    const WHEEL_TURN: Event = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 5,
+        row: 2,
+        modifiers: KeyModifiers::NONE,
+    });
+
+    /// The fixture app, five tree rows tall.
+    fn drawn_app() -> App {
+        let mut app = App::new(test_fs::fixture(), GlyphSet::Text, test_fs::sections(""));
+        app.set_viewport(5);
+        app.set_areas(Rect::new(0, 1, 40, 5), None);
+        app
+    }
+
+    #[test]
+    fn wheel_turns_that_wait_share_a_frame_up_to_the_next_key() {
+        let mut app = drawn_app();
+        let key = Event::Key(KeyCode::Char('j').into());
+        let waiting = [WHEEL_TURN, WHEEL_TURN, key.clone(), WHEEL_TURN];
+        let mut input = stream::iter(waiting.map(Ok)).peekable();
+
+        let flow = flow_with_ready_turns(&mut app, WHEEL_TURN, &mut input);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(app.offset(), 3);
+        let next = input.next().now_or_never().flatten();
+        assert_matches!(next, Some(Ok(event)) if event == key);
+    }
+
+    #[test]
+    fn a_wheel_turn_behind_the_quit_key_leaves_it_a_quit() {
+        let mut app = drawn_app();
+        let mut input = stream::iter([Ok(WHEEL_TURN)]).peekable();
+
+        let quit = Event::Key(KeyCode::Char('q').into());
+        let flow = flow_with_ready_turns(&mut app, quit, &mut input);
+
+        assert_eq!(flow, Flow::Quit);
     }
 
     #[test]

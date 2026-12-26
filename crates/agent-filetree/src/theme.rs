@@ -1088,7 +1088,7 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
     1000 - left.pow(3) / 1000_u64.pow(2)
 }
 
-/// How long the tree's scroll and its cursor take to where a jump sent them.
+/// How long the tree's scroll and its cursor take to reach where a jump sent them.
 pub const GLIDES: Duration = Duration::from_millis(150);
 
 /// How much of its way a glide has gone at `age`, in thousandths.

@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: terminal.backend()
+---
+"agent-filetree                          "
+"  * CLAUDE.md                           "
+"  . lib.rs                              "
+" . Cargo.toml                           "
+"+ docs                                3d"
+". a-file-name-longer-~n-thirty-cells.txt"
+"* AGENTS.md                             "
+". CLAUDE.md                             "
+". ignored.log                          !"
+". image.png                             "
+"@ link-broken -> missing.txt            "
+"?                                      ^"

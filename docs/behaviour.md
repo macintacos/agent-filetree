@@ -863,7 +863,8 @@ does.
 
 What the pointer rests on has a faint background, and on the cursor's brighter band while
 you press it. A dimmed name, such as an ignored file's, brightens, and a control is bold.
-It stays lit until the pointer moves, you press a key or the pane loses the focus.
+It stays lit until the pointer moves, you press a key, you scroll with a finger or the
+pane loses the focus.
 
 The first and the last column of the pane stay free of text. A row's background runs three
 quarters of a column into each, so it never ends right at a letter, and all the way in
