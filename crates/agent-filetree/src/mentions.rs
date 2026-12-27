@@ -20,8 +20,9 @@ const TRAILING: [char; 11] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'',
 /// What can stand before a path in prose, or between two of them.
 const LEADING: [char; 9] = ['(', '[', '{', ')', ']', '}', '*', ',', ';'];
 
-/// Text the user or the agent wrote. Its `Debug` hides it, so it can't reach a log.
-#[derive(Clone)]
+/// Text the user or the agent wrote, or a tool printed. Its `Debug` hides it, so it can't reach a
+/// log.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Unlogged(String);
 
 impl Unlogged {
@@ -76,6 +77,15 @@ pub fn prompt_paths(prompt: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Vec
 /// The path one unquoted mention names, given its text without the `@`.
 pub fn mentioned(text: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     first_found(mention_spellings(text), find, &mut { MAX_LOOKUPS })
+}
+
+/// The path `word` names once the punctuation around it is dropped.
+pub(crate) fn path_in(word: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    first_found(
+        reference_spellings(word).flat_map(mention_spellings),
+        find,
+        &mut { MAX_LOOKUPS },
+    )
 }
 
 /// The lines `reply` names as `file:line`, in order, each file as `find` locates it.
@@ -311,6 +321,36 @@ mod tests {
             );
         }
         assert_eq!(mentioned("notes.md", &find), None);
+    }
+
+    #[test]
+    fn a_word_names_a_path_inside_punctuation_on_both_sides() {
+        let find = among(&["src/a.rs", "app/[id]"]);
+
+        for (word, path) in [
+            ("src/a.rs", Some("src/a.rs")),
+            ("(src/a.rs),", Some("src/a.rs")),
+            ("**src/a.rs#L3-9:", Some("src/a.rs")),
+            ("[parser](src/a.rs).", Some("src/a.rs")),
+            ("(app/[id])", Some("app/[id]")),
+            ("missing.rs", None),
+        ] {
+            assert_eq!(path_in(word, &find), path.map(PathBuf::from), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_word_is_looked_up_at_most_100_times() {
+        let calls = Cell::new(0);
+        let word = format!("{}a{}", "(".repeat(50), ")".repeat(50));
+
+        path_in(&word, |path| {
+            assert_ne!(path, "");
+            calls.set(calls.get() + 1);
+            None
+        });
+
+        assert_eq!(calls.get(), 100);
     }
 
     #[test]
