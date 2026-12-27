@@ -231,10 +231,17 @@ Starting a subagent or reading its report, messaging another agent, writing a to
 reading a background command's output, asking you a question, and presenting a plan light
 nothing, because their text names files the agent isn't touching.
 
-The companion reads a command without running it, so it misses a file named through a
-variable or a wildcard, and the whole pipeline after `||`, which may never have run. It
-stops reading at `$(…)`, a heredoc, a subshell, a loop or an `if`, but the commands before
-that point still count.
+The companion reads a command without running it, so it misses:
+
+- a file named through a variable or a wildcard, or inside `$(…)` or `<(…)`
+- what may never have run: the whole pipeline after `||`, the body of a loop, an `if`, a
+  `case` or a function, a call to a function the command defines, and anything after such
+  a call, after an `exec` of another program, or after an `exit` that may have ended the
+  command with status 0
+- a relative path after a change of folder it can't follow, such as `cd "$dir"`, or a `cd`
+  that an `if` or a loop tests
+- everything in a command it can't parse, such as one with an unclosed quote, or in one
+  longer than 48 KB, as a command that writes a very large file with a heredoc can be
 
 What a search or `codegraph` prints in the shell, and what an unknown tool's input or
 output names, lights only inside [the project](#edits-outside-the-project), and within two

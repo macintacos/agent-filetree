@@ -1433,10 +1433,10 @@ root, and Grep falls back to the `file:line:` prefixes of `tool_response.content
 goes through `shell::parse` with the folder the call started in and shares
 `tool_paths::shell_success` with the OpenCode adapter. An ended call's `cwd` is the folder
 it ended in, so when `shell::may_change_folder` says its command holds a program such as
-`cd`, `pushd` or `source`, or a part it can't read, `handle` takes the starting folder
-from the call's start record through `claude::started_in`, which reads the session file.
-Without that record it uses `cwd`. A Bash `PostToolUse` counts as a clean exit only when
-it was not interrupted, not run in the background, and carries no
+`cd`, `pushd` or `source` outside a subshell, or can't be parsed, `handle` takes the
+starting folder from the call's start record through `claude::started_in`, which reads the
+session file. Without that record it uses `cwd`. A Bash `PostToolUse` counts as a clean
+exit only when it was not interrupted, not run in the background, and carries no
 `returnCodeInterpretation`; otherwise only a commit that printed its SHA counts. A failed
 call keeps its whole error only for the file and search tools. Any other tool's error can
 hold output, so only its first line is recorded. A subagent's calls keep its `agent_id`
@@ -1543,19 +1543,35 @@ and the project's folders, so tests replace all three. `resolve_on_disk` is the 
 The Claude Code hook calls it before it writes the session file. The OpenCode follower
 calls it in `spawn_blocking`, for live events and for the Backfill.
 
-`shell::parse` says what each sub-command names: `SubCommand::names` holds the paths,
-whether the program reads, edits, searches or runs them, and what its output says about
-files. `src/shell/programs.rs` holds that knowledge, program by program. Both mappers turn
-it into records through the same functions: `shell_call` for a phase with no output,
-`shell_success` for a success, and `shell_failure`, which only the OpenCode adapter needs.
-Each adds one record per kind of access after the call's plain record, which holds only
-its commands. In a success, each in-place edit gets a record of its own instead, which
-sits where its sub-command sits among the writes and git actions the exit status proves.
-So a file edited and then committed by one command ends as committed, and one edited after
-the commit ends as edited. An edit never comes first, because the feed takes a call's kind
-from its first record when it never saw the call start. A record of this kind is dropped
-when none of its paths exists. A read or an edit lights only files, a search lights
-folders too, and any other program lights only files.
+`src/shell/line.rs` parses a command line with the `brush-parser` crate and turns it into
+the steps a shell takes: each simple command, a nested list for each part that changes
+folder only for itself, such as a subshell or a pipeline's command, and where the folder
+stops being known. Each command carries whether it surely runs and whether the line
+exiting 0 proves it. The parser recurses into nested commands and takes exponential time
+on nested `case`s and unclosed `(`s, so `line.rs` first bounds the work: the line's length
+in bytes, doubled for each word that opens a construct, such as `(`, `{`, `if` or `!`, and
+twice for a `case`. A line longer than 48 KiB, with more than 4,096 tokens, or whose work
+is over 4,194,304, is not parsed. No closing word lowers the work, because `}` or `done`
+may be a plain argument and a `)` may end a `case` pattern. Such a line, and any other the
+parser rejects, is one sub-command of which nothing is known. `line.rs` unquotes words
+itself, in one pass, because the parser's own word reader takes exponential time on nested
+expansions. A line is not parsed either when a word other than a heredoc's body starts
+with an array element whose index could nest something, as in `a[$((1))]=x`.
+
+`shell::parse` follows those steps and says what each sub-command names:
+`SubCommand::names` holds the paths, whether the program reads, edits, searches or runs
+them, and what its output says about files. `src/shell/programs.rs` holds that knowledge,
+program by program. Both mappers turn it into records through the same functions:
+`shell_call` for a phase with no output, `shell_success` for a success, and
+`shell_failure`, which only the OpenCode adapter needs. Each adds one record per kind of
+access after the call's plain record, which holds only its commands. In a success, each
+in-place edit gets a record of its own instead, which sits where its sub-command sits
+among the writes and git actions the exit status proves. So a file edited and then
+committed by one command ends as committed, and one edited after the commit ends as
+edited. An edit never comes first, because the feed takes a call's kind from its first
+record when it never saw the call start. A record of this kind is dropped when none of its
+paths exists. A read or an edit lights only files, a search lights folders too, and any
+other program lights only files.
 
 `unknown_tool` reads every string in a tool's input and, once it succeeded, its output,
 including JSON held in a string. A string whose key contains `path`, `file`, `dir`,
