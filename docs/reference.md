@@ -188,6 +188,9 @@ Every other action ignores a count.
 
 ## The mouse
 
+This is for a mouse or a trackpad on a computer. On an iPad, they work like
+[a finger](#on-a-phone).
+
 A click acts when you let the button go over what you pressed, so to call one off, let go
 somewhere else. A second click counts as one of a pair within 500 ms.
 
@@ -256,8 +259,11 @@ finger can't mark rows or resize the feed, so use [the keys](#keys) for those. R
 on nothing for two fingers or a sideways swipe. A tap with three fingers arrives as a tap
 with one, so it can't do anything else.
 
-A mouse or a trackpad works as [The mouse](#the-mouse) says on every device, because only
-[a finger](behaviour.md#a-finger) gets these.
+A click or a scroll with a trackpad or a mouse on an iPad does what a finger's does,
+because Rex's app [doesn't report where the pointer goes](behaviour.md#a-finger) while no
+button is held. So a click on the tree acts on the highlighted row, not on the one under
+the pointer, and scrolling there moves the highlight. On a computer, both work as
+[The mouse](#the-mouse) says.
 
 ### The header's toggles
 

@@ -976,6 +976,8 @@ app.
   and when a press or a scroll comes with no move of the pointer before it. In that app, a
   press or a scroll that no move led to is a finger's. Everything else is a mouse's, in
   Rex and in any other terminal.
+- **A click or a scroll with an iPad's trackpad or mouse counts as a finger's**, because
+  Rex's app reports no moves of the pointer while no button is held.
 - **Your first touch acts as a click or a turn of the wheel** when you last used the pane
   from a Mac, because until you touch it Rex still names the Mac. The
   [buttons](#the-buttons-on-a-touchscreen) come up with that touch too.
