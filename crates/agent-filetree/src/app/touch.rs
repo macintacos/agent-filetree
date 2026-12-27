@@ -5,7 +5,7 @@
 //! fingertip, so a swipe over the tree moves its cursor, and a tap anywhere there acts on the
 //! cursor's row; a second tap opens that row's menu. While it is open, a swipe moves its cursor, a
 //! tap anywhere runs the item under that, and a second tap closes it. Each tap waits `DOUBLE_TAP`
-//! for a second before it acts.
+//! for a second before it acts. A swipe scrolls only what it started on, whatever it crosses.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -28,6 +28,12 @@ const DOUBLE_TAP: Duration = Duration::from_millis(250);
 const SWIPE_CONTEXT: usize = 3;
 /// How many cells a fingertip covers to each side of the one it is on, and above and below it.
 const FINGERTIP: Margin = Margin::new(3, 1);
+/// The longest a thumb stays still in the middle of a swipe, where one stopped for 1.7 s. A turn that
+/// comes later starts another swipe.
+const SWIPE_PAUSE: Duration = Duration::from_secs(2);
+/// The longest gap between two turns of a thumb fast enough to skip rows, which came 30 ms apart. A
+/// thumb takes longer to land somewhere else and cross a row there.
+const SKIPPING_GAP: Duration = Duration::from_millis(50);
 
 /// What tells a finger from a mouse, and one tap from the next.
 #[derive(Debug, Default)]
@@ -40,6 +46,30 @@ pub(super) struct TouchInput {
     device: Device,
     question: DeviceQuestion,
     waiting: Option<WaitingTap>,
+    swipe: Option<Swipe>,
+}
+
+/// The swipe that the last turn of the wheel was part of. Rex reports neither where a finger lands
+/// nor that it lifts, so where and when the next turn comes tell whether it is part of it too.
+#[derive(Debug, Clone, Copy)]
+struct Swipe {
+    /// The first cell it came to where something scrolls. All of the swipe scrolls that.
+    from: Position,
+    /// The cell its last turn came at.
+    last: Position,
+    at: SystemTime,
+}
+
+impl Swipe {
+    /// Whether a turn at `at` comes from the finger that made this swipe, still down, or from its
+    /// flick: right after the last one, or from under the same fingertip.
+    fn goes_on(&self, at: Position, now: SystemTime) -> bool {
+        let gap = now.duration_since(self.at).unwrap_or_default();
+        let is_under_fingertip = self.last.x.abs_diff(at.x) <= FINGERTIP.horizontal
+            && self.last.y.abs_diff(at.y) <= FINGERTIP.vertical;
+
+        gap <= SKIPPING_GAP || (is_under_fingertip && gap <= SWIPE_PAUSE)
+    }
 }
 
 /// What a press or a turn of the wheel came from. A finger's comes on a touchscreen with no move to
@@ -84,8 +114,13 @@ enum Tapped {
 impl App {
     /// Tells a finger from a mouse as an event of `kind` comes at `at`. What comes from a computer
     /// with no move before it may be the first touch since the user went to their phone, so it asks
-    /// Rex again, once for each cell a mouse at rest is on.
+    /// Rex again, once for each cell a mouse at rest is on. Anything but a turn of the wheel means
+    /// that a finger has lifted since its last swipe.
     pub(super) fn note_pointing(&mut self, kind: MouseEventKind, at: Position) {
+        if !matches!(kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
+            self.touch.swipe = None;
+        }
+
         self.touch.pointing = match kind {
             MouseEventKind::Up(_) => return,
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
@@ -201,16 +236,17 @@ impl App {
         }
     }
 
-    /// Moves the cursor of the open menu or of the tree at `at` by a row, or scrolls what else is
-    /// there.
-    pub(super) fn swipe(&mut self, at: Position, direction: Direction) -> Flow {
+    /// Moves the cursor of the open menu or of the tree by a row, or scrolls what else the swipe
+    /// that comes to `at` started on.
+    pub(super) fn swipe(&mut self, at: Position, direction: Direction, now: SystemTime) -> Flow {
         let pointer_flow = self.move_pointer(None);
         if let Some(menu) = &self.menu {
             self.point_menu_at(swiped(menu.cursor(), direction));
             return Flow::Redraw;
         }
 
-        match self.scrolled_at(at) {
+        let from = self.swipe_start(at, now);
+        match self.scrolled_at(from) {
             Some(Scrolled::Region(Region::Tree)) => {
                 self.give_to_user();
                 self.take_keys_to_tree();
@@ -223,6 +259,19 @@ impl App {
             Some(scrolled) => pointer_flow.max(self.scroll(scrolled, direction)),
             None => pointer_flow,
         }
+    }
+
+    /// The cell whose pane the swipe that comes to `at` scrolls, which is where it started.
+    fn swipe_start(&mut self, at: Position, now: SystemTime) -> Position {
+        let last = self.touch.swipe.filter(|swipe| swipe.goes_on(at, now));
+        let from = last.map_or(at, |swipe| swipe.from);
+        self.touch.swipe = (self.scrolled_at(from).is_some()).then_some(Swipe {
+            from,
+            last: at,
+            at: now,
+        });
+
+        from
     }
 
     /// Has a tap on the tree or a row's menu wait for a second, which opens the menu, or closes it,
@@ -367,16 +416,30 @@ pub(crate) mod tests {
 
     /// Swipes a thumb from `from` to the row `to`, as Rex's iPhone app reports it: one turn of the
     /// wheel for each row it crosses, up as the thumb goes down.
-    pub(crate) fn swipe(app: &mut App, (column, from): (u16, u16), to: u16) {
+    pub(crate) fn swipe(app: &mut App, from: (u16, u16), to: u16) {
+        swipe_after(app, from, to, 0);
+    }
+
+    /// `swipe`, `millis` after the fixture's now.
+    fn swipe_after(app: &mut App, (column, from): (u16, u16), to: u16, millis: u64) {
         app.device_found(Device::Touchscreen);
         if to > from {
             for row in from + 1..=to {
-                send(app, MouseEventKind::ScrollUp, (column, row), 0);
+                send(app, MouseEventKind::ScrollUp, (column, row), millis);
             }
         } else {
             for row in (to..from).rev() {
-                send(app, MouseEventKind::ScrollDown, (column, row), 0);
+                send(app, MouseEventKind::ScrollDown, (column, row), millis);
             }
+        }
+    }
+
+    /// Sends the turns of a thumb that goes up over cells, each with the milliseconds after the
+    /// fixture's now that it came at.
+    fn thumb_up_over(app: &mut App, turns: &[((u16, u16), u64)]) {
+        app.device_found(Device::Touchscreen);
+        for &(at, millis) in turns {
+            send(app, MouseEventKind::ScrollDown, at, millis);
         }
     }
 
@@ -390,9 +453,80 @@ pub(crate) mod tests {
         assert_eq!((app.page_offset(), app.cursor()), (4, before));
         assert_eq!(app.active_region(), Region::Page);
 
-        swipe(&mut app, (NAME, 2), 3);
+        swipe_after(&mut app, (NAME, 2), 3, 1_000);
         assert_eq!(app.cursor(), before + 1);
         assert_eq!(app.active_region(), Region::Tree);
+    }
+
+    #[test]
+    fn a_swipe_scrolls_what_it_started_on_wherever_the_thumb_goes() {
+        let into_page = [((36, 5), 0), ((39, 4), 100), ((42, 3), 200), ((45, 2), 300)];
+        let mut app = app_with_page_beside();
+        assert_eq!(app.cursor(), 7);
+        thumb_up_over(&mut app, &into_page);
+        assert_eq!(app.cursor(), 3);
+
+        let into_tree = [((45, 5), 0), ((42, 4), 100), ((39, 3), 200), ((36, 2), 300)];
+        let mut app = app_with_page_beside();
+        thumb_up_over(&mut app, &into_tree);
+        assert_eq!((app.page_offset(), app.cursor()), (4, 7));
+    }
+
+    #[test]
+    fn a_flick_runs_on_in_what_it_started_on() {
+        let mut app = app_with_page_beside();
+
+        let over_page = (42, 2);
+        let slowing = [40, 900, 1_900, 3_000].map(|millis| (over_page, millis));
+        thumb_up_over(&mut app, &[((39, 3), 0)]);
+        thumb_up_over(&mut app, &slowing);
+
+        assert_eq!(app.cursor(), 2);
+    }
+
+    #[test]
+    fn a_thumb_that_only_stops_goes_on_with_its_swipe_and_one_that_lifts_starts_another() {
+        for (over_page, gap, is_another) in [
+            ((42, 2), 1_700, false),
+            ((42, 2), 5_000, true),
+            ((60, 2), 300, true),
+            // Only a fast thumb gets this far between two turns.
+            ((45, 1), 30, false),
+            ((45, 1), 300, true),
+        ] {
+            let mut app = app_with_page_beside();
+
+            thumb_up_over(&mut app, &[((39, 3), 0), (over_page, gap)]);
+
+            // The first turn took the tree's cursor from row 7 to row 6.
+            let expected = if is_another { 6 } else { 5 };
+            assert_eq!(app.cursor(), expected, "at {over_page:?} after {gap} ms");
+        }
+    }
+
+    #[test]
+    fn a_thumb_that_taps_starts_another_swipe() {
+        let mut app = app_with_page_beside();
+
+        thumb_up_over(&mut app, &[((39, 3), 0)]);
+        touch_at(&mut app, (42, 3), 200);
+        thumb_up_over(&mut app, &[((42, 2), 400)]);
+
+        assert_eq!(app.cursor(), 6);
+    }
+
+    #[test]
+    fn a_swipe_from_what_does_not_scroll_takes_the_first_thing_that_does() {
+        let mut app = app_with_page_beside();
+        let below_tree = (NAME, 6);
+        assert_eq!(app.scrolled_at(below_tree.into()), None);
+
+        thumb_up_over(
+            &mut app,
+            &[(below_tree, 0), ((NAME, 5), 100), ((NAME, 4), 200)],
+        );
+
+        assert_eq!(app.cursor(), 5);
     }
 
     #[test]

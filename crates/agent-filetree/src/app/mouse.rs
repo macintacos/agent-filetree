@@ -291,8 +291,8 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
             clearing_notice(app, |app| app.open_menu_at(at))
         }
         MouseEventKind::Up(MouseButton::Right) => app.release_menu(at, fs),
-        MouseEventKind::ScrollDown => app.turn(at, Direction::Down),
-        MouseEventKind::ScrollUp => app.turn(at, Direction::Up),
+        MouseEventKind::ScrollDown => app.turn(at, Direction::Down, now),
+        MouseEventKind::ScrollUp => app.turn(at, Direction::Up, now),
         _ => Flow::Continue,
     };
 
@@ -1118,9 +1118,9 @@ impl App {
     }
 
     /// Does what a turn of the wheel at `at` asks, which a finger's swipe sends too.
-    fn turn(&mut self, at: Position, direction: Direction) -> Flow {
+    fn turn(&mut self, at: Position, direction: Direction, now: SystemTime) -> Flow {
         if self.is_by_finger() {
-            clearing_notice(self, |app| app.swipe(at, direction))
+            clearing_notice(self, |app| app.swipe(at, direction, now))
         } else if self.menu.is_some() {
             Flow::Continue
         } else {

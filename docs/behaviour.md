@@ -944,6 +944,16 @@ app.
 - **The cursor goes the way your finger goes**, in the tree and in a row's menu. A few
   rows past it stay on screen, so you see what comes next. A page, the feed and a list
   scroll the other way round: what they show moves with your finger.
+- **A swipe moves only what it started on**, unless a row's menu is open. When your finger
+  crosses from the tree onto a page or the feed, the cursor keeps moving in the tree and
+  the other stays still. A flick runs on in what it started on too. A swipe that starts
+  where nothing scrolls, such as on the footer, moves the first thing it reaches that
+  does.
+- **You can stop for up to 2 seconds in the middle of a swipe.** Your next swipe counts as
+  a new one when its first scroll comes more than three cells to the side of the last one,
+  or more than a row above or below. Any closer, it counts as a new one 2 seconds after
+  the last scroll, a flick's included, or after a tap. The companion goes by this because
+  Rex doesn't say when your finger lands or lifts.
 - **A tap acts on the cursor's row even when it is off screen**, and scrolls back to it.
 - **While `P` keeps a peek open**, a tap on the tree opens the page of the cursor's file,
   because that peek doesn't fold.

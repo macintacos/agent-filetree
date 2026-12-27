@@ -691,6 +691,7 @@ pub(super) mod tests {
     use crate::app::mouse::tests::click_at;
     use crate::app::preview::Region;
     use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
+    use crate::app::touch::tests::swipe;
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{render_after, van_helsing_shades};
@@ -1508,6 +1509,16 @@ pub(super) mod tests {
     fn click(app: &mut App, row: u16, now: SystemTime) {
         mouse(app, MouseEventKind::Down(MouseButton::Left), row, now);
         mouse(app, MouseEventKind::Up(MouseButton::Left), row, now);
+    }
+
+    #[test]
+    fn a_swipe_from_the_tree_leaves_the_feed_it_crosses_into_where_it_is() {
+        let mut app = app_with_open_feed(12);
+        assert_eq!((app.cursor(), app.feed_offset()), (0, 4));
+
+        swipe(&mut app, (10, RULE - 3), FIRST_LINE + 2);
+
+        assert_eq!((app.cursor(), app.feed_offset()), (6, 4));
     }
 
     #[test]

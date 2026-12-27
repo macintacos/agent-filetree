@@ -6,6 +6,29 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-26: A swipe stays on what it started on
+
+- **Asked:** "distinguish between the start and end of a drag operation so that separate
+  panes don't just start scrolling as the user's thumb travels across the screen".
+- **Measured:** the turns of the wheel recorded from the maintainer's phone for the entry
+  on [a finger](#2026-12-26-a-finger-on-a-phone). Rex sends nothing when a finger lands or
+  lifts. While a thumb stayed down, each turn came at most two rows and one column from
+  the last, even after it had stopped for 1.7 seconds. It skipped a row only when it was
+  fast, with 31 ms between the turns. A flick's later turns all come on its last cell.
+- **Compared:** three rules for when a swipe is over, checked against that recording: time
+  alone, place alone, and both. By time alone, a swipe in the feed right after a flick of
+  the tree would move the tree, because the flick's last turn came only a moment before.
+  By place alone, a fast thumb would start another swipe in the middle of its own.
+- **Won:** both. A turn is part of the last swipe when it comes within 50 ms of its last
+  turn, or within 2 seconds and under the same fingertip, which is three cells to each
+  side and one row above and below. A tap ends a swipe. The whole swipe moves what is at
+  the first cell it came to where something scrolls.
+- **Why:** the thumb's path is long on a small screen, and a pane that starts to move
+  under it takes the user away from what they were reading.
+- **Costs:** a thumb that lifts and lands within that fingertip inside 2 seconds goes on
+  with its last swipe.
+- **Left alone:** a mouse and a trackpad, whose pointer stays put while they scroll.
+
 ## 2026-12-26: Buttons in view on a touchscreen
 
 - **Asked:** "when the agent filetree is being viewed on a touch device", "more of the
