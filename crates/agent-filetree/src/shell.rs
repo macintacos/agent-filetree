@@ -293,9 +293,10 @@ fn redirected_writes(segment: &Segment, dir: Option<&Path>) -> impl Iterator<Ite
 
 /// The files `segment`, which runs no program, redirects input from.
 fn redirected_reads(segment: &Segment, dir: Option<&Path>) -> Option<Names> {
-    let is_read = segment.reach.certainty >= Certainty::Runs && !segment.read_sources.is_empty();
+    let reads_files =
+        segment.reach.certainty >= Certainty::Runs && !segment.read_sources.is_empty();
 
-    is_read.then(|| Names {
+    reads_files.then(|| Names {
         access: Access::Read,
         paths: resolve_all(dir, &segment.read_sources),
         prints: Prints::Nothing,

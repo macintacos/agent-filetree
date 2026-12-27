@@ -115,7 +115,7 @@ pub(super) fn read(line: &str) -> Vec<Step> {
             line,
             steps: Vec::new(),
             functions: Vec::new(),
-            has_left: false,
+            may_have_left: false,
         };
         let reach = Reach {
             certainty: Certainty::Proven,
@@ -177,7 +177,7 @@ struct Reader<'a> {
     /// The names of the functions the line has defined so far.
     functions: Vec<String>,
     /// Whether the shell may have left the line with a status of 0.
-    has_left: bool,
+    may_have_left: bool,
 }
 
 impl Reader<'_> {
@@ -280,8 +280,8 @@ impl Reader<'_> {
             CompoundCommand::IfClause(clause) => {
                 self.condition(&clause.condition, runs);
                 self.branch(None, &clause.then, maybe);
-                for other in clause.elses.iter().flatten() {
-                    self.branch(other.condition.as_ref(), &other.body, maybe);
+                for else_clause in clause.elses.iter().flatten() {
+                    self.branch(else_clause.condition.as_ref(), &else_clause.body, maybe);
                 }
             }
             CompoundCommand::CaseClause(clause) => {
@@ -307,8 +307,8 @@ impl Reader<'_> {
             CompoundCommand::ExtendedTest(test) => {
                 let mut segment = Segment::new(reach);
                 segment.words.push(Word::literal("[["));
-                segment.words.extend(tested(&test.expr));
-                segment.command = written(self.line, [bytes(&test.loc)]);
+                segment.words.extend(tested_operands(&test.expr));
+                segment.command = written(self.line, [byte_range(&test.loc)]);
                 self.run(segment);
             }
             CompoundCommand::Arithmetic(command) => self.unread(Some(&command.loc), reach),
@@ -323,14 +323,14 @@ impl Reader<'_> {
         for item in prefix {
             if let Item::AssignmentWord(_, word) = item {
                 segment.assignments.push(Word::read(word));
-                spans.extend(word.loc.as_ref().map(bytes));
+                spans.extend(word.loc.as_ref().map(byte_range));
             } else {
                 spans.extend(self.item(item, &mut segment));
             }
         }
         if let Some(program) = &command.word_or_name {
             segment.words.push(Word::read(program));
-            spans.extend(program.loc.as_ref().map(bytes));
+            spans.extend(program.loc.as_ref().map(byte_range));
         }
         for item in suffix {
             spans.extend(self.item(item, &mut segment));
@@ -345,14 +345,14 @@ impl Reader<'_> {
         match item {
             Item::Word(word) | Item::AssignmentWord(_, word) => {
                 segment.words.push(Word::read(word));
-                word.loc.as_ref().map(bytes)
+                word.loc.as_ref().map(byte_range)
             }
             Item::IoRedirect(redirect) => {
                 segment.redirect(redirect);
                 self.redirect_span(redirect)
             }
             Item::ProcessSubstitution(_, command) => {
-                let span = bytes(&command.loc);
+                let span = byte_range(&command.loc);
                 segment.words.push(Word {
                     text: slice(self.line, span.clone()).to_owned(),
                     form: Form::Unknown,
@@ -377,7 +377,7 @@ impl Reader<'_> {
                 word.loc.as_ref()
             }
         };
-        let Range { start, end } = bytes(span?);
+        let Range { start, end } = byte_range(span?);
         let before = slice(self.line, 0..start)
             .trim_end()
             .trim_end_matches(['<', '>', '&', '|', '-'])
@@ -389,7 +389,7 @@ impl Reader<'_> {
     /// Adds a command at `span` whose words are left unread.
     fn unread(&mut self, span: Option<&SourceSpan>, reach: Reach) {
         let mut segment = Segment::new(reach);
-        segment.command = written(self.line, span.map(bytes));
+        segment.command = written(self.line, span.map(byte_range));
         self.run(segment);
     }
 
@@ -398,10 +398,10 @@ impl Reader<'_> {
         let calls_function = segment
             .program()
             .is_some_and(|(program, _)| self.functions.contains(&program.text));
-        if self.has_left || calls_function {
+        if self.may_have_left || calls_function {
             segment.reach = segment.reach.capped(Certainty::Maybe);
         }
-        self.has_left |= calls_function || segment.may_leave();
+        self.may_have_left |= calls_function || segment.may_leave();
         self.steps.push(Step::Run(segment));
         if calls_function {
             self.steps.push(Step::Lost);
@@ -410,9 +410,9 @@ impl Reader<'_> {
 
     /// Reads what runs in a shell of its own, and returns whether it may change folder there.
     fn subshell(&mut self, read: impl FnOnce(&mut Self)) -> bool {
-        let has_left = self.has_left;
+        let may_have_left = self.may_have_left;
         let moves = self.scope(read);
-        self.has_left = has_left;
+        self.may_have_left = may_have_left;
 
         moves
     }
@@ -608,10 +608,10 @@ impl Word {
                 }
                 WordPiece::DoubleQuotedSequence(pieces)
                 | WordPiece::GettextDoubleQuotedSequence(pieces) => {
-                    let form = self.form;
+                    let outer_form = self.form;
                     self.extend(raw, pieces);
                     if matches!(self.form, Form::Glob(_)) {
-                        self.form = form;
+                        self.form = outer_form;
                     }
                 }
                 WordPiece::AnsiCQuotedText(_)
@@ -653,7 +653,7 @@ fn has_braces(pieces: &[WordPieceWithSource]) -> bool {
 }
 
 /// The operands of a `[[ … ]]`, in order.
-fn tested(test: &ExtendedTestExpr) -> Vec<Word> {
+fn tested_operands(test: &ExtendedTestExpr) -> Vec<Word> {
     let mut words = Vec::new();
     let mut rest = vec![test];
     while let Some(test) = rest.pop() {
@@ -683,7 +683,7 @@ fn written(line: &str, spans: impl IntoIterator<Item = Range<usize>>) -> String 
         .to_owned()
 }
 
-fn bytes(span: &SourceSpan) -> Range<usize> {
+fn byte_range(span: &SourceSpan) -> Range<usize> {
     span.start.byte_offset..span.end.byte_offset
 }
 
