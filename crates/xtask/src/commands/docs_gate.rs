@@ -87,6 +87,17 @@ pub const USER_VISIBLE: &[Surface] = &[
         docs: &[REFERENCE, BEHAVIOUR, CONFIG],
     },
     Surface {
+        name: "which files a tool call lights",
+        globs: &[
+            "crates/agent-filetree/src/shell.rs",
+            "crates/agent-filetree/src/shell/*.rs",
+            "crates/agent-filetree/src/tool_paths.rs",
+            "crates/agent-filetree/src/claude/hook/tool.rs",
+            "crates/agent-filetree/src/opencode/adapter.rs",
+        ],
+        docs: &[BEHAVIOUR, CONFIG],
+    },
+    Surface {
         name: "the header, the footer and its corner",
         globs: &[
             "crates/agent-filetree/src/ui.rs",

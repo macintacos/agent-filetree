@@ -174,6 +174,7 @@ these:
   entry
 - the installer: what `agent-filetree setup` checks, asks and writes
 - what the badges, the feed and the cursor row show
+- which files a tool call lights
 - the header, the footer or its corner, or the look's line
 - a file's peek and page, with its diff: which pager draws it, its timeout, what of its
   output shows, the order of a folder's files, and the notices drawn for it

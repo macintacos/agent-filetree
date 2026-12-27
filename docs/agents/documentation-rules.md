@@ -253,6 +253,11 @@ it matches. It gates:
   `crates/agent-filetree/src/theme.rs`, `crates/agent-filetree/src/theme/*.rs`,
   `crates/core/src/store.rs`. Described in `docs/reference.md`, `docs/behaviour.md`,
   `docs/config.md`
+- which files a tool call lights: `crates/agent-filetree/src/shell.rs`,
+  `crates/agent-filetree/src/shell/*.rs`, `crates/agent-filetree/src/tool_paths.rs`,
+  `crates/agent-filetree/src/claude/hook/tool.rs`,
+  `crates/agent-filetree/src/opencode/adapter.rs`. Described in `docs/behaviour.md`,
+  `docs/config.md`
 - the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
   `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
   `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,
