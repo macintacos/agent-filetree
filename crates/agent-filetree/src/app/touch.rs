@@ -57,7 +57,7 @@ struct Swipe {
     /// a page there before the swipe ends.
     from: Position,
     /// The cell its last turn came at.
-    last: Position,
+    last_cell: Position,
     /// When its last turn came.
     when: SystemTime,
 }
@@ -67,8 +67,8 @@ impl Swipe {
     /// flick.
     fn goes_on(&self, at: Position, now: SystemTime) -> bool {
         let gap = now.duration_since(self.when).unwrap_or_default();
-        let is_under_fingertip = self.last.x.abs_diff(at.x) <= FINGERTIP.horizontal
-            && self.last.y.abs_diff(at.y) <= FINGERTIP.vertical;
+        let is_under_fingertip = self.last_cell.x.abs_diff(at.x) <= FINGERTIP.horizontal
+            && self.last_cell.y.abs_diff(at.y) <= FINGERTIP.vertical;
 
         gap <= SKIPPING_GAP || (is_under_fingertip && gap <= SWIPE_PAUSE)
     }
@@ -264,12 +264,12 @@ impl App {
 
     /// What the swipe that comes to `at` scrolls: what is where it started.
     fn scrolled_by_swipe(&mut self, at: Position, now: SystemTime) -> Option<Scrolled> {
-        let last = self.touch.swipe.filter(|swipe| swipe.goes_on(at, now));
-        let from = last.map_or(at, |swipe| swipe.from);
+        let ongoing = self.touch.swipe.filter(|swipe| swipe.goes_on(at, now));
+        let from = ongoing.map_or(at, |swipe| swipe.from);
         let scrolled = self.scrolled_at(from);
         self.touch.swipe = scrolled.map(|_| Swipe {
             from,
-            last: at,
+            last_cell: at,
             when: now,
         });
 
