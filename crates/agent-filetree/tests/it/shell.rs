@@ -880,7 +880,7 @@ fn reads_commit_shas() {
 #[test]
 fn leaves_a_line_it_cannot_parse_unread() {
     let nested = |open: &str, inner: &str, close: &str| {
-        format!("{}{inner}{}", open.repeat(5_000), close.repeat(5_000))
+        format!("{}{inner}{}", open.repeat(2_500), close.repeat(2_500))
     };
     let rows = [
         "rm a; fi".to_owned(),
@@ -898,9 +898,11 @@ fn leaves_a_line_it_cannot_parse_unread() {
         nested("case x in a) ", "", ""),
         "( case x in a) ".repeat(24),
         format!("[[ {}a ]]", "! ".repeat(5_000)),
-        format!("[[ {}a ]]", "a && ".repeat(50_000)),
+        format!("[[ {}a ]]", "a && ".repeat(10_000)),
         format!("rm {}", nested("a[", "a", "]")),
         format!("rm {}", r"a[\\".repeat(24)),
+        format!("cat <<'<<' x {}\nb\n<<", nested("a[", "a", "]")),
+        format!("rm {}", "a".repeat(64 * 1024)),
     ];
     for command in rows {
         let unread = SubCommand {

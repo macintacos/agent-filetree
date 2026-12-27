@@ -240,7 +240,8 @@ The companion reads a command without running it, so it misses:
   command with status 0
 - a relative path after a change of folder it can't follow, such as `cd "$dir"`, or a `cd`
   that an `if` or a loop tests
-- everything in a command it can't parse, such as one with an unclosed quote
+- everything in a command it can't parse, such as one with an unclosed quote, or in one
+  longer than 64 KB, as a command that writes a very large file with a heredoc can be
 
 What a search or `codegraph` prints in the shell, and what an unknown tool's input or
 output names, lights only inside [the project](#edits-outside-the-project), and within two

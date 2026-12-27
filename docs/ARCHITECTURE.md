@@ -1550,13 +1550,13 @@ stops being known. Each command carries whether it surely runs and whether the l
 exiting 0 proves it. The parser recurses into nested commands and takes exponential time
 on nested `case`s and unclosed `(`s, so `line.rs` first counts the line's tokens and the
 words that open a construct, such as `(`, `{`, `if` or `!`, with `case` counting twice. A
-line with more than 4,096 tokens, or whose opening words add up to more than 16, is not
-parsed. No closing word lowers the count, because `}` or `done` may be a plain argument
-and a `)` may end a `case` pattern. Such a line, and any other the parser rejects, is one
-sub-command of which nothing is known. `line.rs` unquotes words itself, in one pass,
-because the parser's own word reader takes exponential time on nested expansions. A line
-is not parsed either when a word other than a heredoc's body starts with an array element
-whose index could nest something, as in `a[$((1))]=x`.
+line longer than 64 KiB, with more than 4,096 tokens, or whose opening words add up to
+more than 16, is not parsed. No closing word lowers the count, because `}` or `done` may
+be a plain argument and a `)` may end a `case` pattern. Such a line, and any other the
+parser rejects, is one sub-command of which nothing is known. `line.rs` unquotes words
+itself, in one pass, because the parser's own word reader takes exponential time on nested
+expansions. A line is not parsed either when a word other than a heredoc's body starts
+with an array element whose index could nest something, as in `a[$((1))]=x`.
 
 `shell::parse` follows those steps and says what each sub-command names:
 `SubCommand::names` holds the paths, whether the program reads, edits, searches or runs

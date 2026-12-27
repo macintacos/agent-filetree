@@ -13,6 +13,9 @@ use tracing::{Dispatch, dispatcher};
 
 use super::programs::Input;
 
+/// The longest line to read. The tokenizer takes time quadratic in what follows a heredoc's tag.
+const MAX_LINE_BYTES: usize = 64 * 1024;
+
 /// The most tokens a line is parsed with. The parser recurses once per `&&` inside `[[ ]]`, so a
 /// longer line could overflow the stack.
 const MAX_TOKENS: usize = 4096;
@@ -141,6 +144,10 @@ pub(super) fn may_change_folder(steps: &[Step]) -> bool {
 }
 
 fn parse(line: &str) -> Option<ast::Program> {
+    if line.len() > MAX_LINE_BYTES {
+        return None;
+    }
+
     let options = ParserOptions::default();
     // The cached tokenizer would keep whole lines, and any file content in them, in memory.
     let tokens = uncached_tokenize_str(line, &options.tokenizer_options()).ok()?;
@@ -167,7 +174,8 @@ fn is_safe_to_parse(tokens: &[Token]) -> bool {
         && opening_weight <= MAX_OPENING_WEIGHT
         && !tokens.iter().enumerate().any(|(at, token)| {
             // A heredoc's body is the token after its tag.
-            let is_heredoc_body = at >= 2 && matches!(tokens[at - 2].to_str(), "<<" | "<<-");
+            let is_heredoc_body = at >= 2
+                && matches!(&tokens[at - 2], Token::Operator(text, _) if text == "<<" || text == "<<-");
             !is_heredoc_body && nests_in_element(token.to_str())
         })
 }
