@@ -515,6 +515,24 @@ pub fn common_dir(git_dir: &Path, fs: &impl Fs) -> Option<PathBuf> {
     fs.canonicalize(&git_dir.join(common.trim())).ok()
 }
 
+/// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
+/// can be a file, so any `.git` that resolves marks one. Never asks git, which would block the UI
+/// loop this may run on.
+#[must_use]
+pub fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
+    directory
+        .ancestors()
+        .find(|dir| fs.canonicalize(&dir.join(".git")).is_ok())
+        .unwrap_or(directory)
+}
+
+/// The git folder shared by every worktree of the repository holding `directory`; `None` outside
+/// git.
+#[must_use]
+pub fn repository_of(directory: &Path, fs: &impl Fs) -> Option<PathBuf> {
+    common_dir(&git_dir(directory, fs)?, fs)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

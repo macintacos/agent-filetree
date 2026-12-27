@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use agent_filetree::config::Section;
 use agent_filetree::git_status::{Branch, GitRead, LineCounts};
 use agent_filetree::tree::Fs;
-use agent_filetree::watch::{common_dir, git_dir};
+use agent_filetree::watch::{common_dir, git_dir, project_of};
 use serde::Deserialize;
 
-use super::outside::project_of;
 use super::{App, Flow};
 
 /// `[branch_row]`: whether the header's hint names the branch's upstream.
