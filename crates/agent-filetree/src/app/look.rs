@@ -201,6 +201,7 @@ pub(super) fn heard(app: &mut App, news: News) -> Flow {
             app.look.stage = Stage::Closed;
             Flow::Redraw
         }
+        News::Visibility(visibility) => app.set_visibility(visibility),
         News::Agent(status) if app.is_look_across_window() => {
             app.look.agent = status;
             Flow::Redraw
@@ -622,7 +623,7 @@ impl App {
 #[cfg(test)]
 pub(super) mod tests {
     use agent_filetree::follow::Followed;
-    use agent_filetree::rex::{ReportedState, Window};
+    use agent_filetree::rex::{ReportedState, Visibility, Window};
     use crossterm::event::Event;
 
     use super::*;
@@ -656,6 +657,7 @@ pub(super) mod tests {
             has_window_focus: true,
             is_zoomed: false,
             share: Some(share),
+            visibility: Visibility::Shown,
         }
     }
 
@@ -721,6 +723,20 @@ pub(super) mod tests {
         );
         assert!(app.is_look_open() && app.is_page_shown());
         assert_eq!(app.active_region(), Region::Tree);
+        assert_eq!(app.take_rex_requests(), [Request::WatchAgent]);
+    }
+
+    #[test]
+    fn the_agents_status_is_read_only_while_the_look_shows() {
+        let mut app = looking_app();
+
+        hear(&mut app, News::Visibility(Visibility::Hidden));
+        assert_eq!(app.take_rex_requests(), [Request::UnwatchAgent]);
+
+        hear(&mut app, News::Visibility(Visibility::Hidden));
+        assert_eq!(app.take_rex_requests(), []);
+
+        hear(&mut app, News::Visibility(Visibility::Shown));
         assert_eq!(app.take_rex_requests(), [Request::WatchAgent]);
     }
 

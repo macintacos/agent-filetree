@@ -311,8 +311,9 @@ click elsewhere closes the menu.
 The companion takes every colour from your terminal's theme, light or dark, unless your
 config [replaces one](config.md#palette-overrides). It works out its greys from the
 terminal's background and text colours. It reads those when it starts, when its pane gains
-the focus, and every 5 seconds while you are in another pane. On a terminal that doesn't
-report its colours, or with `NO_COLOR` set, the cursor's row shows in reverse video.
+the focus, and every 5 seconds while it is on screen and you are in another pane. On a
+terminal that doesn't report its colours, or with `NO_COLOR` set, the cursor's row shows
+in reverse video.
 
 ## Marks and what they do
 
@@ -1071,6 +1072,24 @@ that decides which show.
 - A call that OpenCode's permission rules denied has no words here. The feed marks it
   `denied`. Claude Code doesn't report a call it refused, so the feed can't mark that one:
   its line only stops running when the turn ends.
+
+## While the pane is off screen
+
+In Rex, the companion stops drawing and animating while its pane is off screen. It keeps
+following the agent, the project's files and git, so when the pane shows again, the first
+frame has everything that happened, and a call that is still running shimmers. Rex tells
+it when the pane is off screen:
+
+- another tab of the session shows
+- another pane is zoomed, so it covers this one
+- the pane floats in a layer you minimized
+
+A pane beside the one you type in is on screen, so it keeps animating. Rex doesn't say
+which session its app shows, or whether you can see the app, so the companion also keeps
+animating in the front tab of a session you aren't looking at.
+
+Outside Rex, or when Rex doesn't answer, the companion draws as if its pane were always on
+screen.
 
 ## Rebuilding the companion
 

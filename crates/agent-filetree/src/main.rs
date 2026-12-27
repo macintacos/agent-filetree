@@ -68,6 +68,8 @@ const GIT_POLL: Duration = Duration::from_secs(5);
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 /// How often a look reads the status of the agent it covers.
 const STATUS_POLL: Duration = Duration::from_secs(1);
+/// How long after Rex stops saying whether the pane is on screen it is asked again.
+const VISIBILITY_RETRY: Duration = Duration::from_secs(30);
 /// How long the terminal has to report its colours.
 const COLOUR_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long the terminal has to say which image protocol it speaks.
@@ -392,6 +394,9 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
     ));
     let git = spawn_git_reader(&mut producers, events_tx.clone());
     let own_block = OwnBlock::new(env::var_os("REX_BLOCK"));
+    if let Some(own) = own_block.clone() {
+        spawn_visibility_watch(&mut producers, own, events_tx.clone());
+    }
     let agent_pane = AgentPane::new(cli.pane.clone(), own_block.as_ref());
     // Lives until the terminal is restored; dropping it stops each worker, which ends its
     // forwarder.
@@ -541,6 +546,29 @@ fn spawn_rex_link(
     producers.spawn_blocking(event_loop::forward(news, events, AppEvent::Rex));
 
     link
+}
+
+/// Watches whether the pane `own` is on screen, and forwards each answer into the loop's events.
+fn spawn_visibility_watch(
+    producers: &mut JoinSet<()>,
+    own: OwnBlock,
+    events: mpsc::Sender<AppEvent>,
+) {
+    let (news, mut seen) = mpsc::channel(4);
+    producers.spawn(rex::watch_visibility(
+        "rex".into(),
+        own,
+        VISIBILITY_RETRY,
+        news,
+    ));
+    producers.spawn(async move {
+        while let Some(visibility) = seen.recv().await {
+            let news = rex::News::Visibility(visibility);
+            if events.send(AppEvent::Rex(news)).await.is_err() {
+                return;
+            }
+        }
+    });
 }
 
 /// Starts the paste worker and forwards its failures into the loop's events.

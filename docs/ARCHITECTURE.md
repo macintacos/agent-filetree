@@ -339,7 +339,9 @@ reporter's pane socket and to the OpenCode service, feeds the core, and renders 
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel, a frame tick that runs only while something
 animates, and a faster one that runs only while the tree or a page glides. Wheel turns
-that have already arrived share one frame. The terminal holds its picture while a frame is
+that have already arrived share one frame. While Rex says the pane is off screen
+(`App::is_shown`), events still update `App` and reach the workers, but the loop draws
+nothing and arms no tick or timed wake. The terminal holds its picture while a frame is
 drawn, because a new size wipes the screen before the frame is laid out. SIGTERM, SIGHUP
 and the `--parent-pid` watch quit through that channel. Terminal input comes from a thread
 of its own (`event_loop::spawn_input`), because crossterm's read spins once the terminal
@@ -871,11 +873,11 @@ switch. It writes the queries between frames, where they can't land inside an es
 sequence ratatui is writing, and without DA1, whose reply crossterm would keep queued.
 `ReplyFilter` reads the answer from its key presses, rather than `terminal_colours::read`
 from the terminal, so no key or click is lost. Without an answer the band stays as it was.
-While the pane is out of focus the loop asks every 5 s (`COLOUR_POLL`), so a tree beside
-the agent follows the system's appearance; with the focus it never asks on a timer, so no
-typed key can meet a reply. The terminal's own notice of a colour-scheme change (mode
-2031) stays off, because crossterm 0.29 can't read its report and swallows the keys typed
-after it.
+While the pane is on screen but out of focus the loop asks every 5 s (`COLOUR_POLL`), so a
+tree beside the agent follows the system's appearance; with the focus it never asks on a
+timer, so no typed key can meet a reply. The terminal's own notice of a colour-scheme
+change (mode 2031) stays off, because crossterm 0.29 can't read its report and swallows
+the keys typed after it.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The
@@ -1064,6 +1066,17 @@ next pane by its place in the layout; one that can't open comes back as
 `News::FloatFailed` for the footer. While a look is open, the thread reads the agent's
 `program_status` every second (`STATUS_POLL`), and `src/rex/status.rs` picks the record to
 show.
+
+Visibility: `rex::watch_visibility` (`src/rex/visibility.rs`) is a task that keeps one
+`rex do` running for as long as the companion does. Its Lua script prints the session's
+layout at start and after each change, and `src/rex/place.rs` works out from each whether
+the pane's window is the shown one and nothing in it hides the pane, sent on as
+`News::Visibility`. It reads the layout because the focus can't tell: the tree sits beside
+the agent, out of focus and in view. Nor can the terminal's own visibility report (mode
+2033), which Rex 1.1.0-preview.2 answers without ever saying a pane is hidden. When `rex`
+stops, or a layout doesn't hold the pane, the pane counts as shown and `rex` is started
+again after 30 s (`VISIBILITY_RETRY`). A key, a click or a gained focus also counts as
+shown, since it can come before Rex's word.
 
 The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`

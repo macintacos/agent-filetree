@@ -23,6 +23,17 @@ pub struct Place {
     pub is_zoomed: bool,
     /// The pane's part of the window's width; `None` in a floating layer.
     pub share: Option<Share>,
+    pub visibility: Visibility,
+}
+
+/// Whether the companion's pane can be on anyone's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Visibility {
+    /// It can, or nothing says otherwise.
+    #[default]
+    Shown,
+    /// Its window isn't the one its session shows, or something in that window hides it.
+    Hidden,
 }
 
 /// Where typing goes.
@@ -95,18 +106,20 @@ pub(super) fn find(view: &[u8], own: &OwnBlock) -> anyhow::Result<Place> {
         .as_os_str()
         .to_str()
         .context("a block id is not UTF-8")?;
-    let (window, layer, rect) = view
+    let (window, layer, is_minimized, rect) = view
         .windows
         .into_iter()
         .flatten()
         .find_map(|window| {
             let (layer, rect) = window.find(own)?;
-            Some((window, layer, rect))
+            let (kind, is_minimized) = (layer.kind, layer.is_minimized());
+            Some((window, kind, is_minimized, rect))
         })
         .with_context(|| format!("no window of {} holds {own}", view.session_id))?;
 
     let has_window_focus = window.focused_block_id.as_deref() == Some(own);
     let is_shown = view.active_window_id.as_deref() == Some(window.window_id.as_str());
+    let is_hidden = !is_shown || is_minimized || window.is_covered(own, layer);
     let [left, _, width, _] = rect;
 
     Ok(Place {
@@ -122,6 +135,11 @@ pub(super) fn find(view: &[u8], own: &OwnBlock) -> anyhow::Result<Place> {
         has_window_focus,
         is_zoomed: window.tiled_zoomed_block_id.as_deref() == Some(own),
         share: (layer == LayerKind::Tiled).then_some(Share { left, width }),
+        visibility: if is_hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Shown
+        },
     })
 }
 
@@ -136,24 +154,48 @@ struct View {
 struct WindowView {
     window_id: String,
     focused_block_id: Option<String>,
+    /// The tiled pane that fills the window, behind the floating layers.
     tiled_zoomed_block_id: Option<String>,
+    /// The focused pane when it fills the window: the tiled one above, or a floating one, in front
+    /// of every layer.
+    zoomed_block_id: Option<String>,
     layers: Option<Vec<Layer>>,
 }
 
 impl WindowView {
-    /// The kind of layer that holds `block`, and where `block` lies in it.
-    fn find(&self, block: &str) -> Option<(LayerKind, [f64; 4])> {
+    /// The layer that holds `block`, and where `block` lies in it.
+    fn find(&self, block: &str) -> Option<(&Layer, [f64; 4])> {
         self.layers.iter().flatten().find_map(|layer| {
             let rect = layer.layout.as_ref()?.find(block)?;
-            Some((layer.kind, rect))
+            Some((layer, rect))
         })
+    }
+
+    /// Whether a zoomed pane covers `block`, which is in a layer of `kind`.
+    fn is_covered(&self, block: &str, kind: LayerKind) -> bool {
+        let tiled = self.tiled_zoomed_block_id.as_deref();
+        let floating = self
+            .zoomed_block_id
+            .as_deref()
+            .filter(|&id| tiled != Some(id));
+        let covers = |zoomed: Option<&str>| zoomed.is_some_and(|zoomed| zoomed != block);
+
+        covers(floating) || (kind == LayerKind::Tiled && covers(tiled))
     }
 }
 
 #[derive(Debug, Deserialize)]
 struct Layer {
     kind: LayerKind,
+    /// Rex asks its clients to take a state they don't know as normal.
+    state: Option<String>,
     layout: Option<Node>,
+}
+
+impl Layer {
+    fn is_minimized(&self) -> bool {
+        self.state.as_deref() == Some("minimized")
+    }
 }
 
 /// Rex asks its clients to take a kind they don't know as floating.
@@ -275,6 +317,7 @@ pub(super) mod tests {
                     left: 0.7,
                     width: 0.3
                 }),
+                visibility: Visibility::Shown,
             }
         );
     }
@@ -313,6 +356,54 @@ pub(super) mod tests {
         let place = find(&view("window:w", &[window]), &own("block:float")).unwrap();
 
         assert_eq!((place.focus, place.share), (Focus::Own, None));
+    }
+
+    #[test]
+    fn a_pane_shows_in_the_shown_window_unless_a_zoomed_pane_covers_it() {
+        let cases = [
+            // The shown window, the tiled pane that fills it, and the focused one that does.
+            ("window:w", None, None, Visibility::Shown),
+            ("window:x", None, None, Visibility::Hidden),
+            ("window:w", Some("block:tree"), None, Visibility::Shown),
+            ("window:w", Some("block:agent"), None, Visibility::Hidden),
+            (
+                "window:w",
+                Some("block:tree"),
+                Some("block:tree"),
+                Visibility::Shown,
+            ),
+            ("window:w", None, Some("block:float"), Visibility::Hidden),
+        ];
+        for (active, tiled, focused, visibility) in cases {
+            let mut window = window_of("window:w", "block:agent", tiled);
+            window["zoomed_block_id"] = json!(focused);
+
+            let place = find(&view(active, &[window]), &own("block:tree")).unwrap();
+
+            assert_eq!(
+                place.visibility, visibility,
+                "{active} {tiled:?} {focused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_floating_pane_shows_over_a_zoomed_one_until_its_layer_is_minimized() {
+        for (state, visibility) in [
+            (json!(null), Visibility::Shown),
+            (json!("minimized"), Visibility::Hidden),
+        ] {
+            let mut window = window_of("window:w", "block:agent", Some("block:agent"));
+            window["layers"].as_array_mut().unwrap().push(json!({
+                "kind": "floating",
+                "state": state,
+                "layout": pane("block:float", 0.0, 1.0),
+            }));
+
+            let place = find(&view("window:w", &[window]), &own("block:float")).unwrap();
+
+            assert_eq!(place.visibility, visibility, "{state}");
+        }
     }
 
     #[test]

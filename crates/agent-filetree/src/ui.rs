@@ -535,6 +535,7 @@ pub(crate) mod tests {
             has_window_focus: true,
             is_zoomed: false,
             share: Some(share),
+            visibility: rex::Visibility::Shown,
         };
         let news = AppEvent::Rex(rex::News::Place(Some(place)));
         flow_for_event(app, news, &test_fs::fixture_fs());

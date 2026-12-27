@@ -17,12 +17,14 @@ mod host_mouse;
 mod link;
 mod place;
 mod status;
+mod visibility;
 
 pub use device::Device;
 pub use host_mouse::HostMouse;
 pub use link::{Blocks, Float, Link, News, Request};
-pub use place::{Focus, Place, Share, Side, Window};
+pub use place::{Focus, Place, Share, Side, Visibility, Window};
 pub use status::{AgentStatus, ReportedState};
+pub use visibility::watch_visibility;
 
 /// How long one call of `rex` may take. Each returns as soon as Rex has done what it asks, so past
 /// this the server is stuck.

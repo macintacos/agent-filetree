@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Context;
 use serde_json::{Value, json};
 
-use super::{AgentStatus, Device, OwnBlock, Place, Window, device, place, status};
+use super::{AgentStatus, Device, OwnBlock, Place, Visibility, Window, device, place, status};
 use crate::worker::Worker;
 
 /// What the companion asks of Rex.
@@ -58,6 +58,9 @@ pub enum News {
     FloatFailed,
     /// The agent's new status; `None` while it reports none.
     Agent(Option<AgentStatus>),
+    /// Whether the pane is on screen, sent by [`watch_visibility`](super::watch_visibility)
+    /// without a request.
+    Visibility(Visibility),
 }
 
 /// The blocks the requests are about.
