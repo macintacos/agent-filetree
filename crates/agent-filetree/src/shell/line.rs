@@ -35,7 +35,8 @@ pub(super) enum Step {
     Lost,
 }
 
-/// One simple command, or the redirects of a compound one, which have no words.
+/// One command, or the redirects of a compound one. It has no words when it runs no program or is
+/// left unread.
 #[derive(Debug)]
 pub(super) struct Segment {
     /// As the agent wrote it.
