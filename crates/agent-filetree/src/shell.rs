@@ -1,11 +1,15 @@
 //! Reads an agent's shell command line into sub-commands, with the git actions and writes each
-//! is known to perform, and builds the Activities a succeeded call produced. It never guesses:
+//! is known to perform and the files and folders it names, and builds the Activities a succeeded call produced. It never guesses:
 //! whatever it cannot follow yields no path.
 
 use std::path::{Component, Path, PathBuf};
 use std::{iter::Peekable, mem, str::CharIndices};
 
 use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
+
+mod programs;
+
+use programs::{Call, Input};
 
 /// One sub-command of a command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +22,41 @@ pub struct SubCommand {
     pub proven_by_exit: bool,
     /// What it is known to do, in order; empty when nothing can be determined.
     pub effects: Vec<Effect>,
+    /// What it names; `None` when it may never have run, could not be read, or only does what
+    /// `effects` says.
+    pub names: Option<Names>,
+}
+
+/// The files and folders a sub-command names, and what it does to them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Names {
+    pub access: Access,
+    /// Against the folder it ran in, unchecked: an option's value may be among them.
+    pub paths: Vec<PathBuf>,
+    pub prints: Prints,
+    /// Whether exit 1 is an answer, such as no match, rather than a failure.
+    pub answers_with_exit_1: bool,
+}
+
+/// What a program does to the paths it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Access {
+    Read,
+    Edit,
+    Search,
+    /// Something else, such as running or building them.
+    Run,
+}
+
+/// What a program's output says about files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Prints {
+    /// Also when the folder it ran in is unknown.
+    Nothing,
+    /// Each line starts with a file it found, relative to `dir`.
+    Files { dir: PathBuf },
+    /// Text that can name files anywhere.
+    Text,
 }
 
 /// One thing a sub-command is known to do.
@@ -213,17 +252,33 @@ pub fn join_normalized(dir: &Path, path: &str) -> PathBuf {
 #[derive(Debug)]
 struct Word {
     text: String,
-    /// False when the word holds a variable, a glob or a leading `~`.
-    resolvable: bool,
+    form: Form,
+}
+
+/// Whether a word's text is what the program receives.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    #[default]
+    Literal,
+    /// Its first unquoted glob character is at this byte of the text.
+    Glob(usize),
+    /// It holds a variable or a leading `~`.
+    Unknown,
+}
+
+/// What a redirect does with the word after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Redirect {
+    Writes,
+    Reads,
+    /// The word is a descriptor or the input itself, not a file.
+    NamesNoFile,
 }
 
 #[derive(Debug)]
 enum Token {
     Word(Word),
-    /// A redirect operator; `write` is false for inputs and descriptor duplicates.
-    Redirect {
-        write: bool,
-    },
+    Redirect(Redirect),
     /// A separator spanning `start..end` of the command line.
     Separator {
         start: usize,
@@ -260,7 +315,7 @@ struct Lexer<'a> {
     word: String,
     started: bool,
     quoted: bool,
-    resolvable: bool,
+    form: Form,
 }
 
 fn lex(command: &str) -> Lexed {
@@ -270,7 +325,7 @@ fn lex(command: &str) -> Lexed {
         word: String::new(),
         started: false,
         quoted: false,
-        resolvable: true,
+        form: Form::Literal,
     };
     let stopped = lexer.run().is_err();
 
@@ -293,25 +348,23 @@ impl Lexer<'_> {
                 '&' if self.eat('&') => self.separate(at, at + 2, Join::And),
                 '&' if self.eat('>') => {
                     self.eat('>');
-                    self.redirect(true);
+                    self.redirect(Redirect::Writes);
                 }
+                '>' if self.eat('&') => self.redirect(Redirect::NamesNoFile),
                 '>' => {
-                    let write = !self.eat('&');
-                    if write && !self.eat('>') {
+                    if !self.eat('>') {
                         self.eat('|');
                     }
-                    self.redirect(write);
+                    self.redirect(Redirect::Writes);
                 }
                 '<' if self.eat('<') => {
                     if !self.eat('<') {
                         return Err(Stopped);
                     }
-                    self.redirect(false);
+                    self.redirect(Redirect::NamesNoFile);
                 }
-                '<' => {
-                    self.eat('&');
-                    self.redirect(false);
-                }
+                '<' if self.eat('&') => self.redirect(Redirect::NamesNoFile),
+                '<' => self.redirect(Redirect::Reads),
                 '\\' => match self.chars.next() {
                     Some((_, '\n')) | None => {}
                     Some((_, escaped)) => self.push(escaped),
@@ -319,9 +372,18 @@ impl Lexer<'_> {
                 '\'' => self.single_quoted()?,
                 '"' => self.double_quoted()?,
                 '$' => self.dollar()?,
+                '{' if self.eat('}') => {
+                    self.push('{');
+                    self.push('}');
+                }
                 '&' | '`' | '(' | ')' | '{' | '}' => return Err(Stopped),
-                '*' | '?' | '[' => self.unresolvable(c),
-                '~' if !self.started => self.unresolvable(c),
+                '*' | '?' | '[' => {
+                    if self.form == Form::Literal {
+                        self.form = Form::Glob(self.word.len());
+                    }
+                    self.push(c);
+                }
+                '~' if !self.started => self.unknown(c),
                 '#' if !self.started => {
                     while self.chars.next_if(|&(_, next)| next != '\n').is_some() {}
                 }
@@ -368,7 +430,7 @@ impl Lexer<'_> {
         if self.eat('(') {
             return Err(Stopped);
         }
-        self.unresolvable('$');
+        self.unknown('$');
         if self.eat('{') {
             let name_start = self
                 .chars
@@ -395,21 +457,21 @@ impl Lexer<'_> {
         self.started = true;
     }
 
-    fn unresolvable(&mut self, c: char) {
+    fn unknown(&mut self, c: char) {
         self.push(c);
-        self.resolvable = false;
+        self.form = Form::Unknown;
     }
 
     fn end_word(&mut self) {
         if self.started {
             self.tokens.push(Token::Word(Word {
                 text: mem::take(&mut self.word),
-                resolvable: self.resolvable,
+                form: self.form,
             }));
         }
         self.started = false;
         self.quoted = false;
-        self.resolvable = true;
+        self.form = Form::Literal;
     }
 
     fn separate(&mut self, start: usize, end: usize, join: Join) {
@@ -418,7 +480,7 @@ impl Lexer<'_> {
     }
 
     /// Emits a redirect, first dropping a descriptor number written right before it (`2>`).
-    fn redirect(&mut self, write: bool) {
+    fn redirect(&mut self, redirect: Redirect) {
         let descriptor =
             !self.quoted && !self.word.is_empty() && self.word.bytes().all(|b| b.is_ascii_digit());
         if descriptor {
@@ -426,7 +488,7 @@ impl Lexer<'_> {
             self.started = false;
         }
         self.end_word();
-        self.tokens.push(Token::Redirect { write });
+        self.tokens.push(Token::Redirect(redirect));
     }
 }
 
@@ -435,8 +497,10 @@ struct Segment<'a> {
     text: &'a str,
     words: Vec<Word>,
     write_targets: Vec<Word>,
-    /// Joined to a neighbour by `|`.
-    piped: bool,
+    /// The files its input is redirected from.
+    read_sources: Vec<Word>,
+    /// The separator before it; `None` on the first segment.
+    before: Option<Join>,
     /// The separator after it; meaningless on the last segment.
     join: Join,
     /// Parsing stopped inside it; its words are those read before the stop.
@@ -453,16 +517,17 @@ fn split(command: &str) -> Vec<Segment<'_>> {
     let mut segments = Vec::new();
     let mut current = Segment::default();
     let mut start = 0;
-    let mut piped_in = false;
     let mut tokens = tokens.into_iter().peekable();
     while let Some(token) = tokens.next() {
         match token {
             Token::Word(word) => current.words.push(word),
-            Token::Redirect { write } => {
-                if let Some(Token::Word(target)) = tokens.next_if(|t| matches!(t, Token::Word(_)))
-                    && write
-                {
-                    current.write_targets.push(target);
+            Token::Redirect(redirect) => {
+                if let Some(Token::Word(target)) = tokens.next_if(|t| matches!(t, Token::Word(_))) {
+                    match redirect {
+                        Redirect::Writes => current.write_targets.push(target),
+                        Redirect::Reads => current.read_sources.push(target),
+                        Redirect::NamesNoFile => {}
+                    }
                 }
             }
             Token::Separator {
@@ -470,26 +535,26 @@ fn split(command: &str) -> Vec<Segment<'_>> {
                 end: next_start,
                 join,
             } => {
-                let pipe = join == Join::Pipe;
                 current.text = command[start..end].trim();
-                current.piped = piped_in || pipe;
                 current.join = join;
                 // A control keyword: the rest of the line joins this sub-command, unread.
                 if reserved(&current) {
                     break;
                 }
                 let segment = mem::take(&mut current);
-                if !segment.text.is_empty() {
+                // A newline right after `|`, `&&` or `||` continues that line.
+                if segment.text.is_empty() {
+                    current.before = segment.before;
+                } else {
+                    current.before = Some(join);
                     segments.push(segment);
                 }
                 start = next_start;
-                piped_in = pipe;
             }
         }
     }
 
     current.text = command[start..].trim();
-    current.piped |= piped_in;
     current.stopped = stopped || reserved(&current);
     if !current.text.is_empty() {
         segments.push(current);
@@ -533,6 +598,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
         runs_git: false,
         proven_by_exit: false,
         effects: Vec::new(),
+        names: None,
     };
 
     let git_env = segment.words[..assignments(&segment.words)]
@@ -542,7 +608,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
         return (sub, dir.map(Path::to_path_buf));
     };
     // A lone `[` or `[[` is the test command, not a glob.
-    if !program.resolvable && !matches!(program.text.as_str(), "[" | "[[") {
+    if program.form != Form::Literal && !matches!(program.text.as_str(), "[" | "[[") {
         return (sub, None);
     }
 
@@ -568,9 +634,14 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
                 }),
         );
     }
+    // After `||` it may never have run.
+    if !segment.stopped && segment.before != Some(Join::Or) {
+        sub.names = names(segment, program, args, dir);
+    }
 
+    let piped = segment.before == Some(Join::Pipe) || segment.join == Join::Pipe;
     let next = match program.text.as_str() {
-        "cd" if !segment.piped => cd_target(args, dir),
+        "cd" if !piped => cd_target(args, dir),
         "cd" | "pushd" | "popd" | "source" | "." | "eval" | "exec" => None,
         "builtin" | "command"
             if args
@@ -583,6 +654,29 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     };
 
     (sub, next)
+}
+
+/// What `program` names when `segment` runs it in `dir`, its input redirects included.
+fn names(segment: &Segment, program: &Word, args: &[Word], dir: Option<&Path>) -> Option<Names> {
+    let input = if !segment.read_sources.is_empty() {
+        Input::File
+    } else if segment.before == Some(Join::Pipe) {
+        Input::Piped
+    } else {
+        Input::Inherited
+    };
+    let mut names = programs::names(&Call {
+        program,
+        args,
+        dir,
+        input,
+    })?;
+    let sources = segment.read_sources.iter();
+    names
+        .paths
+        .extend(sources.filter_map(|source| resolve(dir, source)));
+
+    Some(names)
 }
 
 fn cd_target(args: &[Word], dir: Option<&Path>) -> Option<PathBuf> {
@@ -598,20 +692,38 @@ fn cd_target(args: &[Word], dir: Option<&Path>) -> Option<PathBuf> {
 
 /// `word` as a path in `dir`, or `None` when it cannot be resolved.
 fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
-    if !word.resolvable || word.text.is_empty() {
+    if word.form != Form::Literal {
         return None;
     }
-    let path = Path::new(&word.text);
-    if path.is_absolute() {
+
+    join_text(dir, &word.text)
+}
+
+/// `text` as a path in `dir`, or `None` when it is empty, or relative in an unknown folder.
+fn join_text(dir: Option<&Path>, text: &str) -> Option<PathBuf> {
+    let path = Path::new(text);
+    if text.is_empty() {
+        None
+    } else if path.is_absolute() {
         Some(normalize(path))
     } else {
-        dir.map(|dir| join_normalized(dir, &word.text))
+        dir.map(|dir| join_normalized(dir, text))
     }
 }
 
-fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Option<PathBuf>)> {
+/// A `git` command line past git's own options.
+#[derive(Debug)]
+struct GitCall<'a> {
+    subcommand: &'a str,
+    args: &'a [Word],
+    /// The folder it runs in, after each `-C`.
+    dir: Option<PathBuf>,
+    /// An unknown option was given, which may name another repository.
+    unknown_option: bool,
+}
+
+fn git_call<'a>(args: &'a [Word], dir: Option<&Path>) -> Option<GitCall<'a>> {
     let mut dir = dir.map(Path::to_path_buf);
-    // An unknown option may name another repository; no later `-C` can bring it back.
     let mut unknown_option = false;
     let mut args = args.iter();
     let subcommand = loop {
@@ -623,16 +735,26 @@ fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Optio
             }
             "--no-pager" | "-P" => {}
             option if option.starts_with('-') => unknown_option = true,
-            _ => break arg,
+            subcommand => break subcommand,
         }
     };
 
+    Some(GitCall {
+        subcommand,
+        args: args.as_slice(),
+        dir,
+        unknown_option,
+    })
+}
+
+fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Option<PathBuf>)> {
+    let git = git_call(args, dir)?;
     let pushes_nothing = || {
-        args.as_slice()
+        git.args
             .iter()
             .any(|arg| matches!(arg.text.as_str(), "-n" | "--dry-run" | "-d" | "--delete"))
     };
-    let action = match subcommand.text.as_str() {
+    let action = match git.subcommand {
         "commit" => GitAction::Commit,
         "push" if !pushes_nothing() => GitAction::Push,
         "switch" => GitAction::Switch,
@@ -640,7 +762,8 @@ fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Optio
         _ => return None,
     };
 
-    Some((action, dir.filter(|_| !unknown_option)))
+    // No `-C` can bring back a repository an unknown option replaced.
+    Some((action, git.dir.filter(|_| !git.unknown_option)))
 }
 
 fn gh_subcommand(args: &[Word]) -> Option<GitAction> {
