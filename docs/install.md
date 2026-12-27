@@ -165,8 +165,12 @@ The Claude Code plugin records what the agent does in a file per session,
 `XDG_STATE_HOME` is unset. The companion reads that file. To write it, the plugin runs
 `agent-filetree hook`, which takes one Claude Code hook payload on stdin.
 
-- **Before a tool call** (`PreToolUse`), it records what the call is about to do.
-- **After a tool call**, it records how the call ended.
+- **Before a tool call** (`PreToolUse`), it records what the call is about to do: the
+  tool, a shell command's text, and the files it names.
+- **After a tool call**, it records how the call ended, and the files its output names. It
+  never records the output itself, apart from the SHA a commit printed. When a shell
+  command or a tool the companion doesn't know fails, the hook records only the first line
+  of the error, because the rest can hold output.
 - **When you send a prompt** (`UserPromptSubmit`), it records the paths the prompt names
   with `@` that exist, and nothing else of the prompt, so the tree can
   [reveal them](behaviour.md#naming-a-file-in-a-prompt).

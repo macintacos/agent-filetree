@@ -1,11 +1,19 @@
 use std::path::{Component, Path, PathBuf};
 
-use agent_filetree::shell::{Effect, SubCommand, commit_sha, parse};
+use agent_filetree::shell::{Access, Effect, Names, Prints, SubCommand, commit_sha, parse};
 use agent_filetree_core::{GitAction, WriteKind};
 use proptest::prelude::*;
 
+use named::{answering, codegraph, edit, find, grep, grep_in, list, other, read};
+
+/// What `command` splits into and does; `names_what_each_program_takes` covers its names.
 fn run(command: &str) -> Vec<SubCommand> {
-    parse(command, Path::new("/w"))
+    let mut subs = parse(command, Path::new("/w"));
+    for sub in &mut subs {
+        sub.names = None;
+    }
+
+    subs
 }
 
 fn git(action: GitAction, dir: Option<&str>) -> Effect {
@@ -28,6 +36,7 @@ fn sub(text: &str, runs_git: bool, effects: Vec<Effect>) -> SubCommand {
         runs_git,
         proven_by_exit: true,
         effects,
+        names: None,
     }
 }
 
@@ -454,6 +463,268 @@ fn stops_at_what_it_cannot_follow() {
     }
 }
 
+/// A command and what each of its sub-commands names.
+type NamesRow = (&'static str, Vec<Option<Names>>);
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a row mixes these with the `None` of a sub-command that names nothing"
+)]
+mod named {
+    use super::{Access, Names, PathBuf, Prints};
+
+    fn names(access: Access, paths: &[&str], prints: Prints) -> Option<Names> {
+        Some(Names {
+            access,
+            paths: paths.iter().map(PathBuf::from).collect(),
+            prints,
+            answers_with_exit_1: false,
+        })
+    }
+
+    pub fn read(paths: &[&str]) -> Option<Names> {
+        names(Access::Read, paths, Prints::Nothing)
+    }
+
+    pub fn edit(paths: &[&str]) -> Option<Names> {
+        names(Access::Edit, paths, Prints::Nothing)
+    }
+
+    pub fn other(paths: &[&str]) -> Option<Names> {
+        names(Access::Run, paths, Prints::Nothing)
+    }
+
+    pub fn codegraph(paths: &[&str]) -> Option<Names> {
+        names(Access::Run, paths, Prints::Text)
+    }
+
+    pub fn list(paths: &[&str]) -> Option<Names> {
+        names(Access::Search, paths, Prints::Nothing)
+    }
+
+    pub fn find_in(dir: &str, paths: &[&str]) -> Option<Names> {
+        names(Access::Search, paths, Prints::Files { dir: dir.into() })
+    }
+
+    pub fn find(paths: &[&str]) -> Option<Names> {
+        find_in("/w", paths)
+    }
+
+    pub fn grep_in(dir: &str, paths: &[&str]) -> Option<Names> {
+        answering(find_in(dir, paths))
+    }
+
+    pub fn grep(paths: &[&str]) -> Option<Names> {
+        grep_in("/w", paths)
+    }
+
+    pub fn answering(names: Option<Names>) -> Option<Names> {
+        names.map(|names| Names {
+            answers_with_exit_1: true,
+            ..names
+        })
+    }
+}
+
+fn read_and_edit_rows() -> Vec<NamesRow> {
+    vec![
+        ("sed -n 1,80p src/app.rs", vec![read(&["/w/src/app.rs"])]),
+        (
+            "cat notes.md /etc/hosts",
+            vec![read(&["/w/notes.md", "/etc/hosts"])],
+        ),
+        ("head -5 a.rs", vec![read(&["/w/a.rs"])]),
+        ("tail -n 5 a.rs", vec![read(&["/w/a.rs"])]),
+        ("head --lines 5 a.rs", vec![read(&["/w/a.rs"])]),
+        ("sort -t , -k 2 a.csv", vec![read(&["/w/a.csv"])]),
+        ("sort -o out a.csv", vec![read(&["/w/a.csv"])]),
+        ("cut -d , -f 1 a.csv", vec![read(&["/w/a.csv"])]),
+        ("uniq -f 1 a.txt", vec![read(&["/w/a.txt"])]),
+        ("bat -r 1:20 --style plain a.rs", vec![read(&["/w/a.rs"])]),
+        ("wc -l a.rs", vec![read(&["/w/a.rs"])]),
+        ("awk -F , '{print $1}' a.csv", vec![read(&["/w/a.csv"])]),
+        ("gawk -f sum.awk a.csv", vec![read(&["/w/a.csv"])]),
+        ("jq . a.json", vec![read(&["/w/a.json"])]),
+        ("jq '' a.json", vec![read(&["/w/a.json"])]),
+        ("jq --indent 2 .a a.json", vec![read(&["/w/a.json"])]),
+        ("jq -f filter.jq a.json", vec![read(&["/w/a.json"])]),
+        ("yq a.yml", vec![read(&["/w/a.yml"])]),
+        ("yq -o json .a a.yml", vec![read(&["/w/a.yml"])]),
+        ("yq .a < a.yml", vec![read(&["/w/a.yml"])]),
+        ("cat a.yml | yq .a", vec![read(&["/w/a.yml"]), read(&[])]),
+        ("yq -i .a=1 a.yml", vec![edit(&["/w/a.yml"])]),
+        ("yq --inplace .a=1 a.yml", vec![edit(&["/w/a.yml"])]),
+        ("sed '' a.rs", vec![read(&["/w/a.rs"])]),
+        ("sed -e p a.rs", vec![read(&["/w/a.rs"])]),
+        ("sed --expression p a.rs", vec![read(&["/w/a.rs"])]),
+        ("cat -- -x", vec![read(&["/w/-x"])]),
+        ("cat -", vec![read(&[])]),
+        ("cat - a.rs", vec![read(&["/w/a.rs"])]),
+        ("/bin/cat a.rs", vec![read(&["/w/a.rs"])]),
+        ("diff a b", vec![answering(read(&["/w/a", "/w/b"]))]),
+        ("cmp a b", vec![answering(read(&["/w/a", "/w/b"]))]),
+        ("sed -i s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed -i '' s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed -i '' -e s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed -i.bak s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed -i.before s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed -ni p a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed -Ei p a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed --in-place=.bak p a.rs", vec![edit(&["/w/a.rs"])]),
+        ("sed p a.rs -i", vec![edit(&["/w/a.rs"])]),
+        ("sed -es/i/x/ a.rs", vec![read(&["/w/a.rs"])]),
+        ("perl -pi -e s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
+        ("perl -i fix.pl a.rs", vec![edit(&["/w/a.rs"])]),
+        ("perl -e s/a/b/ -pi a.rs", vec![edit(&["/w/a.rs"])]),
+        (
+            "perl check.sh -list a.rs",
+            vec![other(&["/w/check.sh", "/w/a.rs"])],
+        ),
+        ("perl -Mstrict a.pl", vec![other(&["/w/a.pl"])]),
+    ]
+}
+
+fn search_rows() -> Vec<NamesRow> {
+    vec![
+        ("grep -rn needle src/", vec![grep(&["/w/src"])]),
+        ("grep -rne needle src", vec![grep(&["/w/src"])]),
+        ("grep -rnA 3 needle src", vec![grep(&["/w/src"])]),
+        ("grep -A3 needle src", vec![grep(&["/w/src"])]),
+        (
+            "grep --include '*.rs' -r needle src",
+            vec![grep(&["/w/src"])],
+        ),
+        (
+            "grep --include='*.rs' -r needle src",
+            vec![grep(&["/w/src"])],
+        ),
+        ("grep -f patterns src", vec![grep(&["/w/src"])]),
+        ("grep -r needle", vec![grep(&["/w"])]),
+        ("grep needle", vec![grep(&[])]),
+        ("grep - a.rs", vec![grep(&["/w/a.rs"])]),
+        ("/usr/bin/grep needle a.rs", vec![grep(&["/w/a.rs"])]),
+        ("egrep needle a.rs", vec![grep(&["/w/a.rs"])]),
+        ("fgrep needle a.rs", vec![grep(&["/w/a.rs"])]),
+        ("git grep needle", vec![grep(&["/w"])]),
+        ("git grep needle -- src", vec![grep(&["/w/src"])]),
+        (
+            "git -C sub grep needle a.rs",
+            vec![grep_in("/w/sub", &["/w/sub/a.rs"])],
+        ),
+        ("rg needle", vec![grep(&["/w"])]),
+        ("rg -t rust needle", vec![grep(&["/w"])]),
+        ("rg -e needle src", vec![grep(&["/w/src"])]),
+        ("rg --regexp=needle src", vec![grep(&["/w/src"])]),
+        ("rg --glob '*.rs' needle src", vec![grep(&["/w/src"])]),
+        ("rg --files src", vec![grep(&["/w/src"])]),
+        ("rg needle $DIR", vec![grep(&[])]),
+        ("cat a | rg needle", vec![read(&["/w/a"]), grep(&[])]),
+        ("cat a |\nrg needle", vec![read(&["/w/a"]), grep(&[])]),
+        ("fd needle", vec![find(&["/w"])]),
+        ("fd -e rs needle src", vec![find(&["/w/src"])]),
+        ("fdfind needle src -x wc -l", vec![find(&["/w/src"])]),
+        ("fd needle --exec-batch cat a.rs", vec![find(&["/w"])]),
+        ("find src -name '*.rs'", vec![find(&["/w/src"])]),
+        ("find -L a b ! -name c", vec![find(&["/w/a", "/w/b"])]),
+        (r"find a \( -name c \)", vec![find(&["/w/a"])]),
+        ("find -name c", vec![find(&["/w"])]),
+        ("find src -exec grep -l foo {} +", vec![find(&["/w/src"])]),
+        ("ls src", vec![list(&["/w/src"])]),
+        ("ls -la", vec![list(&["/w"])]),
+        ("tree -L 2 src", vec![list(&["/w/src"])]),
+        ("grep foo src/*.rs", vec![grep(&["/w/src"])]),
+        ("ls *.rs", vec![list(&["/w"])]),
+        ("ls src/a[bc]/d", vec![list(&["/w/src"])]),
+        ("ls ~/x $Y/*.rs ''", vec![list(&[])]),
+    ]
+}
+
+fn other_program_rows() -> Vec<NamesRow> {
+    vec![
+        ("sh check.sh", vec![other(&["/w/check.sh"])]),
+        ("./check.sh a", vec![other(&["/w/a", "/w/check.sh"])]),
+        ("/opt/check a", vec![other(&["/w/a"])]),
+        (
+            "tool --config=x.toml --out=$Y a",
+            vec![other(&["/w/a", "/w/x.toml"])],
+        ),
+        ("git add a.rs", vec![other(&["/w/a.rs"])]),
+        ("git -C sub add a.rs", vec![other(&["/w/sub/a.rs"])]),
+        (
+            "codegraph explore needle",
+            vec![codegraph(&["/w/explore", "/w/needle"])],
+        ),
+        ("rm a", vec![None]),
+        ("mkdir a", vec![None]),
+        ("touch a", vec![None]),
+        ("mv a b", vec![None]),
+        ("cp a b", vec![None]),
+        ("cd a", vec![None]),
+        ("pushd a", vec![None]),
+        ("popd", vec![None]),
+    ]
+}
+
+fn line_rows() -> Vec<NamesRow> {
+    vec![
+        (
+            "cd crates && sed -n 1,20p a.rs; rg foo",
+            vec![
+                None,
+                read(&["/w/crates/a.rs"]),
+                grep_in("/w/crates", &["/w/crates"]),
+            ],
+        ),
+        (
+            "cat crates/a.rs | grep needle | head -5",
+            vec![read(&["/w/crates/a.rs"]), grep(&[]), read(&[])],
+        ),
+        ("cd $DIR && rg foo", vec![None, answering(list(&[]))]),
+        ("cd $DIR && cat a /abs/b", vec![None, read(&["/abs/b"])]),
+        ("sort < a.txt", vec![read(&["/w/a.txt"])]),
+        ("rg foo < a.txt", vec![grep(&["/w/a.txt"])]),
+        ("cat <<< a", vec![read(&[])]),
+        ("cat <&3 >&4", vec![read(&[])]),
+        ("cat a > b", vec![read(&["/w/a"])]),
+        ("cat *.rs", vec![read(&[])]),
+        (r#"cat ~/a "$B""#, vec![read(&[])]),
+        ("cat a || cat b", vec![read(&["/w/a"]), None]),
+        ("cat a ||\ncat b", vec![read(&["/w/a"]), None]),
+        ("cat a `cat b`", vec![None]),
+        ("$TOOL a", vec![None]),
+        ("FOO=1 cat a", vec![read(&["/w/a"])]),
+        (
+            "test -f gone || echo hi | cat - src/feed.rs",
+            vec![other(&["/w/gone"]), None, None],
+        ),
+        (
+            "git --no-optional-locks grep needle a.rs",
+            vec![grep(&["/w/a.rs"])],
+        ),
+        (
+            "git --work-tree=/other grep needle a.rs",
+            vec![answering(list(&[]))],
+        ),
+    ]
+}
+
+#[test]
+fn names_what_each_program_takes() {
+    let rows = [
+        read_and_edit_rows(),
+        search_rows(),
+        other_program_rows(),
+        line_rows(),
+    ];
+    for (command, expected) in rows.into_iter().flatten() {
+        let named: Vec<Option<Names>> = parse(command, Path::new("/w"))
+            .into_iter()
+            .map(|sub| sub.names)
+            .collect();
+        assert_eq!(named, expected, "{command}");
+    }
+}
+
 #[test]
 fn reads_commit_shas() {
     let rows = [
@@ -480,20 +751,19 @@ fn check_invariants(command: &str) {
             .find(&sub.text)
             .expect("text should follow the previous one");
         rest = &rest[at + sub.text.len()..];
-        for effect in sub.effects {
-            let paths = match effect {
-                Effect::Write { paths, .. } => paths,
-                Effect::Git { dir, .. } => dir.into_iter().collect(),
-            };
-            for path in paths {
-                let shown = path.display();
-                assert!(path.is_absolute(), "{command}: {shown}");
-                assert!(
-                    path.components()
-                        .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)),
-                    "{command}: {shown}"
-                );
-            }
+        let effect_paths = sub.effects.into_iter().flat_map(|effect| match effect {
+            Effect::Write { paths, .. } => paths,
+            Effect::Git { dir, .. } => dir.into_iter().collect(),
+        });
+        let named_paths = sub.names.into_iter().flat_map(|names| names.paths);
+        for path in effect_paths.chain(named_paths) {
+            let shown = path.display();
+            assert!(path.is_absolute(), "{command}: {shown}");
+            assert!(
+                path.components()
+                    .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)),
+                "{command}: {shown}"
+            );
         }
     }
 }

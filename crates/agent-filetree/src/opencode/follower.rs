@@ -16,6 +16,7 @@ use super::{
     Adapter, Backfill, BackfillGate, Client, StreamLimits, TurnEnd, Update, fetch_backfill,
 };
 use crate::follow::{self, ConnectionState, Followed, SessionIds, Target};
+use crate::tool_paths::{Unresolved, resolve_on_disk};
 
 /// Which session to follow.
 #[derive(Debug)]
@@ -161,7 +162,7 @@ impl Follower {
                     // The switch's Backfill carries this batch's calls, keeping them in order.
                     return self.switch(target).await;
                 }
-                self.forward(batch).await
+                self.forward(Vec::new(), batch).await
             }
         }
     }
@@ -169,11 +170,11 @@ impl Follower {
     /// In a manual run, the root of `batch`'s newest Activity when it isn't followed yet and
     /// its directory is under the manual root.
     // ponytail: switches per batch; debounce if two agents under one root flap.
-    fn newly_active_root(&self, batch: &[Activity]) -> Option<Target> {
+    fn newly_active_root(&self, batch: &[Unresolved]) -> Option<Target> {
         let Follow::Under(manual_root) = &self.config.follow else {
             return None;
         };
-        let root = &batch.last()?.root_session_id;
+        let root = &batch.last()?.activity.root_session_id;
         if self.root() == Some(root) {
             return None;
         }
@@ -341,10 +342,8 @@ impl Follower {
         let replies = backfill.take_replies();
         let released = self.gate.release(&mut self.adapter, backfill);
         let truncated = released.truncated;
-        let mut batch = released.backfill;
-        batch.extend(released.live);
 
-        self.forward(batch).await?;
+        self.forward(released.backfill, released.live).await?;
         self.send_turn_ends(released.turn_ends).await?;
         if !replies.is_empty()
             && let Some(root) = self.root().map(str::to_owned)
@@ -358,11 +357,21 @@ impl Follower {
         Ok(())
     }
 
-    /// Sends the followed family's part of `batch`, commits resolved off the loop.
-    async fn forward(&self, batch: Vec<Activity>) -> Sent {
+    /// Sends the followed family's part of `earlier`, then of `live`, in one batch, with the paths
+    /// and commits they name looked up off the loop.
+    async fn forward(&self, earlier: Vec<Activity>, mut live: Vec<Unresolved>) -> Sent {
         let Some(root) = self.root() else {
             return Ok(());
         };
+        live.retain(|record| record.activity.root_session_id == root);
+
+        let mut batch = earlier;
+        if live.iter().any(Unresolved::needs_lookup) {
+            batch.extend(off_loop(move || resolve_on_disk(live)).await);
+        } else {
+            batch.extend(live.into_iter().map(|record| record.activity));
+        }
+
         follow::forward(&self.out, root, batch, self.config.commit_files).await
     }
 }

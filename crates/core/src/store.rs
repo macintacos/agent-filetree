@@ -181,9 +181,12 @@ pub struct Touch {
     pub call_id: String,
     /// The badge the call leaves on the row, by the rule the badges fold with: what it would
     /// leave while it runs, and `None` once it fails, is denied, or is still running when its
-    /// turn ends, or for a call that badges nothing, such as a search, a shell, or a push,
-    /// switch, checkout or PR call.
+    /// turn ends, or for a call that badges nothing, such as a search, a shell command that only
+    /// runs the files it names, or a push, switch, checkout or PR call.
     pub badge: Option<Badge>,
+    /// Whether the call read, changed or committed the file, even if it failed, so a closed
+    /// folder opens to show it.
+    pub reveals: bool,
     /// The call's latest end record's time, or the touch's start once a Gap or a switch to
     /// another family ended it, or the turn's end once a turn end ended it.
     ended: Option<u64>,
@@ -197,6 +200,7 @@ impl Touch {
             at,
             call_id,
             badge: None,
+            reveals: false,
             ended: None,
         }
     }
@@ -548,6 +552,7 @@ impl Family {
             match held {
                 Some(touch) => {
                     touch.at = touch.at.min(activity.at);
+                    touch.reveals |= badge.is_some();
                     touch.badge = if activity.phase == Phase::Started {
                         if touch.ended.is_none() {
                             touch.badge.or(badge)
@@ -561,6 +566,7 @@ impl Family {
                 None if replayed_start => {}
                 None => self.touches.entry(path.clone()).or_default().push(Touch {
                     badge,
+                    reveals: badge.is_some(),
                     ..Touch::started(activity.at, activity.call_id.clone())
                 }),
             }

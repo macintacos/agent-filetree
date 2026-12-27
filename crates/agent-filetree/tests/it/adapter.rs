@@ -1,15 +1,25 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use agent_filetree::commits::resolve as resolve_commits;
 use agent_filetree::opencode::Adapter;
-use agent_filetree::tree::{RealFs, SortOrder, Tree};
-use agent_filetree_core::{Activity, Agent, Badge, Gap, GitAction, Kind, Phase, Store, WriteKind};
+use agent_filetree::tool_paths::{Unresolved, resolve_on_disk};
+use agent_filetree_core::{
+    Activity, Agent, Badge, Gap, GitAction, Kind, Phase, RUN_CAP, Store, WriteKind,
+};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
-use crate::support::{lines, shell_call};
+use crate::support::{
+    COMMIT_OUTPUT, EDIT_AND_COMMIT, Lights, badge_in, committed_feed_badge, expected_lights, lines,
+    lit, on_empty_disk, past_the_time_limit, row_badge, running, shell_call, tools_project,
+};
 
 const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
 const S1_ACTIVITY: &str = include_str!("../../../../tests/fixtures/opencode/s1-activity.jsonl");
+/// Shell and MCP calls recorded in `/work/tools/sandbox`, whose files `tools_project` holds.
+pub(crate) const TOOLS: &str =
+    include_str!("../../../../tests/fixtures/opencode/tools-events.jsonl");
 const S4_MOVE: &str = include_str!("../../../../tests/fixtures/opencode/control/s4-move.jsonl");
 const S5_EDIT: &str = include_str!("../../../../tests/fixtures/opencode/control/s5-edit.jsonl");
 const S5_WRITE_SHELL: &str =
@@ -57,10 +67,15 @@ const ROOT: &str = "ses_db3297924ffeWC96RoA7FhAJf5";
 const CHILD: &str = "ses_db32970aeffekwGySXZ5XsauGl";
 const SANDBOX: &str = "/work/control/sandbox";
 
-fn replay(adapter: &mut Adapter, jsonl: &str) -> Vec<Activity> {
+fn records(adapter: &mut Adapter, jsonl: &str) -> Vec<Unresolved> {
     lines(jsonl)
         .flat_map(|event| adapter.event(&event))
         .collect()
+}
+
+/// The Activity `jsonl` maps to on a disk that holds nothing.
+fn replay(adapter: &mut Adapter, jsonl: &str) -> Vec<Activity> {
+    on_empty_disk(records(adapter, jsonl))
 }
 
 fn sandbox(path: &str) -> PathBuf {
@@ -519,19 +534,29 @@ fn shell_activity_resolves_against_workdir() {
     );
 }
 
-/// [`tool_call_in`] a session at [`SANDBOX`].
+/// The Activity of [`tool_records`] in a session at [`SANDBOX`], on a disk that holds nothing.
 fn tool_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Activity> {
-    tool_call_in(Path::new(SANDBOX), tool, input, end)
+    on_empty_disk(tool_records(Path::new(SANDBOX), tool, input, end))
 }
 
-/// Replays one `tool` call with `input` in a session at `dir`, ending with `end`'s type and data
-/// when given.
+/// The Activity of [`tool_records`] in a session at `dir`, on the real disk.
 fn tool_call_in(
     dir: &Path,
     tool: &str,
     input: &Value,
     end: Option<(&str, Value)>,
 ) -> Vec<Activity> {
+    resolve_on_disk(tool_records(dir, tool, input, end))
+}
+
+/// Replays one `tool` call with `input` in a session at `dir`, ending with `end`'s type and data
+/// when given.
+fn tool_records(
+    dir: &Path,
+    tool: &str,
+    input: &Value,
+    end: Option<(&str, Value)>,
+) -> Vec<Unresolved> {
     let location = json!({ "directory": dir });
     let mut events = vec![
         json!({"created": 1, "type": "session.created", "location": location,
@@ -728,20 +753,6 @@ fn a_call_names_its_files_with_dots_folded() {
     }
 }
 
-/// The badge `activity` leaves on `file`'s row in a tree of `root`, looked up as the tree view
-/// looks it up.
-pub(crate) fn row_badge(root: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
-    let mut store = Store::default();
-    for activity in activity {
-        store.apply(activity);
-    }
-    let tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
-    let row = tree.path(tree.find(Path::new(file)).unwrap());
-
-    let family = store.family(&activity[0].root_session_id)?;
-    family.badges.get(&row).map(|file| file.badge)
-}
-
 #[test]
 fn an_edit_through_a_dotted_path_badges_its_row() {
     let dir = tempfile::tempdir().unwrap();
@@ -756,4 +767,594 @@ fn an_edit_through_a_dotted_path_badges_its_row() {
     );
 
     assert_eq!(row_badge(&root, "lib.rs", &activity), Some(Badge::Edited));
+}
+
+/// A `tools_project` and its canonical path.
+fn project() -> (TempDir, PathBuf) {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    (temp, project)
+}
+
+/// The Activity the recording gives in `project`, on the real disk.
+pub(crate) fn recorded_tools(project: &Path) -> Vec<Activity> {
+    let moved = TOOLS.replace("/work/tools/sandbox", project.to_str().unwrap());
+    resolve_on_disk(records(&mut Adapter::default(), &moved))
+}
+
+/// The data of a `session.tool.success` that printed `output`, with `metadata`.
+fn printed(output: &str, metadata: &Value) -> Value {
+    json!({ "content": [{ "type": "text", "text": output }], "metadata": metadata })
+}
+
+fn shell_in(project: &Path, command: &str, output: &str, exit: i64) -> Vec<Activity> {
+    tool_call_in(
+        project,
+        "shell",
+        &json!({ "command": command }),
+        Some((
+            "session.tool.success",
+            printed(output, &json!({ "exit": exit })),
+        )),
+    )
+}
+
+fn light(kind: Kind, phase: Phase, paths: &[&str]) -> (Kind, Phase, Vec<String>) {
+    let paths = paths.iter().map(ToString::to_string).collect();
+    (kind, phase, paths)
+}
+
+/// Each call of `tools-events.jsonl` in order, by a part of its input, and what it lights.
+const LIGHTS: [(&str, &[Lights]); 17] = [
+    (
+        "sed -n 1,20p src/app.rs",
+        &[(Kind::Read, &["src/app.rs"], &["src/app.rs"])],
+    ),
+    (
+        "cat notes.md",
+        &[(Kind::Read, &["notes.md"], &["notes.md"])],
+    ),
+    (
+        "grep -rn needle src/",
+        &[(
+            Kind::Search,
+            &["src"],
+            &["src", "src/feed.rs", "src/app.rs"],
+        )],
+    ),
+    (
+        "rg needle",
+        &[(
+            Kind::Search,
+            &[""],
+            &[
+                "",
+                "src/app.rs",
+                "src/feed.rs",
+                "crates/b.rs",
+                "crates/a.rs",
+            ],
+        )],
+    ),
+    (
+        "find src -name",
+        &[(
+            Kind::Search,
+            &["src"],
+            &["src", "src/feed.rs", "src/app.rs"],
+        )],
+    ),
+    ("ls src", &[(Kind::Search, &["src"], &["src"])]),
+    (
+        "cd crates && sed -n 1,20p a.rs; rg needle",
+        &[
+            (Kind::Read, &["crates/a.rs"], &["crates/a.rs"]),
+            (
+                Kind::Search,
+                &["crates"],
+                &["crates", "crates/b.rs", "crates/a.rs"],
+            ),
+        ],
+    ),
+    (
+        "cat crates/a.rs | grep needle",
+        &[(Kind::Read, &["crates/a.rs"], &["crates/a.rs"])],
+    ),
+    (
+        "grep nomatch src/app.rs",
+        &[(Kind::Search, &["src/app.rs"], &["src/app.rs"])],
+    ),
+    ("cat missing.rs", &[]),
+    (
+        "sh check.sh",
+        &[(Kind::Shell, &["check.sh"], &["check.sh"])],
+    ),
+    (
+        "codegraph explore needle",
+        &[(Kind::Shell, &[], &["crates/a.rs", "crates/b.rs"])],
+    ),
+    (
+        "tools.probe.text_tool",
+        &[(
+            Kind::Other,
+            &["src/app.rs"],
+            &["src/app.rs", "crates/a.rs", "needle"],
+        )],
+    ),
+    (
+        "tools.codegraph.codegraph_explore",
+        &[(Kind::Other, &[], &["crates/a.rs", "crates/b.rs"])],
+    ),
+    (
+        r#"{"file":"src/app.rs"}"#,
+        &[(
+            Kind::Other,
+            &["src/app.rs"],
+            &["src/app.rs", "crates/a.rs", "needle"],
+        )],
+    ),
+    (
+        r#"{"query":"needle"}"#,
+        &[(Kind::Other, &[], &["crates/a.rs", "crates/b.rs"])],
+    ),
+    (
+        "sed -i.bak s/needle/thread/ src/feed.rs",
+        &[(Kind::Write, &["src/feed.rs"], &["src/feed.rs"])],
+    ),
+];
+
+#[test]
+fn opencode_calls_light_what_they_name() {
+    let (_temp, project) = project();
+    let activity = recorded_tools(&project);
+    let calls: Vec<Value> = lines(TOOLS)
+        .filter(|event| event["type"] == "session.tool.called")
+        .map(|event| event["data"].clone())
+        .collect();
+    assert_eq!(calls.len(), LIGHTS.len());
+    let of_call = |named: &str| -> Vec<Activity> {
+        let at = LIGHTS.iter().position(|(input, _)| *input == named);
+        let call = &calls[at.unwrap()];
+        let input = call["input"]["command"]
+            .as_str()
+            .or(call["input"]["code"].as_str())
+            .map_or_else(|| call["input"].to_string(), str::to_owned);
+        assert!(input.contains(named), "{input}");
+        let records = activity
+            .iter()
+            .filter(|record| record.call_id == call["id"]);
+        records.cloned().collect()
+    };
+
+    for (call, lights) in LIGHTS {
+        let expected = expected_lights(lights);
+        assert_eq!(lit(&project, &of_call(call)), expected, "{call}");
+    }
+
+    let missing = of_call("cat missing.rs");
+    let phases: Vec<_> = missing
+        .iter()
+        .map(|record| (record.phase, record.error.as_deref()))
+        .collect();
+    assert_eq!(
+        phases,
+        [(Phase::Started, None), (Phase::Failed, Some("Exit code 1"))]
+    );
+
+    let found = project.join("src/app.rs");
+    let found = printed(&format!("{}:\n  Line 2: x", found.display()), &json!({}));
+    let modified =
+        json!({ "metadata": { "files": [{ "file": "src/feed.rs", "status": "modified" }] } });
+    for (call, file, tool, input, end, badge) in [
+        (
+            "sed -n 1,20p src/app.rs",
+            "src/app.rs",
+            "read",
+            json!({ "path": "src/app.rs" }),
+            json!({}),
+            Some(Badge::Read),
+        ),
+        (
+            "grep -rn needle src/",
+            "src/app.rs",
+            "grep",
+            json!({ "pattern": "needle", "path": "src" }),
+            found,
+            None,
+        ),
+        (
+            "sed -i.bak s/needle/thread/ src/feed.rs",
+            "src/feed.rs",
+            "edit",
+            json!({ "path": "src/feed.rs" }),
+            modified,
+            Some(Badge::Edited),
+        ),
+    ] {
+        let native = tool_call_in(&project, tool, &input, Some(("session.tool.success", end)));
+
+        assert_eq!(badge_in(&project, file, &of_call(call)), badge, "{call}");
+        assert_eq!(badge_in(&project, file, &native), badge, "{tool}");
+    }
+}
+
+#[test]
+fn opencode_rows_stop_shimmering() {
+    let (_temp, project) = project();
+    let activity = recorded_tools(&project);
+    let last = activity.last().unwrap().at;
+
+    let ends_first: Vec<&Activity> = activity
+        .chunk_by(|a, b| a.call_id == b.call_id)
+        .flat_map(|call| {
+            let (starts, ends): (Vec<_>, Vec<_>) =
+                call.iter().partition(|a| a.phase == Phase::Started);
+            ends.into_iter().chain(starts)
+        })
+        .collect();
+    let running = |activity: Vec<&Activity>, now| running("ses_tools", activity, now);
+    assert_eq!(running(ends_first, last), [] as [PathBuf; 0]);
+
+    let starts: Vec<&Activity> = activity
+        .iter()
+        .filter(|a| a.phase == Phase::Started)
+        .collect();
+    let cap = u64::try_from(RUN_CAP.as_millis()).unwrap();
+    assert_ne!(running(starts.clone(), last), [] as [PathBuf; 0]);
+    assert_eq!(running(starts, last + cap), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn a_shell_call_fails_when_it_reads_a_file_and_exits_with_an_error() {
+    let (_temp, project) = project();
+    let read = |phase| light(Kind::Read, phase, &["crates/a.rs"]);
+    let cases = [
+        (
+            "cat crates/a.rs && false",
+            1,
+            "Exit code 1",
+            vec![read(Phase::Started), read(Phase::Failed)],
+        ),
+        (
+            "grep nomatch crates/a.rs",
+            2,
+            "Exit code 2",
+            vec![
+                light(Kind::Search, Phase::Started, &["crates/a.rs"]),
+                light(Kind::Search, Phase::Failed, &["crates/a.rs"]),
+            ],
+        ),
+    ];
+
+    for (command, exit, error, lights) in cases {
+        let activity = shell_in(&project, command, "src/app.rs", exit);
+
+        assert_ended(&activity, Phase::Failed, Some(error), command);
+        assert_eq!(lit(&project, &activity), lights, "{command}");
+    }
+}
+
+/// Asserts that every end record of `activity`, `command`'s, ends as `phase` with `error`.
+#[track_caller]
+fn assert_ended(activity: &[Activity], phase: Phase, error: Option<&str>, command: &str) {
+    let ends: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase != Phase::Started)
+        .map(|a| (a.phase, a.error.as_deref()))
+        .collect();
+
+    assert!(!ends.is_empty(), "{command}");
+    assert_eq!(ends, vec![(phase, error); ends.len()], "{command}");
+}
+
+#[test]
+fn a_shell_call_that_names_no_file_succeeds_whatever_its_exit_status() {
+    let (_temp, project) = project();
+
+    for (command, exit) in [
+        ("cargo test", 101),
+        ("set -o pipefail; cargo test | tail -40", 101),
+        ("set -o pipefail; cargo test | tail -n 40", 101),
+        ("set -o pipefail; cargo test | sed -n 1,20p", 101),
+        ("set -o pipefail; cargo test | cat -", 101),
+        ("curl -s localhost | jq .foo", 5),
+    ] {
+        let activity = shell_in(&project, command, "src/app.rs", exit);
+
+        assert_ended(&activity, Phase::Succeeded, None, command);
+        assert_eq!(lit(&project, &activity), [], "{command}");
+    }
+}
+
+#[test]
+fn a_file_edited_and_committed_by_one_shell_call_keeps_the_badge_of_the_last_step() {
+    let (_temp, project) = project();
+
+    for (command, badge) in EDIT_AND_COMMIT {
+        let activity = shell_in(&project, command, COMMIT_OUTPUT, 0);
+
+        let left = committed_feed_badge(&project, activity);
+
+        assert_eq!(left, Some(badge), "{command}");
+    }
+}
+
+#[test]
+fn a_failed_call_that_committed_elsewhere_ends_where_it_ran() {
+    let (_temp, project) = project();
+
+    let activity = shell_in(
+        &project,
+        "cd crates && git commit -m wip; cat missing.rs",
+        "[main abc1234] wip",
+        1,
+    );
+
+    let ends: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase != Phase::Started)
+        .collect();
+    assert_eq!(ends[0].location, project);
+    assert_eq!(ends.last().unwrap().phase, Phase::Failed);
+    let commit = ends.iter().find(|a| a.git_action.is_some()).unwrap();
+    assert_eq!(commit.location, project.join("crates"));
+}
+
+#[test]
+fn past_the_time_limit_an_opencode_call_lights_only_what_its_command_names() {
+    let (_temp, project) = project();
+
+    for (tool, input, output, in_time, late) in [
+        (
+            "shell",
+            json!({ "command": "rg needle src" }),
+            "src/app.rs:needle",
+            light(Kind::Search, Phase::Succeeded, &["src", "src/app.rs"]),
+            Some(light(Kind::Search, Phase::Succeeded, &["src"])),
+        ),
+        (
+            "probe_text_tool",
+            json!({ "file": "src/app.rs" }),
+            "see crates/a.rs",
+            light(
+                Kind::Other,
+                Phase::Succeeded,
+                &["src/app.rs", "crates/a.rs"],
+            ),
+            None,
+        ),
+    ] {
+        let end = printed(output, &json!({ "exit": 0 }));
+        let mut records = tool_records(&project, tool, &input, Some(("session.tool.success", end)));
+        records.retain(|record| record.activity.phase == Phase::Succeeded);
+
+        let on_time = resolve_on_disk(records.clone());
+        assert_eq!(lit(&project, &on_time), [in_time], "{tool}");
+        let past = past_the_time_limit(records);
+        assert_eq!(lit(&project, &past), Vec::from_iter(late), "{tool}");
+    }
+}
+
+#[test]
+fn a_shell_call_without_an_exit_status_succeeds() {
+    let (_temp, project) = project();
+
+    let activity = tool_call_in(
+        &project,
+        "shell",
+        &json!({ "command": "cat crates/a.rs" }),
+        Some(("session.tool.success", printed("", &json!({})))),
+    );
+
+    assert_eq!(
+        badge_in(&project, "crates/a.rs", &activity),
+        Some(Badge::Read)
+    );
+}
+
+#[test]
+fn a_commit_printed_before_a_failing_read_keeps_its_badge() {
+    let (_temp, project) = project();
+    let mut activity = shell_in(
+        &project,
+        "git commit -m wip && cat missing.rs",
+        "[main abc1234] wip\ncat: missing.rs: No such file or directory",
+        1,
+    );
+
+    let app = project.join("src/app.rs");
+    let gap = resolve_commits(&mut activity, |_, sha| {
+        assert_eq!(sha, "abc1234");
+        Ok(vec![app.clone()])
+    });
+
+    assert_eq!(gap, None);
+    let ends: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase != Phase::Started)
+        .map(|a| (a.phase, a.git_action, a.paths.clone()))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            (Phase::Succeeded, Some(GitAction::Commit), vec![app]),
+            (Phase::Failed, None, vec![]),
+        ]
+    );
+    assert_eq!(
+        badge_in(&project, "src/app.rs", &activity),
+        Some(Badge::Committed)
+    );
+}
+
+#[test]
+fn a_relative_workdir_is_read_against_the_sessions_directory() {
+    let (_temp, project) = project();
+
+    let activity = tool_call_in(
+        &project,
+        "shell",
+        &json!({ "command": "cat a.rs", "workdir": "./crates" }),
+        Some(("session.tool.success", printed("", &json!({ "exit": 0 })))),
+    );
+
+    assert_eq!(
+        lit(&project, &activity),
+        [Phase::Started, Phase::Succeeded].map(|phase| light(Kind::Read, phase, &["crates/a.rs"]))
+    );
+    for record in activity {
+        assert_eq!(record.location, project.join("crates"));
+    }
+}
+
+#[test]
+fn a_denied_read_ends_its_light_and_leaves_no_badge() {
+    let (_temp, project) = project();
+    let rejected = json!({ "error": { "type": "permission.rejected", "message": "no" } });
+
+    for (tool, input, kind) in [
+        ("shell", json!({ "command": "cat crates/a.rs" }), Kind::Read),
+        ("probe_text", json!({ "file": "crates/a.rs" }), Kind::Other),
+    ] {
+        let end = Some(("session.tool.failed", rejected.clone()));
+        let activity = tool_call_in(&project, tool, &input, end);
+
+        assert_eq!(
+            lit(&project, &activity),
+            [Phase::Started, Phase::Denied].map(|phase| light(kind, phase, &["crates/a.rs"])),
+            "{tool}"
+        );
+        assert_eq!(badge_in(&project, "crates/a.rs", &activity), None, "{tool}");
+        let mut store = Store::default();
+        for record in &activity {
+            store.apply(record);
+        }
+        let touches = &store.family("ses_tool").unwrap().touches;
+        let mut touches = touches.values().flatten();
+        assert!(touches.all(|touch| !touch.is_running(4)), "{tool}");
+    }
+}
+
+#[test]
+fn an_execute_call_lights_what_the_calls_its_code_made_were_given() {
+    let (_temp, project) = project();
+    let calls = json!([{ "tool": "probe.text_tool", "input": { "file": "src/app.rs" } }]);
+
+    let activity = tool_call_in(
+        &project,
+        "execute",
+        &json!({ "code": "return await tools.probe.text_tool(args)" }),
+        Some((
+            "session.tool.success",
+            printed("", &json!({ "toolCalls": calls })),
+        )),
+    );
+
+    assert_eq!(
+        lit(&project, &activity),
+        [light(Kind::Other, Phase::Succeeded, &["src/app.rs"])]
+    );
+}
+
+#[test]
+fn an_unknown_tool_that_reports_an_error_fails_with_what_its_input_names() {
+    let (_temp, project) = project();
+
+    let activity = tool_call_in(
+        &project,
+        "probe_text",
+        &json!({ "file": "src/app.rs" }),
+        Some((
+            "session.tool.success",
+            printed("src/feed.rs:1: broke", &json!({ "error": true })),
+        )),
+    );
+
+    assert_eq!(
+        lit(&project, &activity),
+        [Phase::Started, Phase::Failed].map(|phase| light(Kind::Other, phase, &["src/app.rs"]))
+    );
+}
+
+#[test]
+fn a_search_that_finds_over_200_files_lights_only_the_folder_it_searched() {
+    let (_temp, project) = project();
+    let many = project.join("many");
+    fs::create_dir(&many).unwrap();
+    let files: Vec<PathBuf> = (0..201).map(|i| many.join(format!("{i}.rs"))).collect();
+    for file in &files {
+        fs::write(file, "").unwrap();
+    }
+    let listing = |suffix: &str| {
+        let lines = files
+            .iter()
+            .map(|file| format!("{}{suffix}", file.display()));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    let search = json!({ "pattern": "x", "path": "many" });
+
+    for (tool, input, output) in [
+        ("shell", json!({ "command": "rg x many" }), listing(":x")),
+        ("grep", search.clone(), listing(":")),
+        ("glob", search, listing("")),
+    ] {
+        let end = printed(&output, &json!({ "exit": 0 }));
+        let activity = tool_call_in(&project, tool, &input, Some(("session.tool.success", end)));
+
+        assert_eq!(
+            lit(&project, &activity),
+            [Phase::Started, Phase::Succeeded].map(|phase| light(Kind::Search, phase, &["many"])),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn a_shell_call_run_elsewhere_finds_files_only_in_the_sessions_project() {
+    let (_temp, project) = project();
+    let (_other, elsewhere) = self::project();
+    let output = format!(
+        "{}\n{}\nsrc/feed.rs",
+        project.join("src/app.rs").display(),
+        elsewhere.join("crates/a.rs").display()
+    );
+
+    let activity = tool_call_in(
+        &project,
+        "shell",
+        &json!({ "command": "codegraph explore needle", "workdir": elsewhere }),
+        Some((
+            "session.tool.success",
+            printed(&output, &json!({ "exit": 0 })),
+        )),
+    );
+
+    assert_eq!(
+        lit(&project, &activity),
+        [light(
+            Kind::Shell,
+            Phase::Succeeded,
+            &["src/app.rs", "src/feed.rs"]
+        )]
+    );
+}
+
+#[test]
+fn a_subagent_or_a_todo_list_lights_nothing() {
+    let (_temp, project) = project();
+
+    for tool in ["subagent", "todowrite"] {
+        let activity = tool_call_in(
+            &project,
+            tool,
+            &json!({ "prompt": "read src/app.rs" }),
+            Some((
+                "session.tool.success",
+                printed("src/feed.rs is fixed", &json!({})),
+            )),
+        );
+
+        assert_eq!(activity.len(), 2, "{tool}");
+        assert_eq!(lit(&project, &activity), [], "{tool}");
+    }
 }

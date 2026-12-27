@@ -1,16 +1,18 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::follow::REFERENCE_CAP;
 use agent_filetree::opencode::{
     Adapter, BACKFILL_CAP, Backfill, BackfillGate, Client, Released, ServiceFile, TurnEnd,
     fetch_backfill,
 };
-use agent_filetree_core::{Activity, Agent, Gap, Phase};
+use agent_filetree_core::{Activity, Agent, Badge, Gap, Phase, Store};
 use serde_json::{Value, json};
 
+use crate::adapter::{TOOLS, recorded_tools};
 use crate::support::{
-    FakeOpenCode, FamilyIds, assert_secret_absent, family, info, lines, messages_path, settled,
-    turn_ended, turn_ends_page, turn_ends_path,
+    FakeOpenCode, FamilyIds, assert_secret_absent, family, info, lines, messages_path,
+    on_empty_disk, settled, tools_project, turn_ended, turn_ends_page, turn_ends_path,
 };
 
 const PASSWORD: &str = "backfill-secret";
@@ -102,9 +104,8 @@ fn ids(activity: &[Activity]) -> Vec<(&str, Phase)> {
 }
 
 fn live(gate: &mut BackfillGate, adapter: &mut Adapter, jsonl: &str) -> Vec<Activity> {
-    lines(jsonl)
-        .flat_map(|event| gate.live(adapter, event))
-        .collect()
+    let records = lines(jsonl).flat_map(|event| gate.live(adapter, event));
+    on_empty_disk(records.collect())
 }
 
 fn by_call_phase_at(values: &mut [Value]) {
@@ -147,6 +148,84 @@ async fn backfills_each_family_as_the_live_stream_maps_it() {
         assert_eq!(actual, expected, "{root}");
         assert!(!released.truncated);
     }
+}
+
+/// Each recorded call of `TOOLS` as the message part its session's history lists, run in `project`.
+fn recorded_parts(project: &Path) -> Vec<Value> {
+    let moved = TOOLS.replace("/work/tools/sandbox", project.to_str().unwrap());
+    let events: Vec<Value> = lines(&moved).collect();
+    let of_type = |kind: &str| -> Vec<&Value> {
+        let events = events.iter().filter(|event| event["type"] == kind);
+        events.collect()
+    };
+    let starts = of_type("session.tool.input.started");
+    let calls = of_type("session.tool.called");
+    let ends = of_type("session.tool.success");
+    assert_eq!((starts.len(), calls.len()), (ends.len(), ends.len()));
+
+    starts
+        .into_iter()
+        .map(|start| {
+            let id = &start["data"]["id"];
+            let of_call = |events: &[&Value]| -> Value {
+                let event = events.iter().find(|event| event["data"]["id"] == *id);
+                (*event.unwrap()).clone()
+            };
+            let (call, end) = (of_call(&calls), of_call(&ends));
+            json!({
+                "type": "tool", "id": id, "name": start["data"]["name"],
+                "state": {
+                    "status": "completed", "input": call["data"]["input"],
+                    "content": end["data"]["content"], "metadata": end["data"]["metadata"],
+                },
+                "time": {
+                    "created": start["created"], "ran": call["created"],
+                    "completed": end["created"],
+                },
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_backfill_leaves_the_badges_its_live_events_leave() {
+    let temp = tools_project();
+    let project = std::fs::canonicalize(temp.path()).unwrap();
+    let ids = FamilyIds {
+        root: "ses_tools",
+        child: CHILD,
+        dir: project.to_str().unwrap(),
+    };
+    let badges = |activity: &[Activity]| -> Vec<(PathBuf, Badge)> {
+        let mut store = Store::default();
+        for activity in activity {
+            store.apply(activity);
+        }
+        let badges = &store.family(ids.root).unwrap().badges;
+        let badges = badges.iter().map(|(path, file)| (path.clone(), file.badge));
+        badges.collect()
+    };
+    let server = FakeOpenCode::start_with_routes(
+        PASSWORD,
+        b"",
+        family(&ids, &recorded_parts(&project), None),
+    );
+
+    let backfill = fetch_backfill(&client(&server), ids.root, BACKFILL_CAP)
+        .await
+        .unwrap();
+
+    let backfilled = badges(&release(backfill).backfill);
+    assert_eq!(
+        backfilled,
+        [
+            (project.join("crates/a.rs"), Badge::Read),
+            (project.join("notes.md"), Badge::Read),
+            (project.join("src/app.rs"), Badge::Read),
+            (project.join("src/feed.rs"), Badge::Edited),
+        ]
+    );
+    assert_eq!(backfilled, badges(&recorded_tools(&project)));
 }
 
 #[tokio::test]
@@ -254,7 +333,7 @@ async fn folds_the_backfill_before_live_events() {
         [("call_old", Phase::Started), ("call_old", Phase::Succeeded)]
     );
     assert_eq!(
-        ids(&released.live),
+        ids(&on_empty_disk(released.live)),
         [
             ("call_live", Phase::Started),
             ("call_live", Phase::Succeeded)
@@ -416,7 +495,7 @@ fn a_failed_backfill_releases_held_events() {
     let released = gate.release(&mut adapter, Backfill::default());
 
     assert_eq!(
-        ids(&released.live),
+        ids(&on_empty_disk(released.live)),
         [
             ("call_live", Phase::Started),
             ("call_live", Phase::Succeeded)

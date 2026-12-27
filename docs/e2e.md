@@ -67,9 +67,9 @@ git push -u origin HEAD
 
 1. Ask: "Run `sleep 8` with your shell tool." Look for: after about two seconds, `sleep 8`
    and its running time in the bottom right corner, beside a cyan icon, and both gone soon
-   after the command ends. Then ask: "Run `false` with your shell tool, then read
-   README.md." Look for: `false · exit 1`, its end in red, in the corner for five seconds.
-   Then ask for a one-line edit to two files and touch no key. Look for:
+   after the command ends. Then ask: "Run `cat missing.txt` with your shell tool, then
+   read README.md." Look for: `cat missing.txt · exit 1`, its end in red, in the corner
+   for five seconds. Then ask for a one-line edit to two files and touch no key. Look for:
    `2 files changed  w` in the corner once the turn ends, and a click on it taking the
    cursor to one of them.
 2. In the companion, press `A`. Look for: the activity open below the tree, in no more
@@ -337,6 +337,34 @@ Skip this section if you have no iPhone or iPad with Rex on it.
 5. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
    scrolling to its last row. Press `H`. Look for: the sheet closed, and `dotfiles hidden`
    in the footer. Press `H` again.
+
+## Files a command or an MCP tool names
+
+Do these steps in OpenCode. Then, if you have the Claude Code plugin from this checkout,
+as [From a clone](install.md#from-a-clone) shows, run `claude` in the scratch repo, type
+`/filetree`, and do them again there.
+
+Before each step:
+
+- Collapse `src`, and press `A` if the feed is closed.
+- Move focus back to the agent, and leave the companion's keys and mouse alone for five
+  seconds.
+
+1. Ask: "Run `cat src/main.rs` with your shell tool, and use no other tool." Look for:
+   `src` opening, src/main.rs shimmering blue with the cursor on it and then showing the
+   read badge, and a feed line reading `cat src/main.rs` after a terminal sign, which is
+   blue once the command ends.
+2. Ask: "Run `grep -rn println src` with your shell tool, and use no other tool." Look
+   for: `src` shimmering cyan and staying closed, and a feed line naming the command.
+3. Ask: "Run `perl -pi -e 's/println/print/' src/main.rs` with your shell tool, and use no
+   other tool." Look for: `src` opening, src/main.rs shimmering yellow with the cursor on
+   it and then showing the edited badge, and a yellow terminal sign in the feed. In Claude
+   Code, ask for `s/print/println/` instead, because the first run already changed the
+   file.
+4. Skip this step if the agent has no MCP tool that takes a file's path. Ask it to call
+   that tool on src/main.rs, and to use no other tool. Look for: `src` shimmering cyan and
+   staying closed, and a feed line naming the tool, which in OpenCode is usually
+   `execute`.
 
 ## The installer
 

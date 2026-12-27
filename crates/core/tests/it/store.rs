@@ -190,9 +190,7 @@ fn claude_fixture_yields_badges_through_the_same_store() {
             (
                 "toolu_01AZ1D9hQiUHbqjN3oQJ5hut",
                 &Outcome::Failed {
-                    error: Some(
-                        "Exit code 1\ncat: missing-file.txt: No such file or directory".to_owned()
-                    )
+                    error: Some("Exit code 1".to_owned())
                 }
             ),
         ]
@@ -450,6 +448,7 @@ fn a_started_touch_runs_until_its_call_ends() {
         let running = touch_of(&store, "r", "/w/a");
         let mut expected = Touch::started(1, "c1".into());
         expected.badge = Some(Badge::Edited);
+        expected.reveals = true;
         assert_eq!(*running, expected);
         assert!(running.is_running(1));
 
@@ -464,6 +463,26 @@ fn a_started_touch_runs_until_its_call_ends() {
             let touch = touch_of(&store, "r", path);
             assert_eq!((touch.at, touch.ended_at()), (1, 5), "{end:?} on {path}");
         }
+    }
+}
+
+#[test]
+fn a_call_that_reads_and_searches_a_file_reveals_it_in_either_order() {
+    let named = |kind| Activity {
+        kind,
+        paths: paths(&["/w/a"]),
+        ..record("r", "c1", Phase::Started)
+    };
+    for (kinds, reveals) in [
+        (vec![Kind::Search], false),
+        (vec![Kind::Read, Kind::Search], true),
+        (vec![Kind::Search, Kind::Read], true),
+    ] {
+        let records: Vec<_> = kinds.iter().copied().map(named).collect();
+
+        let store = fold(&records);
+
+        assert_eq!(touch_of(&store, "r", "/w/a").reveals, reveals, "{kinds:?}");
     }
 }
 

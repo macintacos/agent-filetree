@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::shell::normalize;
 use agent_filetree::tree::Fs;
-use agent_filetree::watch::{common_dir, git_dir};
+use agent_filetree::watch::{project_of, repository_of};
 use agent_filetree_core::{Activity, FeedLine, Kind, Phase};
 
 use super::{ActivitySection, App};
@@ -72,8 +72,8 @@ impl FeedFilter<'_> {
     }
 }
 
-/// Whether a call is an edit tool's. A shell call's proven write is a `Kind::Write` too, told
-/// apart by its commands.
+/// Whether a call is an edit tool's. A shell call's write is a `Kind::Write` too, told apart by
+/// its commands.
 fn is_edit(kind: Kind, commands: &[String]) -> bool {
     kind == Kind::Write && commands.is_empty()
 }
@@ -211,22 +211,6 @@ impl OutsideWrites {
             .map(|(path, _)| path.as_path())
             .collect()
     }
-}
-
-/// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
-/// can be a file, so any `.git` that resolves marks one. Never asks git, which would block the UI
-/// loop this runs on.
-pub(super) fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
-    directory
-        .ancestors()
-        .find(|dir| fs.canonicalize(&dir.join(".git")).is_ok())
-        .unwrap_or(directory)
-}
-
-/// The git folder shared by every worktree of the repository holding `directory`; `None` outside
-/// git.
-fn repository_of(directory: &Path, fs: &impl Fs) -> Option<PathBuf> {
-    common_dir(&git_dir(directory, fs)?, fs)
 }
 
 /// The realpath of a path an edit named, its `..`s folded first.

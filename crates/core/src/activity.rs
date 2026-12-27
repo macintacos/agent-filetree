@@ -66,7 +66,9 @@ pub struct Activity {
     /// Why the agent denied or failed the call, as it reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The error the call failed with, as the agent reports it.
+    /// The error the call failed with: the agent's own, which for Claude Code is cut to its first
+    /// line when the rest can hold output, or `Exit code <n>` for a shell command `OpenCode`
+    /// reports as a success.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

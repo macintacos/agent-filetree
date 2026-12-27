@@ -114,40 +114,52 @@ inside the companion binary as the `opencode` module, `src/opencode.rs` and
 `/api/event` with Basic auth, backs off from 0.5 s to 5 s between attempts, treats 30 s of
 silence as a dead stream, and sends every event and each change of connection state:
 connected, reconnecting or no service. `opencode::Client` sends authenticated requests to
-the service's other routes. `opencode::Adapter` turns the events into Activity and each
-reconnect into a Gap; `opencode::follow_session` feeds them to the store, and the adapter
-parses shell commands. `opencode::fetch_backfill` loads a session family's newest 2,000
-calls through `Client` as a `Backfill`, and `opencode::BackfillGate` folds it before the
-live events that arrive meanwhile and drops phases it already holds. `follow_session` runs
-it on each session switch. On release the gate seeds the live adapter with each family
-session's `session.created`, so a child the Backfill saw resolves to its root. On a Gap
-while a root is followed, `follow_session` reloads that family's Backfill through the
-gate, which seeds sessions created in the gap and brings back the gap's calls.
-`fetch_backfill` walks the requested session up `parentID` and loads the top session's
-family; `Backfill::root()` names that top. `follow_session` sends `Released.backfill`
-before any of that family's live Activity, so the feed reads oldest first and the
-Backfill, longer than the store's refold window, `MARKS`, folds its badges in time order;
-its touches keep their recorded times, so only a call still running, or that ended moments
-ago, shimmers. The gate de-duplicates only the live events it holds or sees after its
-release, so the store tolerates a repeated `(callId, phase)`: folding the family's records
-again, in order, changes nothing. When `Released.truncated` is set, `follow_session` sends
+the service's other routes. `opencode::Adapter` turns the events into records, each an
+Activity with the paths it may name still to be looked up, and each reconnect into a Gap.
+It parses shell commands and does no I/O. `opencode::follow_session` looks the paths up
+off the loop, as § Paths a tool call names says, and feeds the Activity to the store.
+`opencode::fetch_backfill` loads a session family's newest 2,000 calls through `Client` as
+a `Backfill`, and `opencode::BackfillGate` folds it before the live events that arrive
+meanwhile and drops phases it already holds. `follow_session` runs it on each session
+switch. On release the gate seeds the live adapter with each family session's
+`session.created`, so a child the Backfill saw resolves to its root. On a Gap while a root
+is followed, `follow_session` reloads that family's Backfill through the gate, which seeds
+sessions created in the gap and brings back the gap's calls. `fetch_backfill` walks the
+requested session up `parentID` and loads the top session's family; `Backfill::root()`
+names that top. `follow_session` sends `Released.backfill` before any of that family's
+live Activity, so the feed reads oldest first and the Backfill, longer than the store's
+refold window, `MARKS`, folds its badges in time order; its touches keep their recorded
+times, so only a call still running, or that ended moments ago, shimmers. The gate
+de-duplicates only the live events it holds or sees after its release, so the store
+tolerates a repeated `(callId, phase)`: folding the family's records again, in order,
+changes nothing. When `Released.truncated` is set, `follow_session` sends
 `follow::Followed::Truncated` with the family's root after the batch, `app/follow.rs`
 calls `Store::mark_truncated`, and while `Family::truncated` is set, the rule above the
 feed shows "older activity not loaded" when the oldest line is on screen.
 
 The adapter splits each `shell` call with `shell::parse`. On success it hands the
-sub-commands, the exit status and the output to `shell::succeeded_activities`, which gives
-one Activity per write or git action the exit status proves: a zero exit proves only the
+sub-commands, the exit status and the output to `tool_paths::shell_success`, which gives
+one record per write or git action the exit status proves: a zero exit proves only the
 sub-commands that must have run (`a || b` proves neither, `a | b` only `b`, and after `;`
 only the last list). A commit that printed its SHA counts whatever the exit status. A git
 action sits at the directory git ran in; writes and the call itself sit at the call's
-`workdir`. The call's plain Activity comes first unless the first write or git action
-already sits there, so the first record always names where the call ended, and every shell
-call that ran rescans its directory. Activities of one call share their `rescan_dir`, so
-the companion relists each directory once per batch. `commits::resolve` fills each
-commit's files through `git diff-tree` and returns one Gap spanning the commits it could
-not read. `follow_session` runs `commits::resolve` off the loop on each mapped batch, in
-order, before the store, and sends `follow::Followed::GitRescan` for that Gap.
+`workdir`, joined onto the session's directory when it is relative, or at that directory
+when the call names none. The call's plain record comes first unless its first change is a
+write or git action that already sits there, so the first record always names where the
+call ended, and every shell call that ran rescans its directory. Activities of one call
+share their `rescan_dir`, so the companion relists each directory once per batch.
+`commits::resolve` fills each commit's files through `git diff-tree` and returns one Gap
+spanning the commits it could not read. `follow_session` runs `commits::resolve` off the
+loop on each mapped batch, in order, before the store, and sends
+`follow::Followed::GitRescan` for that Gap.
+
+OpenCode reports every finished command as a success. The adapter maps one to failed, with
+the error `Exit code <n>`, when it exits non-zero and reads, edits or searches a path it
+names. Exit 1 doesn't count when the line holds a `grep`, `rg`, `diff` or `cmp`, because
+there it can mean "no match" or "they differ". `tool_paths::shell_failure` still puts the
+commits that printed their SHAs before the failure, after a plain succeeded record when
+git ran elsewhere, so there too the first record names where the call ended. An unknown
+tool whose `metadata.error` is true is failed too, without an error text.
 
 `opencode::text` reads the user's prompts from the same stream. `follow_session` takes a
 `Prompt` from each `session.inbox.enqueued` event of type `user` before the event goes to
@@ -374,10 +386,10 @@ of a shell call shows where the agent works. A later record of any call shows it
 its location differs from the call's first one, as after a `cd`. A call that ran in
 parallel with a `cd` can end after it and still name the old directory, so an end that
 names the call's own start is ignored. Only the first record of a call's end counts,
-because `shell::succeeded_activities` puts it where the call ended. A record older than
-the last one that counted changes nothing, and nor does one older than the Focus, whose
-`at` the `follow::Target` carries, because a resumed session starts in the Focus's
-directory. A manual run's own targets carry 0. A new directory goes to
+because `tool_paths::shell_success` and `shell_failure` put it where the call ended. A
+record older than the last one that counted changes nothing, and nor does one older than
+the Focus, whose `at` the `follow::Target` carries, because a resumed session starts in
+the Focus's directory. A manual run's own targets carry 0. A new directory goes to
 `OutsideWrites::follow` at once, and makes a move of the tree due. The move waits until
 `App::agent_turn_in` lets the agent move the tree, and while the user has a file open, the
 feed holds the keys, a palette is open or a name search is active. `event_loop::run` calls
@@ -542,13 +554,13 @@ drawn.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
-file the shown family touched, other than by a search, until `FOLLOW_FOR` (3 s) after its
-call ends, and takes the cursor to the next one with `View::move_near`, which keeps two
-rows around it. A call that creates a file is heard before the watcher lists the file, so
-`App::awaits_row` keeps that touch's turn until the row comes or `FOLLOW_FOR` passes,
-while the other files take theirs. Every jump to a file, here and in the modules below,
-ends with `App::show_folder`, which scrolls the folder's row onto the screen when both
-fit. `advance` then closes the folders activity opened once
+file the shown family read, changed or committed, by `Touch::reveals`, until `FOLLOW_FOR`
+(3 s) after its call ends, and takes the cursor to the next one with `View::move_near`,
+which keeps two rows around it. A call that creates a file is heard before the watcher
+lists the file, so `App::awaits_row` keeps that touch's turn until the row comes or
+`FOLLOW_FOR` passes, while the other files take theirs. Every jump to a file, here and in
+the modules below, ends with `App::show_folder`, which scrolls the folder's row onto the
+screen when both fit. `advance` then closes the folders activity opened once
 `[auto_collapse] delay_seconds` passes after the last call below them ends, by
 `Touch::ended_at`; a user fold change claims a folder for the user, and so does the user's
 cursor in it, while the agent's cursor only puts the close off until it leaves. The frame
@@ -583,16 +595,17 @@ call the feed and the tree show. `ActivitySection::shows` decides for one feed l
 shows when the badge its call leaves is shown, or when the kind of the call's first record
 is listed. A read badge shows under `read`, and an edited, created or deleted badge under
 `write`. A committed or pushed badge shows under `write` or `git`, because a committed
-file was usually written first. A shell command that writes a file therefore shows under
-`shell` or `git` from its start, and under `write` once it ends. `App::shown_touches`
-returns `ShownTouches`, a borrowed view of the family's touches, on one path or on all
-those within a folder, that finds a touch's feed line by call id and skips the touch when
-that line is hidden, so a hidden call neither shimmers, opens folders nor scrolls the
-tree. A touch whose line has left the feed still shows, because only the line says what
-kind of call it was. A badge outlives its call's line, so `App::shown_badges` goes by the
-badge alone. Auto-collapse's timing, the header, the footer's count of files written
-outside the project, the `go` palette and following the agent's directory read the
-unfiltered activity.
+file was usually written first. A shell command therefore shows under `shell` or `git`
+from its start. One that reads a file also shows under `read`, and one that edits a file
+in place under `write`, both from its start. One that writes a file any other way shows
+under `write` once it ends. `App::shown_touches` returns `ShownTouches`, a borrowed view
+of the family's touches, on one path or on all those within a folder, that finds a touch's
+feed line by call id and skips the touch when that line is hidden, so a hidden call
+neither shimmers, opens folders nor scrolls the tree. A touch whose line has left the feed
+still shows, because only the line says what kind of call it was. A badge outlives its
+call's line, so `App::shown_badges` goes by the badge alone. Auto-collapse's timing, the
+header, the footer's count of files written outside the project, the `go` palette and
+following the agent's directory read the unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in
@@ -1385,19 +1398,25 @@ each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slice
 `app::actions()` collects each feature's `ACTIONS`. `claude::hook::turn` and
 `claude::hook::text` are the modules outside the `MODULES` table, because a turn end, a
 prompt and a reply are not Activity: `handle` appends their lines after the Activity. A
-handler maps the payload to Activity and does no I/O. `claude::hook::tool` maps
+handler maps the payload to records and does no I/O; `handle` looks up the paths they may
+name, as § Paths a tool call names says, before it writes. `claude::hook::tool` maps
 `PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to failed,
 each carrying `tool_use_id` as its call id and stamped with the hook's clock. File tools
 read `tool_input.file_path`; Glob and Grep name their search root, `tool_input.path`
 joined onto `cwd` (else `cwd`) with `.` and `..` folded lexically, in their started and
 failed records; a succeeded one names the files `tool_response.filenames` lists under that
 root, and Grep falls back to the `file:line:` prefixes of `tool_response.content`; Bash
-goes through `shell::parse` with the payload's `cwd` and shares
-`shell::succeeded_activities` with the OpenCode adapter. A Bash `PostToolUse` counts as a
-clean exit only when it was not interrupted, not run in the background, and carries no
-`returnCodeInterpretation`; otherwise only a commit that printed its SHA counts. A
-subagent's calls keep its `agent_id` and `agent_type`, under the session id
-`<session_id>/<agent_id>`.
+goes through `shell::parse` with the folder the call started in and shares
+`tool_paths::shell_success` with the OpenCode adapter. An ended call's `cwd` is the folder
+it ended in, so when `shell::may_change_folder` says its command holds a program such as
+`cd`, `pushd` or `source`, or a part it can't read, `handle` takes the starting folder
+from the call's start record through `claude::started_in`, which reads the session file.
+Without that record it uses `cwd`. A Bash `PostToolUse` counts as a clean exit only when
+it was not interrupted, not run in the background, and carries no
+`returnCodeInterpretation`; otherwise only a commit that printed its SHA counts. A failed
+call keeps its whole error only for the file and search tools. Any other tool's error can
+hold output, so only its first line is recorded. A subagent's calls keep its `agent_id`
+and `agent_type`, under the session id `<session_id>/<agent_id>`.
 
 `claude::append` writes each `SessionLine`, an Activity, a turn end, a prompt's files or a
 reply's references, as one JSON line to
@@ -1489,3 +1508,50 @@ and starts a fresh one. `main.rs`'s `spawn_follower` maps `Agent::Opencode` to
 `opencode::follow_session` and `Agent::ClaudeCode` to `claude::follower::follow_session`.
 With `--pane`, no follower runs until the pane's first Focus arrives. A manual run,
 without `--pane`, follows OpenCode only.
+
+## Paths a tool call names
+
+`src/tool_paths.rs`, in the library, finds which existing files and folders a call names,
+for both agents. Each agent's mapper stays free of I/O and returns `Unresolved` records:
+an Activity, the paths the call itself names (`named`), and the text that may name more
+(`found`). `resolve` looks both up through a `World`, which passes in the disk, the clock
+and the project's folders, so tests replace all three. `resolve_on_disk` is the real one.
+The Claude Code hook calls it before it writes the session file. The OpenCode follower
+calls it in `spawn_blocking`, for live events and for the Backfill.
+
+`shell::parse` says what each sub-command names: `SubCommand::names` holds the paths,
+whether the program reads, edits, searches or runs them, and what its output says about
+files. `src/shell/programs.rs` holds that knowledge, program by program. Both mappers turn
+it into records through the same functions: `shell_call` for a phase with no output,
+`shell_success` for a success, and `shell_failure`, which only the OpenCode adapter needs.
+Each adds one record per kind of access after the call's plain record, which holds only
+its commands. In a success, each in-place edit gets a record of its own instead, which
+sits where its sub-command sits among the writes and git actions the exit status proves.
+So a file edited and then committed by one command ends as committed, and one edited after
+the commit ends as edited. An edit never comes first, because the feed takes a call's kind
+from its first record when it never saw the call start. A record of this kind is dropped
+when none of its paths exists. A read or an edit lights only files, a search lights
+folders too, and any other program lights only files.
+
+`unknown_tool` reads every string in a tool's input and, once it succeeded, its output,
+including JSON held in a string. A string whose key contains `path`, `file`, `dir`,
+`folder` or `root` counts as a path whole; an array's strings take the array's key. Any
+other text gives only the words that hold a `/` or a `.` and something besides them, and
+`mentions::path_in` drops the punctuation around each. Lines numbered as `cat -n` prints
+them are skipped, because they are a file's content. The tools whose text names files the
+agent isn't touching, `Tool::Quiet` in the hook and `subagent` and `todowrite` in the
+adapter, give no such record.
+
+Two limits bound the found paths. `RECOGNITION_LIMIT`, 250 ms, covers one batch: a hook
+payload, a stream batch or a Backfill. `resolve` starts with the newest record, so in a
+long Backfill the oldest calls lose out. `FOUND_LIMIT`, 200, covers one record. A record
+past either keeps none of its found paths. Named paths are looked up whatever the limits
+say. A found path outside the project is dropped by its text, before any lookup. The
+project is the worktree holding the session's home, plus the one holding the folder the
+call ran in when both belong to one repository. Home is the session's directory on
+OpenCode, and `$CLAUDE_PROJECT_DIR`, else the payload's `cwd`, on Claude Code. Outside git
+the project is home itself. `capped` applies the same 200 to the agents' own search tools,
+and names the searched folder instead.
+
+In the store, `Touch::reveals` says whether the call read, changed or committed the file,
+even if it failed. Only such a touch opens a closed folder or takes the agent's cursor.

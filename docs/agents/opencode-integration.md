@@ -34,13 +34,21 @@ These rules govern the OpenCode adapter in the Rust crates and the reporter plug
   the session's directory. `patch` takes one `patchText` that can touch several files; its
   success `metadata.files[]` lists each one, relative to the session's directory.
   `subagent` returns at once and the child works in the background, so child activity can
-  arrive after the calling session has moved on. `shell` takes `command` and an absolute
-  `workdir`; its success carries the output in `content[].text` and the exit status in
-  `metadata.exit`.
-- **Never guess from a shell command.** Report a path or directory only when the command
-  names it literally. Stop reading at command substitution, heredocs, subshells, groups
-  and control keywords. Trust a commit only through the SHA it printed. A wrong badge
-  misleads the user; a missing one only waits for the rescan.
+  arrive after the calling session has moved on. `shell` takes `command` and an optional
+  `workdir`, absolute or relative to the session's directory; without one it runs in the
+  session's directory. A command that finishes always ends in `session.tool.success`,
+  whatever its exit status, with the output in `content[].text` and the exit status in
+  `metadata.exit`. MCP tools run through `execute` by default: its `code` input calls
+  them, and its success lists each call's `tool` and `input` in `metadata.toolCalls[]`. An
+  MCP tool called directly has an id of its own, such as `probe_direct_text_tool`.
+- **Never guess from a shell command.** Report a path when the command names it literally,
+  or when a search or an unknown tool prints it, it lies in the project and it exists. A
+  path the command names must exist too, but can lie outside the project. An unknown
+  tool's input counts as what it prints does. Stop reading at command substitution,
+  heredocs, subshells, groups and control keywords. `{}` alone is a literal word, so
+  `find -exec` doesn't stop the reader. Report no path for any command of the pipeline
+  after `||`, because it may never have run. Trust a commit only through the SHA it
+  printed. A wrong badge misleads the user; a missing one only waits for the rescan.
 - **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of
@@ -141,7 +149,7 @@ before live events.
 - **Resolve paths against `location.directory`.** Resolve relative paths against the
   session's directory, which every event carries as `location.directory`; some tools
   report absolute paths, such as `read` and `write` when the model wrote one, and `grep`
-  and `glob` output. `shell`'s `input.workdir` is already absolute. Never call
+  and `glob` output. `shell`'s `input.workdir` can be missing or relative. Never call
   `location.get()` without a directory header: it returns the server process's own working
   directory.
 - **Fold every path a call names.** Join it with `shell::join_normalized`, which folds `.`

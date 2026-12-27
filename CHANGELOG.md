@@ -6,6 +6,7 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Changed
 
+- Lights the files the agent works on through any tool, not only its own file tools. A shell command that reads a file, such as `cat`, or edits it in place, such as `sed -i`, now looks like the agent's own read or edit: the file gets its badge, and the cursor goes to it. Files that a shell search such as `rg` finds, or that an MCP tool or a command such as `sh check.sh` names, light up in cyan and open no folder. With OpenCode, a shell command that fails to read, search or edit a file now shows as failed.
 - Shows where the tree is in your project. When the agent works in a folder inside it, the top row keeps the project's name, and the row below gives the folder's path, such as `crates/core`. The tree's rows fade in from the top down when it goes to another folder, unless `[shimmer] enabled` is `false`.
 - Glides the tree and the selection to where a jump, such as `G` or a click, takes them, in 0.15 seconds, unless `[shimmer] enabled` is `false`.
 - Works by thumb in Rex's iPhone app. Swipe up or down to move the highlight, which is the cursor's row, one row for each row you cross. Tap anywhere on the tree to open or close the highlighted row, and tap twice for its menu. In the menu, swipe to an item and tap anywhere to run it, or tap twice to close the menu. A single tap acts after a quarter of a second, once no second tap has come.

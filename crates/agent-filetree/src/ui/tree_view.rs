@@ -2186,28 +2186,34 @@ mod tests {
     #[test]
     fn a_running_call_lights_its_row_behind_the_badge_it_leaves() {
         let started = |kind| started("LICENSE", kind);
-        for (record, icon, colour) in [
-            (started(ActivityKind::Read), "R", Color::Blue),
-            (started(ActivityKind::Write), "E", Color::Yellow),
+        let shell = Activity {
+            paths: Vec::new(),
+            ..started(ActivityKind::Shell)
+        };
+        for (records, icon, colour) in [
+            (vec![started(ActivityKind::Read)], "R", Color::Blue),
+            (vec![shell, started(ActivityKind::Read)], "R", Color::Blue),
+            (vec![started(ActivityKind::Write)], "E", Color::Yellow),
             (
-                Activity {
+                vec![Activity {
                     write_kind: Some(WriteKind::Created),
                     ..started(ActivityKind::Write)
-                },
+                }],
                 "N",
                 Color::Green,
             ),
             (
-                Activity {
+                vec![Activity {
                     git_action: Some(GitAction::Commit),
                     ..started(ActivityKind::Git)
-                },
+                }],
                 "C",
                 Color::Reset,
             ),
-            (started(ActivityKind::Search), ".", theme::WORKING),
+            (vec![started(ActivityKind::Search)], ".", theme::WORKING),
+            (vec![started(ActivityKind::Other)], ".", theme::WORKING),
         ] {
-            let scene = Scene::new().after(std::slice::from_ref(&record));
+            let scene = Scene::new().after(&records);
 
             let drawn = draw_after(&scene, 2_990);
 

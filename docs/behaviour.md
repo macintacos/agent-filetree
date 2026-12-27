@@ -18,9 +18,12 @@ folder. It changes root when you switch sessions, and when the agent moves to
 ### Following the agent's files
 
 The cursor starts on the file the agent is working on, or the last one it touched, and
-goes to each file it reads or changes, opening the folders above it. It goes to a file the
-agent creates as soon as the file has a row, usually a quarter of a second later. A search
-moves nothing and opens nothing, because it names no one file.
+goes to each file it reads, changes or commits, opening the folders above it. A shell
+command that reads a file or edits it in place, such as `cat` or `sed -i`, counts. The
+cursor goes to a file the agent creates as soon as the file has a row, usually a quarter
+of a second later. A search, a command that runs some other program, such as
+`sh check.sh`, or a tool the companion doesn't know moves nothing and opens nothing,
+because one call can name many files the agent never opened.
 
 When the tree jumps to a file, for the agent or for you, its folder's row shows too,
 whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit
@@ -198,19 +201,54 @@ the call's end, and the name settles into its resting colour. While the call run
 name is bold and in the colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
-created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed, shimmers cyan. When OpenCode's permission rules deny
+created, red deleted, your text colour committed or pushed. A call that leaves no badge,
+such as a search, or one that failed, shimmers cyan. When OpenCode's permission rules deny
 a call, its light goes out at once, even during its first crossing. Claude Code doesn't
 report a call it refused, so that light runs until the turn ends or two minutes pass.
 
-A search lights the folder it searches while it runs, and its feed line names that folder;
-a search of the root, or of a folder above it, lights nothing until its found files light,
-and until then its feed line names the tool. A search opens no folder: what it found
-inside a closed one lights that folder, and so does any call on something inside it. The
-files of one commit light from the top of the tree down, each 120 ms after the one above,
-or sooner when that would take the last past 1.2 s. A row two calls touch at once shimmers
-until the last ends, the newer call's light on top. A call whose end never arrives stops
-after two minutes. A subagent's touches shimmer too.
+A search lights the folder it searches while it runs, then the files it found. A search of
+the root, or of a folder above it, lights nothing until then. The feed line of the agent's
+own search tool names the folder, or the tool when it searches the root.
+
+Shell commands and tools the companion doesn't know light the files they name too, when
+those exist:
+
+- **A command that reads files**, such as `cat`, `sed -n` or `jq`, lights them as the
+  agent's read tool does, and leaves the read badge.
+- **A command that edits files in place**, `sed -i`, `perl -i` or `yq -i`, lights them as
+  the agent's edit tool does, and leaves the edited badge.
+- **A command that searches**, such as `rg`, `grep` or `find`, lights what it looks
+  through, then the files its output lists. `ls` and `tree` light only the folder they
+  list.
+- **A command that creates, deletes, moves or commits files**, such as `touch`, `rm`, `mv`
+  or `git commit`, lights them in their badge's colour once it ends.
+- **Any other program** lights the files its command names in cyan, as `sh check.sh` does
+  `check.sh`. `codegraph` also lights what its output names.
+- **A tool the companion doesn't know**, such as one from an MCP server, lights in cyan
+  the files and folders its input names, then those its output names.
+
+Starting a subagent or reading its report, messaging another agent, writing a to-do list,
+reading a background command's output, asking you a question, and presenting a plan light
+nothing, because their text names files the agent isn't touching.
+
+The companion reads a command without running it, so it misses a file named through a
+variable or a wildcard, and the whole pipeline after `||`, which may never have run. It
+stops reading at `$(…)`, a heredoc, a subshell, a loop or an `if`, but the commands before
+that point still count.
+
+What a search or `codegraph` prints in the shell, and what an unknown tool's input or
+output names, lights only inside [the project](#edits-outside-the-project), and within two
+limits: 250 ms to look the names up, and 200 files. Past either one, a shell command
+lights only what the command itself names, and an unknown tool lights nothing. When the
+agent's own search tool finds more than 200 files, the folder it searched lights instead.
+
+Only a call that reads, changes or commits a file opens the closed folder it is in. Any
+other call on something inside a closed folder lights that folder and leaves it closed.
+
+The files of one commit light from the top of the tree down, each 120 ms after the one
+above, or sooner when that would take the last past 1.2 s. A row two calls touch at once
+shimmers until the last ends, the newer call's light on top. A call whose end never
+arrives stops after two minutes. A subagent's touches shimmer too.
 
 When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can glow. The
 name turns bold instead, and an underline three letters wide moves along it.
@@ -223,9 +261,9 @@ The companion draws about 30 frames a second while a row is lit,
 whole at once. A row's running seconds still count.
 
 While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
-agent reads or changes. A file inside a closed folder is revealed while its call runs and
-for three seconds after, with the shimmer on or off, unless the tree hides its name or
-[`activity.kinds`](config.md#activity-kinds) leaves out the call.
+agent reads, changes or commits. Such a file inside a closed folder is revealed while its
+call runs and for three seconds after, with the shimmer on or off, unless the tree hides
+its name or [`activity.kinds`](config.md#activity-kinds) leaves out the call.
 
 ### Auto-collapse
 
@@ -700,12 +738,15 @@ Each line is one call. From left to right it shows:
 
 - **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
   command, a commit, a push, a failure or a denial.
-- **What it happened to**: the file's name, the command, or a commit's subject. A long
-  name or command loses its middle, a subject its end. `+2` after a name means the call
-  named two more files.
+- **What it happened to**: the file's name, the command, a commit's subject, or the name
+  of a tool the companion doesn't know. A long name or command loses its middle, a subject
+  its end. `+2` after a name means the call named two more files.
 - **What went wrong**, in red, such as `exit 101` or `denied`. When nothing did, the
   file's folder, cut from the left to fit, or on a subagent's first line on screen, the
-  subagent's type.
+  subagent's type. In OpenCode, a command shows its exit code only when it reads, searches
+  or edits files, because OpenCode reports every finished command as a success. An exit
+  code of 1 from `grep`, `rg`, `diff` or `cmp` doesn't count there, because it can mean
+  that nothing matched or that the files differ.
 - **When it started**, such as `16m` ago, or `<1m` for under a minute. While it runs, how
   long it has run so far, in the working colour.
 
@@ -754,7 +795,8 @@ rule's count of outside edits leaves out calls of an unlisted kind.
 [a file's](#the-page). Its first row names the call as its line in the feed does, after
 what it is doing while it runs, as in `editing session.rs`. The rows below give:
 
-- How it ended, with the whole reason when it was denied or failed.
+- How it ended, with the reason when it was denied or failed. A failed shell command gives
+  its exit code, without what it printed.
 - Its commands, its first four paths and its commit.
 - When it started, in your system's time zone, and how long it took. That is missing when
   the companion didn't see the call start or end.

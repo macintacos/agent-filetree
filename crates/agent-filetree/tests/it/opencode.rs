@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::support::{FakeOpenCode, assert_secret_absent};
+use crate::support::{FakeOpenCode, assert_secret_absent, on_empty_disk};
 
 const WAIT: Duration = Duration::from_secs(10);
 /// One cheap-model tool turn recorded from a private `OpenCode` 2.4.5 server.
@@ -93,15 +93,15 @@ async fn maps_the_followed_stream_into_activity() {
 
     assert_eq!(next(&mut updates).await, connected());
     assert_eq!(adapter.connected(0), None);
-    let mut activity = Vec::new();
+    let mut records = Vec::new();
     for _ in 0..recorded_ids().len() {
         match next(&mut updates).await {
-            Update::Event(event) => activity.extend(adapter.event(&event)),
+            Update::Event(event) => records.extend(adapter.event(&event)),
             Update::State(state) => panic!("expected an event, got {state:?}"),
         }
     }
 
-    let summary: Vec<_> = activity
+    let summary: Vec<_> = on_empty_disk(records)
         .iter()
         .map(|a| (a.phase, a.paths.clone(), a.at))
         .collect();

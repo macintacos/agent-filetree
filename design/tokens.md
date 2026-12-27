@@ -63,7 +63,9 @@ With `NO_COLOR` set, the same step drops every colour instead.
 - **Working:** `WORKING`, cyan, marks where the agent is working now.
 
 - **Calls:** `call_color` gives the colour of a call's shimmer: its badge's colour, or
-  `WORKING` for a call that leaves none.
+  `WORKING` for a call that leaves none: a search, a shell command that only runs the
+  files it names, an unknown tool, or a call that failed. Colour doesn't decide which
+  calls open a closed folder; [`patterns.md`](patterns.md#touch-motion) says which do.
 
 - **Indexed colours:** `palette` maps an ANSI palette index to a colour.
 

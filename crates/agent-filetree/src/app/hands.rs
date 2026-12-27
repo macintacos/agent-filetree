@@ -1,4 +1,5 @@
-//! Whose the tree's cursor is: the agent's, which takes it to each file it touches, or the user's.
+//! Whose the tree's cursor is: the agent's, which takes it to each file it reads, changes or
+//! commits, or the user's.
 
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
@@ -222,9 +223,9 @@ impl App {
             .filter(|wait| !wait.is_zero() && !self.next_agent_files(now).is_empty())
     }
 
-    /// Reveals the files the agent touched and takes the cursor to the next of them that has a
-    /// row, when the tree is the agent's to move at `now`. One whose row has yet to come keeps its
-    /// turn.
+    /// Reveals the files the agent read, changed or committed and takes the cursor to the next of
+    /// them that has a row, when the tree is the agent's to move at `now`. One whose row has yet to
+    /// come keeps its turn.
     pub(super) fn follow_agent(&mut self, now: SystemTime, fs: &impl Fs) {
         self.hand_back_when_idle(now);
         if self.agent_turn_in(now) != Some(Duration::ZERO) {
