@@ -12,7 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_filetree_core::SessionLine;
+use agent_filetree_core::{Activity, Phase, SessionLine};
 use serde::Deserialize;
 
 /// How long a session file may go untouched before `prune` deletes it.
@@ -98,6 +98,21 @@ pub fn append(dir: &Path, session: &SessionId, lines: &[SessionLine]) -> io::Res
     }
 
     Ok(opened)
+}
+
+/// The folder `call_id` started in, from the newest start record the session's file in `dir` holds
+/// for it; `None` when the file or the record is missing.
+#[must_use]
+pub fn started_in(dir: &Path, session: &SessionId, call_id: &str) -> Option<PathBuf> {
+    // shortcut: loads the whole file, though the record is near its end; read it backwards in
+    // pieces if session files grow past tens of megabytes.
+    let written = fs::read(session_file(dir, session)).ok()?;
+
+    written
+        .rsplit(|&byte| byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Activity>(line).ok())
+        .find(|record| record.phase == Phase::Started && record.call_id == call_id)
+        .map(|record| record.location)
 }
 
 fn open(path: &Path) -> io::Result<(File, Opened)> {

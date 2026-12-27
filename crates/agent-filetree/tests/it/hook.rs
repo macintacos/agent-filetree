@@ -2,24 +2,45 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use agent_filetree::claude::hook::{Env, Payload, activities, handle};
+use agent_filetree::claude::hook::{Env, Payload, Place, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
-use agent_filetree_core::{Activity, Badge, GitAction, Phase};
+use agent_filetree::tool_paths::{World, resolve};
+use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, RUN_CAP, Store};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::adapter::row_badge;
-use crate::support::lines;
+use crate::support::{lines, tools_project};
 
 const HOOKS: &str = include_str!("../../../../tests/fixtures/claude/hooks.jsonl");
+/// Bash and MCP calls recorded in `/work/tools/sandbox`, whose files `tools_project` holds.
+const TOOLS: &str = include_str!("../../../../tests/fixtures/claude/tools-hooks.jsonl");
 const ACTIVITY: &str = include_str!("../../../../tests/fixtures/claude/activity.jsonl");
 /// The hook half of `activity.jsonl`; the transcript half follows it.
 const HOOK_HALF: usize = 26;
 
 fn map(payload: Value) -> Vec<Activity> {
-    activities(&serde_json::from_value(payload).unwrap(), 1)
+    map_at(payload, 1)
+}
+
+/// The Activity `payload` maps to on a disk that holds nothing.
+fn map_at(payload: Value, at: u64) -> Vec<Activity> {
+    let payload: Payload = serde_json::from_value(payload).unwrap();
+    let place = Place {
+        home: &payload.cwd,
+        started_in: &payload.cwd,
+    };
+
+    resolve(
+        activities(&payload, &place, at),
+        &World {
+            entry: &|_| None,
+            clock: &Instant::now,
+            projects: &|home, _| vec![home.to_path_buf()],
+        },
+    )
 }
 
 fn paths(activities: &[Activity]) -> Vec<PathBuf> {
@@ -70,8 +91,8 @@ fn is_empty(dir: &Path) -> bool {
 fn maps_the_recorded_hooks_into_their_expected_activity() {
     let mapped: Vec<Value> = lines(HOOKS)
         .flat_map(|line| {
-            let payload: Payload = serde_json::from_value(line["payload"].clone()).unwrap();
-            activities(&payload, line["captured_at"].as_u64().unwrap())
+            let at = line["captured_at"].as_u64().unwrap();
+            map_at(line["payload"].clone(), at)
         })
         .map(|activity| serde_json::to_value(activity).unwrap())
         .collect();
@@ -507,6 +528,443 @@ fn a_tool_event_appends_no_turn_end() {
     assert_ne!(written, [] as [Value; 0]);
     for line in written {
         serde_json::from_value::<Activity>(line).unwrap();
+    }
+}
+
+/// The payloads of `tools-hooks.jsonl` with when each was sent, moved to `project`.
+fn recorded_tools(project: &Path) -> Vec<(u64, Value)> {
+    let moved = TOOLS.replace("/work/tools/sandbox", project.to_str().unwrap());
+
+    lines(&moved)
+        .map(|line| {
+            let at = line["captured_at"].as_u64().unwrap();
+            (at, line["payload"].clone())
+        })
+        .collect()
+}
+
+/// Runs the hook on each payload in order in a session of `project`, and returns what the session
+/// file holds.
+fn hooked(project: &Path, payloads: &[(u64, Value)]) -> String {
+    let state = tempfile::tempdir().unwrap();
+    for (at, payload) in payloads {
+        let env = Env {
+            project_dir: Some(project),
+            ..env(
+                state.path(),
+                SystemTime::UNIX_EPOCH + Duration::from_millis(*at),
+            )
+        };
+        handle(payload.to_string().as_bytes(), &env).unwrap();
+    }
+
+    let session = payloads[0].1["session_id"].as_str().unwrap().to_owned();
+    let id = SessionId::try_from(session).unwrap();
+    fs::read_to_string(session_file(&sessions_dir(state.path()), &id)).unwrap()
+}
+
+fn activities_in(written: &str) -> Vec<Activity> {
+    lines(written)
+        .filter_map(|line| serde_json::from_value(line).ok())
+        .collect()
+}
+
+/// `payload` run in `cwd`.
+fn run_in(cwd: &Path, mut payload: Value) -> Value {
+    payload["cwd"] = json!(cwd);
+    payload
+}
+
+/// `payload` as the call's failure with `error`.
+fn failing(mut payload: Value, error: &str) -> Value {
+    payload["hook_event_name"] = "PostToolUseFailure".into();
+    payload["error"] = error.into();
+    payload
+}
+
+/// The Activity the hook records for the payloads of one session in `project`.
+fn recorded(project: &Path, payloads: impl IntoIterator<Item = Value>) -> Vec<Activity> {
+    let payloads: Vec<(u64, Value)> = (1..).zip(payloads).collect();
+
+    activities_in(&hooked(project, &payloads))
+}
+
+/// The kind and phase of each record that lights something, with its paths relative to `project`.
+fn lit(project: &Path, activity: &[Activity]) -> Vec<(Kind, Phase, Vec<String>)> {
+    activity
+        .iter()
+        .filter(|record| !record.paths.is_empty())
+        .map(|record| {
+            let paths = record.paths.iter().map(|path| {
+                let path = path.strip_prefix(project).unwrap_or(path);
+                path.to_str().unwrap().to_owned()
+            });
+            (record.kind, record.phase, paths.collect())
+        })
+        .collect()
+}
+
+/// The badge `activity` leaves on `file`, a path relative to `project`.
+fn badge_in(project: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
+    let path = project.join(file);
+    let name = path.file_name().unwrap().to_str().unwrap();
+
+    row_badge(path.parent().unwrap(), name, activity)
+}
+
+/// The kind of a call's record, and the paths its start and its end light.
+type Lights = (Kind, &'static [&'static str], &'static [&'static str]);
+
+/// What each call of `tools-hooks.jsonl` lights, by the end of its id.
+const LIGHTS: [(&str, &[Lights]); 16] = [
+    ("01", &[(Kind::Read, &["src/app.rs"], &["src/app.rs"])]),
+    ("02", &[(Kind::Read, &["notes.md"], &["notes.md"])]),
+    (
+        "03",
+        &[(
+            Kind::Search,
+            &["src"],
+            &["src", "src/app.rs", "src/feed.rs"],
+        )],
+    ),
+    (
+        "04",
+        &[(
+            Kind::Search,
+            &[""],
+            &[
+                "",
+                "src/app.rs",
+                "src/feed.rs",
+                "crates/b.rs",
+                "crates/a.rs",
+            ],
+        )],
+    ),
+    (
+        "05",
+        &[(
+            Kind::Search,
+            &["src"],
+            &["src", "src/feed.rs", "src/app.rs"],
+        )],
+    ),
+    ("06", &[(Kind::Search, &["src"], &["src"])]),
+    (
+        "07",
+        &[
+            (Kind::Read, &["crates/a.rs"], &["crates/a.rs"]),
+            (
+                Kind::Search,
+                &["crates"],
+                &["crates", "crates/b.rs", "crates/a.rs"],
+            ),
+        ],
+    ),
+    ("08", &[]),
+    ("09", &[(Kind::Read, &["crates/a.rs"], &["crates/a.rs"])]),
+    ("10", &[(Kind::Search, &["src/app.rs"], &["src/app.rs"])]),
+    ("11", &[]),
+    ("12", &[(Kind::Shell, &["check.sh"], &["check.sh"])]),
+    ("13", &[(Kind::Shell, &[], &["crates/a.rs", "crates/b.rs"])]),
+    (
+        "14",
+        &[(
+            Kind::Other,
+            &["src/app.rs"],
+            &["src/app.rs", "crates/a.rs", "needle"],
+        )],
+    ),
+    ("15", &[(Kind::Other, &[], &["crates/a.rs", "crates/b.rs"])]),
+    ("16", &[(Kind::Write, &["src/feed.rs"], &["src/feed.rs"])]),
+];
+
+#[test]
+fn claude_calls_light_what_they_name() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let activity = activities_in(&hooked(&project, &recorded_tools(&project)));
+    let of_call = |call: &str| -> Vec<Activity> {
+        let id = format!("toolu_tools_{call}");
+        let records = activity.iter().filter(|record| record.call_id == id);
+        records.cloned().collect()
+    };
+
+    for (call, lights) in LIGHTS {
+        let owned = |paths: &[&str]| paths.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let starts = lights
+            .iter()
+            .map(|(kind, start, _)| (*kind, Phase::Started, owned(start)));
+        let ends = lights
+            .iter()
+            .map(|(kind, _, end)| (*kind, Phase::Succeeded, owned(end)));
+        let expected: Vec<_> = starts
+            .chain(ends)
+            .filter(|(_, _, paths)| !paths.is_empty())
+            .collect();
+
+        assert_eq!(lit(&project, &of_call(call)), expected, "call {call}");
+    }
+
+    let app = json!({ "file_path": "src/app.rs" });
+    let feed = json!({ "file_path": "src/feed.rs" });
+    let needle = json!({ "pattern": "needle", "path": "src" });
+    let found = json!({ "filenames": ["app.rs", "feed.rs"] });
+    for (call, file, tool, input, response, badge) in [
+        (
+            "01",
+            "src/app.rs",
+            "Read",
+            app,
+            json!({}),
+            Some(Badge::Read),
+        ),
+        ("03", "src/app.rs", "Grep", needle, found, None),
+        (
+            "16",
+            "src/feed.rs",
+            "Edit",
+            feed,
+            json!({}),
+            Some(Badge::Edited),
+        ),
+    ] {
+        let start = run_in(&project, pre(tool, input.clone()));
+        let end = run_in(&project, post(tool, input, response));
+        let native = recorded(&project, [start, end]);
+
+        assert_eq!(badge_in(&project, file, &of_call(call)), badge, "{call}");
+        assert_eq!(badge_in(&project, file, &native), badge, "{tool}");
+    }
+}
+
+#[test]
+fn claude_rows_stop_shimmering() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let payloads = recorded_tools(&project);
+    let last = payloads.last().unwrap().0;
+    let running = |payloads: &[(u64, Value)], now: u64| -> Vec<PathBuf> {
+        let mut store = Store::default();
+        for activity in activities_in(&hooked(&project, payloads)) {
+            store.apply(&activity);
+        }
+        let touches = &store.family("tools-session").unwrap().touches;
+        assert!(!touches.is_empty());
+
+        touches
+            .iter()
+            .filter(|(_, touches)| touches.iter().any(|touch| touch.is_running(now)))
+            .map(|(path, _)| path.clone())
+            .collect()
+    };
+
+    let calls: Vec<_> = payloads
+        .into_iter()
+        .filter(|(_, payload)| payload["tool_use_id"].is_string())
+        .collect();
+    let ends_first: Vec<_> = calls
+        .chunks(2)
+        .flat_map(|call| [call[1].clone(), call[0].clone()])
+        .collect();
+    assert_eq!(running(&ends_first, last), [] as [PathBuf; 0]);
+
+    let starts: Vec<_> = calls
+        .into_iter()
+        .filter(|(_, payload)| payload["hook_event_name"] == "PreToolUse")
+        .collect();
+    let cap = u64::try_from(RUN_CAP.as_millis()).unwrap();
+    assert_ne!(running(&starts, last), [] as [PathBuf; 0]);
+    assert_eq!(running(&starts, last + cap), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn a_session_file_holds_no_output_and_no_tool_input() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+
+    let written = hooked(&project, &recorded_tools(&project));
+
+    assert!(written.contains("Exit code 1"), "{written}");
+    for text in [
+        "The feed lives in",
+        "println!",
+        "No such file",
+        "/etc/hosts",
+        "\"file\":",
+        "\"query\":",
+    ] {
+        assert!(!written.contains(text), "{text:?} in {written}");
+    }
+}
+
+#[test]
+fn a_failure_records_only_the_first_line_of_its_error() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+
+    for (tool, input) in [
+        ("Bash", json!({ "command": "cat src/app.rs gone.rs" })),
+        ("mcp__probe__text_tool", json!({ "file": "src/app.rs" })),
+    ] {
+        let payload = failing(run_in(&project, pre(tool, input)), "it broke\nhunter2");
+
+        let activity = recorded(&project, [payload]);
+
+        for record in &activity {
+            assert_eq!(record.error.as_deref(), Some("it broke"), "{tool}");
+        }
+        let paths: Vec<_> = lit(&project, &activity)
+            .into_iter()
+            .map(|(_, phase, paths)| (phase, paths))
+            .collect();
+        assert_eq!(
+            paths,
+            [(Phase::Failed, vec!["src/app.rs".into()])],
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn an_ended_command_that_changes_folder_is_read_from_the_folder_it_started_in() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let nested = project.join("crates/nested");
+    fs::create_dir(&nested).unwrap();
+    let input = json!({ "command": "cd .. && cat a.rs" });
+    let start = run_in(&nested, pre("Bash", input.clone()));
+    let success = run_in(
+        &project.join("crates"),
+        post("Bash", input, json!({ "stdout": "", "interrupted": false })),
+    );
+    let failure = failing(success.clone(), "Exit code 1");
+
+    let activity = recorded(&project, [start.clone(), success]);
+
+    let badge = badge_in(&project, "crates/a.rs", &activity);
+    assert_eq!(badge, Some(Badge::Read));
+    let end = activity.last().unwrap();
+    assert_eq!(end.location, project.join("crates"));
+
+    let activity = recorded(&project, [start, failure]);
+
+    let read = (Kind::Read, Phase::Failed, vec!["crates/a.rs".into()]);
+    assert_eq!(lit(&project, &activity).last(), Some(&read));
+}
+
+#[test]
+fn an_ended_command_that_changes_folder_lights_nothing_without_its_start() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let end = post(
+        "Bash",
+        json!({ "command": "cd crates && cat a.rs" }),
+        json!({ "stdout": "", "interrupted": false }),
+    );
+
+    let activity = recorded(&project, [run_in(&project.join("crates"), end)]);
+
+    assert_eq!(activity.len(), 1);
+    assert_eq!(lit(&project, &activity), []);
+}
+
+#[test]
+fn a_commit_after_a_cd_sits_in_the_folder_it_ran_in() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let input = json!({ "command": "cd crates && git commit -m wip" });
+    let printed = json!({ "stdout": "[main abc1234] wip", "interrupted": false });
+    let start = run_in(&project, pre("Bash", input.clone()));
+    let end = run_in(&project.join("crates"), post("Bash", input, printed));
+
+    let activity = recorded(&project, [start, end]);
+
+    let commit = activity.last().unwrap();
+    assert_eq!(commit.git_action, Some(GitAction::Commit));
+    assert_eq!(commit.location, project.join("crates"));
+}
+
+#[test]
+fn a_search_that_finds_over_200_files_lights_only_the_folder_it_searched() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let many = project.join("many");
+    fs::create_dir(&many).unwrap();
+    let names: Vec<String> = (0..201).map(|i| format!("{i}.rs")).collect();
+    for name in &names {
+        fs::write(many.join(name), "").unwrap();
+    }
+    let printed: Vec<String> = names.iter().map(|name| format!("many/{name}:x")).collect();
+
+    for payload in [
+        post(
+            "Bash",
+            json!({ "command": "rg x many" }),
+            json!({ "stdout": printed.join("\n"), "interrupted": false }),
+        ),
+        post(
+            "Grep",
+            json!({ "pattern": "x", "path": "many" }),
+            json!({ "filenames": names }),
+        ),
+    ] {
+        let activity = recorded(&project, [run_in(&project, payload.clone())]);
+
+        assert_eq!(
+            lit(&project, &activity),
+            [(Kind::Search, Phase::Succeeded, vec!["many".into()])],
+            "{}",
+            payload["tool_name"]
+        );
+    }
+}
+
+#[test]
+fn tools_whose_text_names_files_they_never_touch_light_nothing() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+
+    for tool in [
+        "Agent",
+        "Task",
+        "SubagentHandback",
+        "TodoWrite",
+        "TaskOutput",
+        "BashOutput",
+    ] {
+        let input = json!({ "prompt": "read src/app.rs" });
+        let start = run_in(&project, pre(tool, input.clone()));
+        let end = run_in(&project, post(tool, input, json!("src/feed.rs is fixed")));
+
+        let activity = recorded(&project, [start, end]);
+
+        assert_eq!(activity.len(), 2, "{tool}");
+        assert_eq!(activity[0].kind, Kind::Other, "{tool}");
+        assert_eq!(lit(&project, &activity), [], "{tool}");
+    }
+}
+
+#[test]
+fn the_hook_prints_nothing_for_an_mcp_call() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let mcp: Vec<Value> = recorded_tools(&project)
+        .into_iter()
+        .map(|(_, payload)| payload)
+        .filter(|payload| {
+            let tool = payload["tool_name"].as_str();
+            tool.is_some_and(|tool| tool.starts_with("mcp__"))
+        })
+        .collect();
+    assert_eq!(mcp.len(), 4);
+
+    for payload in mcp {
+        let output = Homes::new().run_hook(&[], payload.to_string().as_bytes());
+
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"");
+        assert_eq!(output.stderr, b"");
     }
 }
 

@@ -190,9 +190,7 @@ fn claude_fixture_yields_badges_through_the_same_store() {
             (
                 "toolu_01AZ1D9hQiUHbqjN3oQJ5hut",
                 &Outcome::Failed {
-                    error: Some(
-                        "Exit code 1\ncat: missing-file.txt: No such file or directory".to_owned()
-                    )
+                    error: Some("Exit code 1".to_owned())
                 }
             ),
         ]

@@ -73,6 +73,29 @@ pub fn fixture_repo() -> tempfile::TempDir {
     repo
 }
 
+/// A git worktree holding the files `tools-hooks.jsonl` and `tools-events.jsonl` name.
+pub fn tools_project() -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    assert!(git(dir, &["init", "-q"]).status.success());
+
+    for file in [
+        "src/app.rs",
+        "src/feed.rs",
+        "crates/a.rs",
+        "crates/b.rs",
+        "needle/keep.txt",
+        "notes.md",
+        "check.sh",
+    ] {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+
+    project
+}
+
 /// Runs git in `dir` with no inherited `GIT_*` variables, no user config and a neutral identity.
 pub fn git(dir: &Path, args: &[&str]) -> Output {
     let mut cmd = Command::new("git");

@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
 
-use super::{Handler, Payload};
+use super::{Handler, Payload, Place};
 use crate::shell::{self, Finish, SubCommand};
+use crate::tool_paths::{Unresolved, capped, shell_records, unknown_tool};
 
 pub(super) const HANDLERS: &[Handler] = &[
     Handler {
@@ -33,6 +34,8 @@ enum Tool {
     Glob,
     Grep,
     Bash,
+    /// Its text names files the agent isn't touching, so it lights none.
+    Quiet,
     Other,
 }
 
@@ -46,6 +49,9 @@ impl Tool {
             "Glob" => Self::Glob,
             "Grep" => Self::Grep,
             "Bash" => Self::Bash,
+            "Agent" | "Task" | "SubagentHandback" | "TodoWrite" | "TaskOutput" | "BashOutput" => {
+                Self::Quiet
+            }
             _ => Self::Other,
         }
     }
@@ -55,6 +61,7 @@ impl Tool {
 #[derive(Debug)]
 struct Call<'a> {
     payload: &'a Payload,
+    place: &'a Place<'a>,
     id: &'a str,
     tool_name: &'a str,
     tool: Tool,
@@ -63,7 +70,7 @@ struct Call<'a> {
 
 impl<'a> Call<'a> {
     /// `None` without a tool name, a tool-use id, or an absolute `cwd`.
-    fn new(payload: &'a Payload) -> Option<Self> {
+    fn new(payload: &'a Payload, place: &'a Place) -> Option<Self> {
         let id = payload.tool_use_id.as_deref()?;
         let tool_name = payload.tool_name.as_deref()?;
         if !payload.cwd.is_absolute() {
@@ -74,10 +81,11 @@ impl<'a> Call<'a> {
         let subs = payload.tool_input["command"]
             .as_str()
             .filter(|_| tool == Tool::Bash)
-            .map_or_default(|command| shell::parse(command, &payload.cwd));
+            .map_or_default(|command| shell::parse(command, place.started_in));
 
         Some(Self {
             payload,
+            place,
             id,
             tool_name,
             tool,
@@ -124,7 +132,7 @@ impl<'a> Call<'a> {
             Tool::Glob | Tool::Grep => Kind::Search,
             Tool::Bash if self.subs.iter().any(|sub| sub.runs_git) => Kind::Git,
             Tool::Bash => Kind::Shell,
-            Tool::Other => Kind::Other,
+            Tool::Quiet | Tool::Other => Kind::Other,
         }
     }
 
@@ -138,7 +146,7 @@ impl<'a> Call<'a> {
                 .into_iter()
                 .collect(),
             Tool::Glob | Tool::Grep => vec![self.search_root()],
-            Tool::Bash | Tool::Other => Vec::new(),
+            Tool::Bash | Tool::Quiet | Tool::Other => Vec::new(),
         }
     }
 
@@ -167,25 +175,59 @@ impl<'a> Call<'a> {
             .map(|file| shell::join_normalized(&search_root, file))
             .collect()
     }
+
+    /// The failure as recorded: only its first line for a tool whose error can hold output.
+    fn error(&self) -> Option<String> {
+        let error = self.payload.error.as_deref()?;
+        let recorded = match self.tool {
+            Tool::Bash | Tool::Quiet | Tool::Other => error.lines().next().unwrap_or_default(),
+            Tool::Read
+            | Tool::Edit
+            | Tool::Write
+            | Tool::NotebookEdit
+            | Tool::Glob
+            | Tool::Grep => error,
+        };
+
+        Some(recorded.to_owned())
+    }
+
+    fn settled(&self, activity: Activity) -> Unresolved {
+        Unresolved::settled(activity, self.place.home.to_path_buf())
+    }
+
+    /// `activity` with what the call's input names, for a phase that has no output.
+    fn without_output(&self, activity: Activity) -> Vec<Unresolved> {
+        let plain = self.settled(activity);
+        if self.tool == Tool::Other {
+            return vec![unknown_tool(plain, &[&self.payload.tool_input])];
+        }
+
+        let named = shell_records(&plain, &self.subs, None);
+        std::iter::once(plain).chain(named).collect()
+    }
 }
 
-fn started(payload: &Payload, at: u64) -> Vec<Activity> {
-    let Some(call) = Call::new(payload) else {
+fn started(payload: &Payload, place: &Place, at: u64) -> Vec<Unresolved> {
+    let Some(call) = Call::new(payload, place) else {
         return Vec::new();
     };
 
-    vec![call.activity(Phase::Started, call.input_paths(), at)]
+    call.without_output(call.activity(Phase::Started, call.input_paths(), at))
 }
 
-fn succeeded(payload: &Payload, at: u64) -> Vec<Activity> {
-    let Some(call) = Call::new(payload) else {
+fn succeeded(payload: &Payload, place: &Place, at: u64) -> Vec<Unresolved> {
+    let Some(call) = Call::new(payload, place) else {
         return Vec::new();
     };
+    let response = &payload.tool_response;
 
     match call.tool {
-        Tool::Glob | Tool::Grep => vec![call.activity(Phase::Succeeded, call.found_paths(), at)],
+        Tool::Glob | Tool::Grep => {
+            let paths = capped(call.found_paths(), call.search_root());
+            vec![call.settled(call.activity(Phase::Succeeded, paths, at))]
+        }
         Tool::Bash => {
-            let response = &payload.tool_response;
             let finish = Finish {
                 // Claude Code reports a non-zero exit as PostToolUseFailure, but a backgrounded
                 // call or a non-zero exit it calls success also arrives here.
@@ -198,24 +240,34 @@ fn succeeded(payload: &Payload, at: u64) -> Vec<Activity> {
                     .split('\n')
                     .collect(),
             };
-            let base = call.activity(Phase::Succeeded, Vec::new(), at);
-            shell::succeeded_activities(base, call.subs, &finish)
+            let plain = call.settled(call.activity(Phase::Succeeded, Vec::new(), at));
+            let named = shell_records(&plain, &call.subs, response["stdout"].as_str());
+
+            shell::succeeded_activities(plain.activity, call.subs, &finish)
+                .into_iter()
+                .map(|activity| Unresolved::settled(activity, plain.home.clone()))
+                .chain(named)
+                .collect()
         }
-        Tool::Read | Tool::Edit | Tool::Write | Tool::NotebookEdit | Tool::Other => {
-            vec![call.activity(Phase::Succeeded, call.input_paths(), at)]
+        Tool::Other => {
+            let plain = call.settled(call.activity(Phase::Succeeded, Vec::new(), at));
+            vec![unknown_tool(plain, &[&payload.tool_input, response])]
+        }
+        Tool::Read | Tool::Edit | Tool::Write | Tool::NotebookEdit | Tool::Quiet => {
+            vec![call.settled(call.activity(Phase::Succeeded, call.input_paths(), at))]
         }
     }
 }
 
-fn failed(payload: &Payload, at: u64) -> Vec<Activity> {
-    let Some(call) = Call::new(payload) else {
+fn failed(payload: &Payload, place: &Place, at: u64) -> Vec<Unresolved> {
+    let Some(call) = Call::new(payload, place) else {
         return Vec::new();
     };
 
-    vec![Activity {
-        error: payload.error.clone(),
+    call.without_output(Activity {
+        error: call.error(),
         ..call.activity(Phase::Failed, call.input_paths(), at)
-    }]
+    })
 }
 
 /// The files Grep's `content` output names, before each line's first `:<line>:`, deduplicated
