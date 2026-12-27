@@ -16,6 +16,7 @@ use tokio::task::spawn_blocking;
 use super::text::Reply;
 use super::{Adapter, Client, TurnEnd};
 use crate::follow::REFERENCE_CAP;
+use crate::tool_paths::{Unresolved, resolve_on_disk};
 
 pub use crate::follow::BACKFILL_CAP;
 
@@ -411,7 +412,8 @@ fn replied(root: &Info, replies: &[Reply]) -> Vec<Replied> {
     named
 }
 
-/// Maps `parts` through a fresh [`Adapter`] as the live stream would have sent them.
+/// Maps `parts` through a fresh [`Adapter`] as the live stream would have sent them. Blocking: it
+/// looks up the paths they name.
 fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
     let session_envelopes: Vec<Value> = sessions.iter().map(session_created).collect();
 
@@ -428,7 +430,7 @@ fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
     for envelope in &session_envelopes {
         adapter.event(envelope);
     }
-    let activity = tool_envelopes
+    let records = tool_envelopes
         .iter()
         .flat_map(|envelope| adapter.event(envelope))
         .collect();
@@ -436,7 +438,7 @@ fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
     Backfill {
         root: sessions[0].id.clone(),
         seed,
-        activity,
+        activity: resolve_on_disk(records),
         replies: Vec::new(),
         turn_ends: Vec::new(),
         truncated: false,
@@ -556,7 +558,7 @@ pub struct Released {
     /// order: a Backfill is longer than the store's refold window.
     pub backfill: Vec<Activity>,
     /// Live events that arrived while the Backfill loaded, minus phases it already held.
-    pub live: Vec<Activity>,
+    pub live: Vec<Unresolved>,
     /// The root session's turn ends the Backfill holds, then every session's that arrived while
     /// it loaded: fold the root's after both lists of Activity, because the store drops a turn
     /// end of a family with none.
@@ -593,7 +595,7 @@ impl BackfillGate {
     }
 
     /// Maps one live event, or holds it while a Backfill loads (then returns `[]`).
-    pub fn live(&mut self, adapter: &mut Adapter, event: Value) -> Vec<Activity> {
+    pub fn live(&mut self, adapter: &mut Adapter, event: Value) -> Vec<Unresolved> {
         if let Some(held) = self.held.as_mut() {
             held.push(event);
             return Vec::new();
@@ -632,9 +634,13 @@ impl BackfillGate {
         }
     }
 
-    fn map(&self, adapter: &mut Adapter, event: &Value) -> Vec<Activity> {
-        let mut activity = adapter.event(event);
-        activity.retain(|a| !self.seen.contains(&(a.call_id.clone(), a.phase)));
-        activity
+    fn map(&self, adapter: &mut Adapter, event: &Value) -> Vec<Unresolved> {
+        let mut records = adapter.event(event);
+        records.retain(|Unresolved { activity, .. }| {
+            !self
+                .seen
+                .contains(&(activity.call_id.clone(), activity.phase))
+        });
+        records
     }
 }

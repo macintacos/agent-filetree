@@ -37,7 +37,7 @@ def activity($session; $call; $phase; $at; $paths):
   { agent: "opencode", sessionId: $call.sid, rootSessionId: $session.root }
   + (if $session.parent then { parentSessionId: $session.parent } else {} end)
   + { callId: $call.id, tool: $call.tool, kind: kind($call.tool; $call.input), paths: $paths, phase: $phase, at: $at,
-      location: (if $call.tool == "shell" then (($call.input.workdir | select(type == "string" and startswith("/"))) // $session.dir) else $session.dir end) }
+      location: (if $call.tool == "shell" then (($call.input.workdir | select(type == "string" and . != "") | resolve($session.dir)) // $session.dir) else $session.dir end) }
   + (if $call.tool == "shell" and ($call.input.command | type) == "string" then { commands: ($call.input.command | sub_commands) } else {} end);
 
 reduce inputs as $event ({ sessions: {}, calls: {}, out: [] };

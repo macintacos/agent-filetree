@@ -105,6 +105,10 @@ impl Unresolved {
             stands_alone: true,
         }
     }
+
+    pub(crate) fn needs_lookup(&self) -> bool {
+        !self.named.is_empty() || self.found != Found::Nothing
+    }
 }
 
 /// Each record of `batch` with the paths it had, then those of its named and found ones that

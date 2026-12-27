@@ -22,10 +22,11 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_filetree::follow::Followed;
 use agent_filetree::opencode::TESTED_VERSION;
+use agent_filetree::tool_paths::{Unresolved, World, resolve};
 use agent_filetree_core::{Activity, Phase};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use tokio::time::timeout;
@@ -217,8 +218,20 @@ pub fn lines(jsonl: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
         .map(|line| serde_json::from_str(line).unwrap())
 }
 
-/// Replays one `shell` call in a session at `/work/control/sandbox` that succeeds with `output`
-/// and `exit`; an absolute `workdir` overrides the session directory.
+/// The Activity `records` give on a disk that holds nothing.
+pub fn on_empty_disk(records: Vec<Unresolved>) -> Vec<Activity> {
+    resolve(
+        records,
+        &World {
+            entry: &|_| None,
+            clock: &Instant::now,
+            projects: &|home, _| vec![home.to_path_buf()],
+        },
+    )
+}
+
+/// Replays one `shell` call in a session at `/work/control/sandbox` that ends with `output` and
+/// `exit`, run in `workdir`, on a disk that holds nothing.
 pub fn shell_call(
     command: &str,
     workdir: &str,
@@ -244,10 +257,8 @@ pub fn shell_call(
     ];
 
     let mut adapter = agent_filetree::opencode::Adapter::default();
-    events
-        .iter()
-        .flat_map(|event| adapter.event(event))
-        .collect()
+    let records = events.iter().flat_map(|event| adapter.event(event));
+    on_empty_disk(records.collect())
 }
 
 /// A session family the backfill routes serve: a root and, optionally, one child, both in

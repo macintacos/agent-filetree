@@ -647,6 +647,36 @@ async fn manual_run_switches_to_a_newly_active_root() {
 }
 
 #[tokio::test]
+async fn a_live_shell_read_names_only_the_files_that_exist() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("here.rs"), "").unwrap();
+    let dir = project.path().to_str().unwrap();
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_in(dir));
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    let command = json!({ "input": { "command": "cat here.rs gone.rs" } });
+
+    reporter.publish(&focus_line(Some(A), Some(A), dir));
+    next_target(&mut run.out).await;
+    for (created, kind, fields) in [
+        (10, "session.tool.input.started", json!({ "name": "shell" })),
+        (11, "session.tool.called", command),
+        (12, "session.tool.success", json!({ "content": [] })),
+    ] {
+        let mut data = fields;
+        data["sessionID"] = json!(A);
+        data["id"] = json!("call_cat");
+        let location = json!({ "directory": dir });
+        let event = json!({ "created": created, "type": kind, "location": location, "data": data });
+        server.push(&event.to_string());
+    }
+
+    let activity = activity_until(&mut run.out, "call_cat").await;
+    let paths: Vec<_> = activity.iter().flat_map(|a| a.paths.clone()).collect();
+    assert_eq!(paths, vec![project.path().join("here.rs"); 2]);
+}
+
+#[tokio::test]
 async fn an_unreadable_commit_asks_for_a_git_rescan() {
     let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_for_a_and_b());
     let (_socket_dir, reporter, follow) = reporter();

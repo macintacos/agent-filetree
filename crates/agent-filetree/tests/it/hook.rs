@@ -2,17 +2,16 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::hook::{Env, Payload, Place, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
-use agent_filetree::tool_paths::{World, resolve};
 use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, RUN_CAP, Store};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::adapter::row_badge;
-use crate::support::{lines, tools_project};
+use crate::support::{lines, on_empty_disk, tools_project};
 
 const HOOKS: &str = include_str!("../../../../tests/fixtures/claude/hooks.jsonl");
 /// Bash and MCP calls recorded in `/work/tools/sandbox`, whose files `tools_project` holds.
@@ -33,14 +32,7 @@ fn map_at(payload: Value, at: u64) -> Vec<Activity> {
         started_in: &payload.cwd,
     };
 
-    resolve(
-        activities(&payload, &place, at),
-        &World {
-            entry: &|_| None,
-            clock: &Instant::now,
-            projects: &|home, _| vec![home.to_path_buf()],
-        },
-    )
+    on_empty_disk(activities(&payload, &place, at))
 }
 
 fn paths(activities: &[Activity]) -> Vec<PathBuf> {
@@ -590,7 +582,7 @@ fn recorded(project: &Path, payloads: impl IntoIterator<Item = Value>) -> Vec<Ac
 }
 
 /// The kind and phase of each record that lights something, with its paths relative to `project`.
-fn lit(project: &Path, activity: &[Activity]) -> Vec<(Kind, Phase, Vec<String>)> {
+pub(crate) fn lit(project: &Path, activity: &[Activity]) -> Vec<(Kind, Phase, Vec<String>)> {
     activity
         .iter()
         .filter(|record| !record.paths.is_empty())
@@ -605,7 +597,7 @@ fn lit(project: &Path, activity: &[Activity]) -> Vec<(Kind, Phase, Vec<String>)>
 }
 
 /// The badge `activity` leaves on `file`, a path relative to `project`.
-fn badge_in(project: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
+pub(crate) fn badge_in(project: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
     let path = project.join(file);
     let name = path.file_name().unwrap().to_str().unwrap();
 
@@ -613,7 +605,7 @@ fn badge_in(project: &Path, file: &str, activity: &[Activity]) -> Option<Badge> 
 }
 
 /// The kind of a call's record, and the paths its start and its end light.
-type Lights = (Kind, &'static [&'static str], &'static [&'static str]);
+pub(crate) type Lights = (Kind, &'static [&'static str], &'static [&'static str]);
 
 /// What each call of `tools-hooks.jsonl` lights, by the end of its id.
 const LIGHTS: [(&str, &[Lights]); 16] = [
