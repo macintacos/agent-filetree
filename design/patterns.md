@@ -113,8 +113,13 @@ row. It changes the ground and the letters, never the layout.
   seen. After that the light fades where it is when the call ends, and the name settles
   into the colour it rests in.
 - **Two calls on one row** both draw, the newer on top.
-- **A closed folder** shimmers for a call inside it. A search lights the nearest folder on
-  screen and opens none, because it names no one file.
+- **Cyan** marks a call that leaves no badge: a search, a shell command that only runs the
+  files it names, such as `sh check.sh`, a tool the companion doesn't know, or a call that
+  failed. A shell read or in-place edit takes its badge's colour, as the agent's own read
+  and edit tools do.
+- **A closed folder** shimmers for a call inside it. Only a call that reads, changes or
+  commits a file opens the folder, even when it fails. Any other call lights the nearest
+  folder on screen and opens none, because it can name many files the agent never opened.
 - **A commit of several files** starts each row a little after the row above
   (`app/cascade.rs`), so one light runs down the tree.
 - **A denied call** loses its light at once, first pass included, so a refusal never looks

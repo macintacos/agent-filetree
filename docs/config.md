@@ -265,15 +265,20 @@ kinds = ["write"]
 
 | Kind | Calls | Badges |
 | --- | --- | --- |
-| `read` | reading a file | read |
+| `read` | reading a file, with the agent's read tool or a shell command | read |
 | `write` | edits, writes and patches, and shell commands that change or commit a file | edited, created, deleted, committed, pushed |
-| `search` | searches of names or contents | none |
+| `search` | searches of names or contents with the agent's own search tools | none |
 | `shell` | shell commands that don't run `git` or `gh` | none |
 | `git` | shell commands that run `git` or `gh` | committed, pushed |
-| `other` | every other tool, such as a subagent or a to-do list | none |
+| `other` | every other tool, such as a subagent, a to-do list or an MCP tool | none |
 
-- A shell command that changes or commits a file shows under `write` once it ends, and
-  under `shell` or `git` from its start.
+- Every shell command shows under `shell` or `git`, from its start. Some show under a
+  second kind as well:
+  - One that reads a file, such as `cat`, shows under `read` from its start.
+  - One that edits a file in place, such as `sed -i`, shows under `write` from its start.
+  - Any other that changes or commits a file shows under `write` once it ends.
+- A shell search, such as `rg`, shows only under `shell` or `git`. A shell command that
+  fails leaves `read` or `write` when it ends, and shows only there too.
 - An unlisted call has no feed line, badge, ghost row or shimmer, and doesn't open folders
   or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.

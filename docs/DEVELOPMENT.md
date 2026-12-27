@@ -319,7 +319,14 @@ rules independently of the adapter's code by the jq oracle
 Regenerate it with
 `jq -n -c -f tests/oracle/opencode-backfill.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-backfill.jsonl`.
 When the mapping rules change, change the oracle and regenerate the golden from it, never
-from the adapter. `claude/activity.jsonl` is the hook mapping (lines 1–26) followed by the
+from the adapter. `claude/tools-hooks.jsonl` and `opencode/tools-events.jsonl` record the
+same commands and MCP calls on each agent: shell reads, searches and an in-place edit, a
+command that starts with `cd`, a pipeline, a search with no match, a read that fails, a
+script, and calls to two MCP tools. The OpenCode recording holds each MCP call twice, once
+through `execute` and once direct. They ran in `/work/tools/sandbox`. The tests that need
+its files on disk replace that path in the text with a temporary folder, which
+`tools_project()` in `crates/agent-filetree/tests/it/support.rs` fills with the files the
+calls name. `claude/activity.jsonl` is the hook mapping (lines 1–26) followed by the
 transcript mapping (lines 27–50) of one session, so each call appears in both halves. The
 hook half is what `agent_filetree::claude::hook` maps `hooks.jsonl` to, edited by hand
 from the spike's output to add each subagent call's `agentType`, the failed call's

@@ -301,7 +301,9 @@ The feed also marks other calls:
 | no-entry sign, red | a call that was denied | `⊘` | `!` |
 | arrow out of a box | an edit [outside the project](behaviour.md#edits-outside-the-project) | `↗` | `!` |
 
-A running call is cyan, and counts its seconds.
+A running call is cyan, and counts its seconds. A command that read files or edited them
+in place keeps its sign, in the colour of the badge it leaves: blue after `cat`, yellow
+after `sed -i`.
 
 ### At the end of a row
 

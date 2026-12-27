@@ -106,8 +106,10 @@ open every folder, and more. See [On a phone](reference.md#on-a-phone).
 
 ## Watch the agent work
 
-1. Ask the agent for something. The cursor goes to each file it reads or changes, and
-   closed folders open on the way.
+1. Ask the agent for something. The cursor goes to each file it reads or changes, with its
+   own tools or a shell command such as `cat`, and closed folders open on the way. What it
+   only searches lights up in cyan, and
+   [opens no folder](behaviour.md#following-the-agents-files).
 2. For a command, look at the bottom right corner. After two seconds it shows the command
    and how long it has run, as in `cargo nextest run · 14s`.
 3. Press <kbd>j</kbd>, or click a row. The cursor is now yours, and the tree stays put
@@ -160,14 +162,15 @@ Press it again to close it.
 </p>
 
 1. Look at the corner. A failed command shows its exit code, as in
-   `cargo test · exit 101`.
+   `cargo test · exit 101`. In OpenCode, only a command that reads, searches or edits
+   files does.
 2. Click those words. The activity opens with its cursor on that call. From the keyboard,
    press <kbd>A</kbd> to open the activity, <kbd>Ctrl-w j</kbd> to move into it, and
    <kbd>k</kbd> to reach the line. The corner doesn't mention a call that OpenCode's
    permission rules denied, so use the keys to reach that one too.
-3. Press <kbd>Space</kbd>. The call's page shows its whole command, the full reason it
-   failed, how long it took and which agent made it, then what has changed in its file
-   since the last commit.
+3. Press <kbd>Space</kbd>. The call's page shows its whole command, why it failed, how
+   long it took and which agent made it, then what has changed in its file since the last
+   commit.
 4. Press <kbd>h</kbd> to go back to the activity, and again to return to the tree.
 
 ## Talk about a file
