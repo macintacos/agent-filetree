@@ -376,19 +376,22 @@ pub fn shell_call(plain: Unresolved, subs: &[SubCommand]) -> Vec<Unresolved> {
 /// action at `plain`'s own location.
 #[must_use]
 pub fn shell_success(plain: Unresolved, subs: &[SubCommand], finish: &Finish) -> Vec<Unresolved> {
-    let edits = subs.iter().enumerate().flat_map(|(at, sub)| {
+    let edits = subs.iter().enumerate().flat_map(|(sub_index, sub)| {
         let edit = shell_records(&plain, std::slice::from_ref(sub), &[Access::Edit], None);
-        edit.into_iter().map(move |edit| (at, edit))
+        edit.into_iter().map(move |edit| (sub_index, edit))
     });
     let mut changes: Vec<(usize, Unresolved)> = proven(&plain, subs, finish).chain(edits).collect();
-    changes.sort_by_key(|&(at, _)| at);
+    changes.sort_by_key(|&(sub_index, _)| sub_index);
     let changes = changes.into_iter().map(|(_, change)| change).collect();
 
-    let prints = |sub: &SubCommand| {
+    let prints_paths = |sub: &SubCommand| {
         let names = sub.names.as_ref();
         names.is_some_and(|names| names.prints != Prints::Nothing)
     };
-    let output = subs.iter().any(prints).then(|| finish.output.join("\n"));
+    let output = subs
+        .iter()
+        .any(prints_paths)
+        .then(|| finish.output.join("\n"));
     let accesses = [Access::Read, Access::Search, Access::Run];
     let named = shell_records(&plain, subs, &accesses, output.as_deref());
 
@@ -427,9 +430,9 @@ fn proven<'a>(
     subs: &[SubCommand],
     finish: &Finish,
 ) -> impl Iterator<Item = (usize, Unresolved)> + use<'a> {
-    shell::succeeded_activities(&plain.activity, subs, finish)
+    shell::proven_activities(&plain.activity, subs, finish)
         .into_iter()
-        .map(|(at, activity)| (at, Unresolved::settled(activity, plain.home.clone())))
+        .map(|(sub_index, activity)| (sub_index, Unresolved::settled(activity, plain.home.clone())))
 }
 
 /// `changes` after `plain`, or alone when the first is a proven one at `plain`'s location: a

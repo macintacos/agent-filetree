@@ -129,7 +129,7 @@ pub struct Finish<'a> {
 /// plain Activity at its workdir: one per write or git action of `subs`, in order, with the index
 /// of its sub-command. A commit counts when it printed its SHA; anything else only when the call
 /// exited `0` and that exit proves its sub-command ran.
-pub(crate) fn succeeded_activities(
+pub(crate) fn proven_activities(
     base: &Activity,
     subs: &[SubCommand],
     finish: &Finish,
@@ -137,9 +137,11 @@ pub(crate) fn succeeded_activities(
     let effects: Vec<(usize, &Effect, bool)> = subs
         .iter()
         .enumerate()
-        .flat_map(|(at, sub)| {
+        .flat_map(|(sub_index, sub)| {
             let proven = finish.exited_cleanly && sub.proven_by_exit;
-            sub.effects.iter().map(move |effect| (at, effect, proven))
+            sub.effects
+                .iter()
+                .map(move |effect| (sub_index, effect, proven))
         })
         .collect();
 
@@ -171,7 +173,7 @@ pub(crate) fn succeeded_activities(
     let ran_in = |dir: &Option<PathBuf>| dir.as_ref().unwrap_or(&base.location).clone();
     effects
         .into_iter()
-        .filter_map(|(at, effect, proven)| {
+        .filter_map(|(sub_index, effect, proven)| {
             let activity = match effect {
                 Effect::Git {
                     action: GitAction::Commit,
@@ -200,7 +202,7 @@ pub(crate) fn succeeded_activities(
                 }),
             };
 
-            activity.map(|activity| (at, activity))
+            activity.map(|activity| (sub_index, activity))
         })
         .collect()
 }
@@ -644,7 +646,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     }
 
     let piped = segment.before == Some(Join::Pipe) || segment.join == Join::Pipe;
-    let next = if program.text == "cd" && !piped {
+    let next_dir = if program.text == "cd" && !piped {
         cd_target(args, dir)
     } else if changes_folder(program, args) {
         None
@@ -652,7 +654,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
         dir.map(Path::to_path_buf)
     };
 
-    (sub, next)
+    (sub, next_dir)
 }
 
 /// Whether `program`'s text says which program runs.

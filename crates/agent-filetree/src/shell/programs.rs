@@ -292,10 +292,10 @@ impl ByDefault {
 
 /// `word` as a path to search, which for a glob is the folder its matches lie under.
 fn searched(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
-    let Form::Glob(at) = word.form else {
+    let Form::Glob(glob_start) = word.form else {
         return resolve(dir, word);
     };
-    let folder = word.text[..at]
+    let folder = word.text[..glob_start]
         .rfind('/')
         .map_or(".", |slash| &word.text[..=slash]);
 
@@ -628,7 +628,7 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    fn split(args: &'a [Word], values: &ValueOptions) -> Self {
+    fn split(args: &'a [Word], value_options: &ValueOptions) -> Self {
         let mut parsed = Self::default();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -639,15 +639,15 @@ impl<'a> Parsed<'a> {
                 }
                 None | Some("") => {
                     parsed.operands.push(arg);
-                    if values.end_at_operand {
+                    if value_options.end_at_operand {
                         parsed.operands.extend(args);
                         break;
                     }
                     false
                 }
                 Some(option) => match option.strip_prefix('-') {
-                    Some(long) => parsed.long(long, values),
-                    None => parsed.cluster(option, values),
+                    Some(long) => parsed.long(long, value_options),
+                    None => parsed.cluster(option, value_options),
                 },
             };
             if takes_next {
@@ -659,26 +659,26 @@ impl<'a> Parsed<'a> {
     }
 
     /// Records `--{option}`, and says whether its value is the next word.
-    fn long(&mut self, option: &'a str, values: &ValueOptions) -> bool {
+    fn long(&mut self, option: &'a str, value_options: &ValueOptions) -> bool {
         let (name, attached) = match option.split_once('=') {
             Some((name, _)) => (name, true),
             None => (option, false),
         };
         self.options.push(name);
 
-        !attached && values.long.contains(&name)
+        !attached && value_options.long.contains(&name)
     }
 
     /// Records each option of `-{letters}`, and says whether the last one's value is the next
     /// word. Letters after one that takes a value are that value.
-    fn cluster(&mut self, letters: &'a str, values: &ValueOptions) -> bool {
+    fn cluster(&mut self, letters: &'a str, value_options: &ValueOptions) -> bool {
         for (at, letter) in letters.char_indices() {
             let end = at + letter.len_utf8();
             self.options.push(&letters[at..end]);
-            if values.short.contains(letter) {
+            if value_options.short.contains(letter) {
                 return end == letters.len();
             }
-            if values.attached.contains(letter) {
+            if value_options.attached.contains(letter) {
                 return false;
             }
         }
