@@ -64,7 +64,7 @@ struct Swipe {
 
 impl Swipe {
     /// Whether a turn at `at` comes from the finger that made this swipe, still down, or from its
-    /// flick: right after the last one, or from under the same fingertip.
+    /// flick.
     fn goes_on(&self, at: Position, now: SystemTime) -> bool {
         let gap = now.duration_since(self.when).unwrap_or_default();
         let is_under_fingertip = self.last.x.abs_diff(at.x) <= FINGERTIP.horizontal
@@ -417,8 +417,8 @@ pub(crate) mod tests {
     }
 
     /// Swipes a thumb from `from` to the row `to`, as Rex's iPhone app reports it: one turn of the
-    /// wheel for each row it crosses, up as the thumb goes down. All come at the fixture's
-    /// now, so a second call goes on with the first swipe: use `swipe_after` for another.
+    /// wheel for each row it crosses, up as the thumb goes down. All come at the fixture's now, so
+    /// a second call goes on with the first swipe: use `swipe_after` for another.
     pub(crate) fn swipe(app: &mut App, from: (u16, u16), to: u16) {
         swipe_after(app, from, to, 0);
     }
