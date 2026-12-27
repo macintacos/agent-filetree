@@ -1,6 +1,6 @@
 //! Reads an agent's shell command line into sub-commands, with the git actions and writes each
-//! is known to perform and the files and folders it names, and builds the Activities a succeeded call produced. It never guesses:
-//! whatever it cannot follow yields no path.
+//! is known to perform and the files and folders it names, and builds the Activities a succeeded
+//! call produced. It never guesses: whatever it cannot follow yields no path.
 
 use std::path::{Component, Path, PathBuf};
 use std::{iter::Peekable, mem, str::CharIndices};
@@ -22,8 +22,8 @@ pub struct SubCommand {
     pub proven_by_exit: bool,
     /// What it is known to do, in order; empty when nothing can be determined.
     pub effects: Vec<Effect>,
-    /// What it names; `None` when it may never have run, could not be read, or only does what
-    /// `effects` says.
+    /// What it names; `None` when it may never have run, could not be read, only does what
+    /// `effects` says, or only changes folder.
     pub names: Option<Names>,
 }
 
@@ -83,16 +83,27 @@ pub fn parse(command: &str, workdir: &Path) -> Vec<SubCommand> {
     let proven = proven_by_exit(&segments);
     let mut dir = Some(normalize(workdir));
     let mut subs = Vec::new();
-    for (segment, proven_by_exit) in segments.iter().zip(proven) {
+    for (i, (segment, proven_by_exit)) in segments.iter().zip(proven).enumerate() {
         let (sub, next) = classify(segment, dir.as_deref());
         subs.push(SubCommand {
             proven_by_exit,
+            names: sub.names.filter(|_| !is_or_fallback(&segments, i)),
             ..sub
         });
         dir = next;
     }
 
     subs
+}
+
+/// Whether `command` holds a program that may leave the shell in another folder, or a part that
+/// can't be read.
+pub(crate) fn may_change_folder(command: &str) -> bool {
+    split(command).iter().any(|segment| {
+        segment.stopped
+            || program(&segment.words)
+                .is_some_and(|(program, args)| !is_known(program) || changes_folder(program, args))
+    })
 }
 
 /// The SHA `git commit` printed on `line`, if it is the commit's summary line.
@@ -114,28 +125,27 @@ pub struct Finish<'a> {
     pub output: Vec<&'a str>,
 }
 
-/// The Activities a succeeded shell call is known to have produced, each built from `base`, its
-/// plain Activity at its workdir: one per write or git action of `subs`, in order, after `base`
-/// unless the first of those sits at `base.location`. So the first Activity always sits where the
-/// call ended, and the workdir is always rescanned. A commit counts when it printed its SHA;
-/// anything else only when the call exited `0` and that exit proves its sub-command ran.
-#[must_use]
-pub fn succeeded_activities(
-    base: Activity,
-    subs: Vec<SubCommand>,
+/// The Activities a finished shell call is known to have produced, each built from `base`, its
+/// plain Activity at its workdir: one per write or git action of `subs`, in order, with the index
+/// of its sub-command. A commit counts when it printed its SHA; anything else only when the call
+/// exited `0` and that exit proves its sub-command ran.
+pub(crate) fn succeeded_activities(
+    base: &Activity,
+    subs: &[SubCommand],
     finish: &Finish,
-) -> Vec<Activity> {
-    let effects: Vec<(Effect, bool)> = subs
-        .into_iter()
-        .flat_map(|sub| {
+) -> Vec<(usize, Activity)> {
+    let effects: Vec<(usize, &Effect, bool)> = subs
+        .iter()
+        .enumerate()
+        .flat_map(|(at, sub)| {
             let proven = finish.exited_cleanly && sub.proven_by_exit;
-            sub.effects.into_iter().map(move |effect| (effect, proven))
+            sub.effects.iter().map(move |effect| (at, effect, proven))
         })
         .collect();
 
     let commit_count = effects
         .iter()
-        .filter(|(effect, _)| {
+        .filter(|(_, effect, _)| {
             matches!(
                 effect,
                 Effect::Git {
@@ -158,46 +168,41 @@ pub fn succeeded_activities(
     // Pairing in order is only safe when every commit printed exactly one SHA.
     let mut shas = (shas.len() == commit_count).then(|| shas.into_iter());
 
-    let workdir = base.location.clone();
-    let produced: Vec<Activity> = effects
+    let ran_in = |dir: &Option<PathBuf>| dir.as_ref().unwrap_or(&base.location).clone();
+    effects
         .into_iter()
-        .filter_map(|(effect, proven)| match effect {
-            Effect::Git {
-                action: GitAction::Commit,
-                dir,
-            } => {
-                let sha = shas.as_mut().and_then(Iterator::next);
-                (sha.is_some() || proven).then(|| Activity {
+        .filter_map(|(at, effect, proven)| {
+            let activity = match effect {
+                Effect::Git {
+                    action: GitAction::Commit,
+                    dir,
+                } => {
+                    let sha = shas.as_mut().and_then(Iterator::next);
+                    (sha.is_some() || proven).then(|| Activity {
+                        kind: Kind::Git,
+                        git_action: Some(GitAction::Commit),
+                        commit: sha.filter(|_| dir.is_some()).map(str::to_owned),
+                        location: ran_in(dir),
+                        ..base.clone()
+                    })
+                }
+                Effect::Git { action, dir } => proven.then(|| Activity {
                     kind: Kind::Git,
-                    git_action: Some(GitAction::Commit),
-                    commit: sha.filter(|_| dir.is_some()).map(str::to_owned),
-                    location: dir.unwrap_or_else(|| workdir.clone()),
+                    git_action: Some(*action),
+                    location: ran_in(dir),
                     ..base.clone()
-                })
-            }
-            Effect::Git { action, dir } => proven.then(|| Activity {
-                kind: Kind::Git,
-                git_action: Some(action),
-                location: dir.unwrap_or_else(|| workdir.clone()),
-                ..base.clone()
-            }),
-            Effect::Write { paths, kind } => proven.then(|| Activity {
-                kind: Kind::Write,
-                write_kind: kind,
-                paths,
-                ..base.clone()
-            }),
-        })
-        .collect();
+                }),
+                Effect::Write { paths, kind } => proven.then(|| Activity {
+                    kind: Kind::Write,
+                    write_kind: *kind,
+                    paths: paths.clone(),
+                    ..base.clone()
+                }),
+            };
 
-    if produced
-        .first()
-        .is_some_and(|first| first.location == workdir)
-    {
-        produced
-    } else {
-        std::iter::once(base).chain(produced).collect()
-    }
+            activity.map(|activity| (at, activity))
+        })
+        .collect()
 }
 
 /// For each segment, whether a zero exit of the whole line proves it succeeded. Without
@@ -212,18 +217,21 @@ fn proven_by_exit(segments: &[Segment]) -> Vec<bool> {
 
     (0..n)
         .map(|i| {
-            let mut pipeline_start = i;
-            while pipeline_start > 0 && join(pipeline_start - 1) == Some(Join::Pipe) {
-                pipeline_start -= 1;
-            }
             let nothing_after_masks_exit =
                 (i..n).all(|j| !matches!(join(j), Some(Join::List | Join::Or)));
-            let not_an_or_fallback =
-                pipeline_start == 0 || join(pipeline_start - 1) != Some(Join::Or);
 
-            join(i) != Some(Join::Pipe) && nothing_after_masks_exit && not_an_or_fallback
+            join(i) != Some(Join::Pipe) && nothing_after_masks_exit && !is_or_fallback(segments, i)
         })
         .collect()
+}
+
+/// Whether the pipeline that holds `segments[i]` follows `||`, so it may never have run.
+fn is_or_fallback(segments: &[Segment], i: usize) -> bool {
+    let pipeline_start = segments[..=i]
+        .iter()
+        .rfind(|segment| segment.before != Some(Join::Pipe));
+
+    pipeline_start.is_some_and(|segment| segment.before == Some(Join::Or))
 }
 
 /// `path` with `.` and `..` folded lexically, as the shell's own `cd` folds them.
@@ -607,8 +615,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     let Some((program, args)) = program(&segment.words) else {
         return (sub, dir.map(Path::to_path_buf));
     };
-    // A lone `[` or `[[` is the test command, not a glob.
-    if program.form != Form::Literal && !matches!(program.text.as_str(), "[" | "[[") {
+    if !is_known(program) {
         return (sub, None);
     }
 
@@ -633,27 +640,36 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
                     kind: None,
                 }),
         );
-    }
-    // After `||` it may never have run.
-    if !segment.stopped && segment.before != Some(Join::Or) {
         sub.names = names(segment, program, args, dir);
     }
 
     let piped = segment.before == Some(Join::Pipe) || segment.join == Join::Pipe;
-    let next = match program.text.as_str() {
-        "cd" if !piped => cd_target(args, dir),
-        "cd" | "pushd" | "popd" | "source" | "." | "eval" | "exec" => None,
-        "builtin" | "command"
-            if args
-                .first()
-                .is_some_and(|arg| matches!(arg.text.as_str(), "cd" | "pushd" | "popd")) =>
-        {
-            None
-        }
-        _ => dir.map(Path::to_path_buf),
+    let next = if program.text == "cd" && !piped {
+        cd_target(args, dir)
+    } else if changes_folder(program, args) {
+        None
+    } else {
+        dir.map(Path::to_path_buf)
     };
 
     (sub, next)
+}
+
+/// Whether `program`'s text says which program runs.
+fn is_known(program: &Word) -> bool {
+    // A lone `[` or `[[` is the test command, not a glob.
+    program.form == Form::Literal || matches!(program.text.as_str(), "[" | "[[")
+}
+
+/// Whether running `program` can leave the shell in another folder.
+fn changes_folder(program: &Word, args: &[Word]) -> bool {
+    match program.text.as_str() {
+        "cd" | "pushd" | "popd" | "source" | "." | "eval" | "exec" => true,
+        "builtin" | "command" => args
+            .first()
+            .is_some_and(|arg| matches!(arg.text.as_str(), "cd" | "pushd" | "popd")),
+        _ => false,
+    }
 }
 
 /// What `program` names when `segment` runs it in `dir`, its input redirects included.
@@ -716,15 +732,14 @@ fn join_text(dir: Option<&Path>, text: &str) -> Option<PathBuf> {
 struct GitCall<'a> {
     subcommand: &'a str,
     args: &'a [Word],
-    /// The folder it runs in, after each `-C`.
+    /// The folder it runs in, after each `-C`; `None` also after an unknown option, which may
+    /// name another repository.
     dir: Option<PathBuf>,
-    /// An unknown option was given, which may name another repository.
-    unknown_option: bool,
 }
 
 fn git_call<'a>(args: &'a [Word], dir: Option<&Path>) -> Option<GitCall<'a>> {
     let mut dir = dir.map(Path::to_path_buf);
-    let mut unknown_option = false;
+    let mut has_unknown_option = false;
     let mut args = args.iter();
     let subcommand = loop {
         let arg = args.next()?;
@@ -733,8 +748,8 @@ fn git_call<'a>(args: &'a [Word], dir: Option<&Path>) -> Option<GitCall<'a>> {
             "-c" => {
                 args.next()?;
             }
-            "--no-pager" | "-P" => {}
-            option if option.starts_with('-') => unknown_option = true,
+            "--no-pager" | "-P" | "--no-optional-locks" => {}
+            option if option.starts_with('-') => has_unknown_option = true,
             subcommand => break subcommand,
         }
     };
@@ -742,8 +757,8 @@ fn git_call<'a>(args: &'a [Word], dir: Option<&Path>) -> Option<GitCall<'a>> {
     Some(GitCall {
         subcommand,
         args: args.as_slice(),
-        dir,
-        unknown_option,
+        // No `-C` can bring back a repository an unknown option replaced.
+        dir: dir.filter(|_| !has_unknown_option),
     })
 }
 
@@ -762,8 +777,7 @@ fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Optio
         _ => return None,
     };
 
-    // No `-C` can bring back a repository an unknown option replaced.
-    Some((action, git.dir.filter(|_| !git.unknown_option)))
+    Some((action, git.dir))
 }
 
 fn gh_subcommand(args: &[Word]) -> Option<GitAction> {
@@ -874,80 +888,5 @@ fn transfers(
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default(),
         _ => Vec::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use agent_filetree_core::{Agent, Phase};
-
-    use super::*;
-
-    const WORKDIR: &str = "/work/repo";
-
-    fn succeeded_shell() -> Activity {
-        Activity {
-            agent: Agent::ClaudeCode,
-            session_id: "s1".into(),
-            root_session_id: "s1".into(),
-            parent_session_id: None,
-            agent_id: None,
-            agent_type: None,
-            call_id: "1".into(),
-            tool: "Bash".into(),
-            kind: Kind::Shell,
-            write_kind: None,
-            git_action: None,
-            commit: None,
-            paths: Vec::new(),
-            location: WORKDIR.into(),
-            commands: Vec::new(),
-            phase: Phase::Succeeded,
-            reason: None,
-            error: None,
-            truncated: None,
-            at: 0,
-        }
-    }
-
-    #[test]
-    fn the_first_activity_sits_where_the_call_ended() {
-        let finish = Finish {
-            exited_cleanly: true,
-            output: Vec::new(),
-        };
-
-        for (command, expected) in [
-            (
-                "git -C /work/other push && git push",
-                vec![
-                    (Kind::Shell, WORKDIR),
-                    (Kind::Git, "/work/other"),
-                    (Kind::Git, WORKDIR),
-                ],
-            ),
-            (
-                "git -C /work/other push && touch notes.md",
-                vec![
-                    (Kind::Shell, WORKDIR),
-                    (Kind::Git, "/work/other"),
-                    (Kind::Write, WORKDIR),
-                ],
-            ),
-            (
-                "git push && git -C /work/other push",
-                vec![(Kind::Git, WORKDIR), (Kind::Git, "/work/other")],
-            ),
-        ] {
-            let subs = parse(command, Path::new(WORKDIR));
-
-            let activities = succeeded_activities(succeeded_shell(), subs, &finish);
-
-            let produced: Vec<_> = activities
-                .iter()
-                .map(|activity| (activity.kind, activity.location.to_str().unwrap()))
-                .collect();
-            assert_eq!(produced, expected, "{command}");
-        }
     }
 }

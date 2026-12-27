@@ -376,8 +376,9 @@ impl App {
         })
     }
 
-    /// Reveals each file touched until `FOLLOW_FOR` after its call ends and not yet revealed for
-    /// that touch, keeping the cursor on its node. A search names no one file, so it reveals none.
+    /// Reveals each file read, changed or committed until `FOLLOW_FOR` after its call ends and not
+    /// yet revealed for that touch, keeping the cursor on its node. Other calls reveal none, by
+    /// [`Touch::reveals`].
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
         let revealed = std::mem::take(&mut self.shimmer.revealed);
         let is_revealed = |(path, at): &(PathBuf, u64)| revealed.get(path) == Some(at);

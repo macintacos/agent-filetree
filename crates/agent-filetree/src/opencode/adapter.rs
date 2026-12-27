@@ -1,24 +1,26 @@
-//! Maps `OpenCode`'s event stream to [`Activity`].
+//! Maps `OpenCode`'s event stream to [`Unresolved`] records.
 //!
 //! A call joins its events on `data.id` and starts at `session.tool.called`, once its input is
 //! known. A session first seen mid-stream is its own root until a [`Backfill`](super::Backfill)
 //! seeds its `session.created`. Unknown tool ids map to `other`, with the paths their input and
 //! output may name, and unmapped event types to nothing, each logged once. A `patch` success
 //! gives one write per file, with moves read from the patch text. A `shell` success gives one
-//! record per write or git action it can determine, and every `shell` phase one per kind of
-//! access to the paths the command names. A `grep` or `glob` start names the folder it searches,
-//! else the session's directory.
+//! record per write, in-place edit or git action it can determine, and every `shell` phase one per
+//! kind of access to the paths the command names. A `grep` or `glob` start names the folder it
+//! searches, else the session's directory.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
+use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
 use serde_json::Value;
 
 use crate::shell::{self, Access, Finish, SubCommand};
-use crate::tool_paths::{Unresolved, capped, shell_records, unknown_tool};
+use crate::tool_paths::{
+    Unresolved, capped, shell_call, shell_failure, shell_success, unknown_tool,
+};
 
-/// Joins `OpenCode`'s tool events into [`Activity`] and ties each session to its root.
+/// Joins `OpenCode`'s tool events into [`Unresolved`] records and ties each session to its root.
 ///
 /// Feed it every [`Update::Event`](super::Update::Event) in order, and call [`Adapter::connected`]
 /// on each [`ConnectionState::Connected`](crate::follow::ConnectionState::Connected). It does no
@@ -319,8 +321,7 @@ impl<'a> CallEvent<'a> {
             return vec![unknown_tool(plain, &[&self.call.input])];
         }
 
-        let named = shell_records(&plain, &self.subs, None);
-        std::iter::once(plain).chain(named).collect()
+        shell_call(plain, &self.subs)
     }
 
     fn activity(&self, phase: Phase, paths: Vec<PathBuf>) -> Activity {
@@ -522,29 +523,21 @@ fn shell_ended(event: &CallEvent, data: &Value) -> Vec<Unresolved> {
         exited_cleanly: exit == Some(0),
         output: output_lines(data).collect(),
     };
-    let plain = event.settled(event.activity(Phase::Succeeded, Vec::new()));
-    let proven = shell::succeeded_activities(plain.activity.clone(), event.subs.clone(), &finish)
-        .into_iter()
-        .map(|activity| event.settled(activity));
 
     if let Some(exit) = exit.filter(|&exit| is_file_failure(&event.subs, exit)) {
         let failed = Activity {
             error: Some(format!("Exit code {exit}")),
             ..event.activity(Phase::Failed, Vec::new())
         };
-
-        return proven
-            .filter(|record| record.activity.git_action == Some(GitAction::Commit))
-            .chain(event.without_output(failed))
-            .collect();
+        return shell_failure(event.settled(failed), &event.subs, &finish);
     }
 
-    let named = shell_records(&plain, &event.subs, Some(&finish.output.join("\n")));
-    proven.chain(named).collect()
+    let plain = event.settled(event.activity(Phase::Succeeded, Vec::new()));
+    shell_success(plain, &event.subs, &finish)
 }
 
-/// Whether `exit` means that a command reading, editing or searching a file or folder it names
-/// failed. Exit 1 from a search can mean only that it found nothing.
+/// Whether a line that exited `exit` shows as failed: some command in it reads, edits or searches
+/// a path, and exit 1 isn't a search's or a comparison's answer.
 fn is_file_failure(subs: &[SubCommand], exit: i64) -> bool {
     let names = || subs.iter().filter_map(|sub| sub.names.as_ref());
     let touches_files = names().any(|names| names.access != Access::Run && !names.paths.is_empty());

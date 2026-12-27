@@ -72,8 +72,8 @@ impl FeedFilter<'_> {
     }
 }
 
-/// Whether a call is an edit tool's. A shell call's proven write is a `Kind::Write` too, told
-/// apart by its commands.
+/// Whether a call is an edit tool's. A shell call's write is a `Kind::Write` too, told apart by
+/// its commands.
 fn is_edit(kind: Kind, commands: &[String]) -> bool {
     kind == Kind::Write && commands.is_empty()
 }

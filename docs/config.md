@@ -278,7 +278,8 @@ kinds = ["write"]
   - One that edits a file in place, such as `sed -i`, shows under `write` from its start.
   - Any other that changes or commits a file shows under `write` once it ends.
 - A shell search, such as `rg`, shows only under `shell` or `git`. A shell command that
-  fails leaves `read` or `write` when it ends, and shows only there too.
+  fails shows under `read` or `write` only while it runs, and then only under `shell` or
+  `git`.
 - An unlisted call has no feed line, badge, ghost row or shimmer, and doesn't open folders
   or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.

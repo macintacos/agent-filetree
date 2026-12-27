@@ -19,11 +19,11 @@ folder. It changes root when you switch sessions, and when the agent moves to
 
 The cursor starts on the file the agent is working on, or the last one it touched, and
 goes to each file it reads, changes or commits, opening the folders above it. A shell
-command that reads a file or edits it in place, such as `cat` or `sed -i`, counts. It goes
-to a file the agent creates as soon as the file has a row, usually a quarter of a second
-later. A search, a command that runs some other program, such as `sh check.sh`, or a tool
-the companion doesn't know moves nothing and opens nothing, because one call can name many
-files the agent never opened.
+command that reads a file or edits it in place, such as `cat` or `sed -i`, counts. The
+cursor goes to a file the agent creates as soon as the file has a row, usually a quarter
+of a second later. A search, a command that runs some other program, such as
+`sh check.sh`, or a tool the companion doesn't know moves nothing and opens nothing,
+because one call can name many files the agent never opened.
 
 When the tree jumps to a file, for the agent or for you, its folder's row shows too,
 whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit
@@ -215,8 +215,8 @@ those exist:
 
 - **A command that reads files**, such as `cat`, `sed -n` or `jq`, lights them as the
   agent's read tool does, and leaves the read badge.
-- **A command that edits files in place**, `sed -i` or `perl -i`, lights them as the
-  agent's edit tool does, and leaves the edited badge.
+- **A command that edits files in place**, `sed -i`, `perl -i` or `yq -i`, lights them as
+  the agent's edit tool does, and leaves the edited badge.
 - **A command that searches**, such as `rg`, `grep` or `find`, lights what it looks
   through, then the files its output lists. `ls` and `tree` light only the folder they
   list.
@@ -227,11 +227,12 @@ those exist:
 - **A tool the companion doesn't know**, such as one from an MCP server, lights in cyan
   the files and folders its input names, then those its output names.
 
-Starting a subagent or reading its report, writing a to-do list, and reading a background
-command's output light nothing, because their text names files the agent isn't touching.
+Starting a subagent or reading its report, messaging another agent, writing a to-do list,
+reading a background command's output, asking you a question, and presenting a plan light
+nothing, because their text names files the agent isn't touching.
 
 The companion reads a command without running it, so it misses a file named through a
-variable or a wildcard, and any command right after `||`, which may never have run. It
+variable or a wildcard, and the whole pipeline after `||`, which may never have run. It
 stops reading at `$(…)`, a heredoc, a subshell, a loop or an `if`, but the commands before
 that point still count.
 

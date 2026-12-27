@@ -1151,7 +1151,8 @@ pub fn cascade_step(rows: usize) -> Duration {
 }
 
 /// The colour a call shimmers in: its badge's colour, and [`WORKING`] for a call that leaves
-/// none, such as a search, a shell command, or an edit that failed or was denied.
+/// none, such as a search, a shell command that only runs the files it names, or an edit that
+/// failed or was denied.
 #[must_use]
 pub fn call_color(badge: Option<Badge>) -> Color {
     badge.map_or(WORKING, badge_color)

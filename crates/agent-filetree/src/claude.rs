@@ -102,8 +102,7 @@ pub fn append(dir: &Path, session: &SessionId, lines: &[SessionLine]) -> io::Res
 
 /// The folder `call_id` started in, from the newest start record the session's file in `dir` holds
 /// for it; `None` when the file or the record is missing.
-#[must_use]
-pub fn started_in(dir: &Path, session: &SessionId, call_id: &str) -> Option<PathBuf> {
+pub(crate) fn started_in(dir: &Path, session: &SessionId, call_id: &str) -> Option<PathBuf> {
     // shortcut: loads the whole file, though the record is near its end; read it backwards in
     // pieces if session files grow past tens of megabytes.
     let written = fs::read(session_file(dir, session)).ok()?;

@@ -20,6 +20,7 @@ mod search;
 mod setup;
 mod shell;
 mod support;
+mod tool_paths;
 mod tree;
 mod version;
 mod watch;

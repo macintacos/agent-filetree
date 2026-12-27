@@ -430,9 +430,10 @@ fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
     for envelope in &session_envelopes {
         adapter.event(envelope);
     }
+    // By value, so each envelope's output is freed once the record that copies it is made.
     let records = tool_envelopes
-        .iter()
-        .flat_map(|envelope| adapter.event(envelope))
+        .into_iter()
+        .flat_map(|envelope| adapter.event(&envelope))
         .collect();
 
     Backfill {

@@ -181,8 +181,8 @@ pub struct Touch {
     pub call_id: String,
     /// The badge the call leaves on the row, by the rule the badges fold with: what it would
     /// leave while it runs, and `None` once it fails, is denied, or is still running when its
-    /// turn ends, or for a call that badges nothing, such as a search, a shell, or a push,
-    /// switch, checkout or PR call.
+    /// turn ends, or for a call that badges nothing, such as a search, a shell command that only
+    /// runs the files it names, or a push, switch, checkout or PR call.
     pub badge: Option<Badge>,
     /// Whether the call read, changed or committed the file, even if it failed, so a closed
     /// folder opens to show it.

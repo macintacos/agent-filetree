@@ -1,8 +1,8 @@
-//! Maps one Claude Code hook payload to Activity through each event module's handlers, and
-//! appends the Activity, the turn end a `Stop` or `UserPromptSubmit` marks, and the files a
-//! prompt or the lines a final message names to the session's file as session lines. `turn` and
-//! `text` are the event modules outside the `MODULES` table, because a turn end, a prompt and a
-//! reply are not Activity.
+//! Maps one Claude Code hook payload to records through each event module's handlers, looks up
+//! the paths they name, and appends the resulting Activity, the turn end a `Stop` or
+//! `UserPromptSubmit` marks, and the files a prompt or the lines a final message names to the
+//! session's file as session lines. `turn` and `text` are the event modules outside the `MODULES`
+//! table, because a turn end, a prompt and a reply are not Activity.
 
 mod text;
 mod tool;
@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::{Opened, SessionId};
 use crate::mentions::Unlogged;
+use crate::shell;
 use crate::tool_paths::{Unresolved, resolve_on_disk};
 
 /// The fields of a Claude Code hook payload the handlers read; the rest are ignored.
@@ -97,15 +98,17 @@ pub fn activities(payload: &Payload, place: &Place, at: u64) -> Vec<Unresolved> 
 #[derive(Debug, Clone, Copy)]
 pub struct Env<'a> {
     pub state_home: Option<&'a Path>,
-    /// `$CLAUDE_PROJECT_DIR`, absolute: the session's home, where a prompt's or a reply's
-    /// relative paths are looked up after `cwd`.
+    /// `$CLAUDE_PROJECT_DIR`, absolute: the session's home, which decides the project a call's
+    /// found paths must lie in, and where a prompt's or a reply's relative paths are looked up
+    /// after `cwd`.
     pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
 }
 
 /// Parses `input` as a hook payload and appends its Activity (then the turn end a `Stop` or
 /// `UserPromptSubmit` marks, then the files a prompt or the lines a final message names) to its
-/// session's file under `env.state_home`, pruning stale files on creating one.
+/// session's file under `env.state_home`, pruning stale files on creating one. Looks up the paths
+/// the call names on disk first, and may read the session's file for the folder it started in.
 ///
 /// # Errors
 ///
@@ -136,7 +139,7 @@ fn recorded_start(payload: &Payload, env: &Env) -> Option<PathBuf> {
     let has_ended = payload.hook_event_name != "PreToolUse";
     let is_bash = payload.tool_name.as_deref() == Some("Bash");
     let command = payload.tool_input["command"].as_str()?;
-    if !(has_ended && is_bash && command.contains("cd")) {
+    if !(has_ended && is_bash && shell::may_change_folder(command)) {
         return None;
     }
 

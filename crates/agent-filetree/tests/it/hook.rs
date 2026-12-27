@@ -6,12 +6,15 @@ use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::hook::{Env, Payload, Place, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
-use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, RUN_CAP, Store};
+use agent_filetree::tool_paths::{Unresolved, resolve_on_disk};
+use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, RUN_CAP, WriteKind};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::adapter::row_badge;
-use crate::support::{lines, on_empty_disk, tools_project};
+use crate::support::{
+    COMMIT_OUTPUT, EDIT_AND_COMMIT, Lights, badge_in, committed_feed_badge, expected_lights, lines,
+    lit, on_empty_disk, past_the_time_limit, row_badge, running, tools_project,
+};
 
 const HOOKS: &str = include_str!("../../../../tests/fixtures/claude/hooks.jsonl");
 /// Bash and MCP calls recorded in `/work/tools/sandbox`, whose files `tools_project` holds.
@@ -26,13 +29,18 @@ fn map(payload: Value) -> Vec<Activity> {
 
 /// The Activity `payload` maps to on a disk that holds nothing.
 fn map_at(payload: Value, at: u64) -> Vec<Activity> {
+    on_empty_disk(records(payload, at))
+}
+
+/// The records `payload` maps to in a session that works in its `cwd`.
+fn records(payload: Value, at: u64) -> Vec<Unresolved> {
     let payload: Payload = serde_json::from_value(payload).unwrap();
     let place = Place {
         home: &payload.cwd,
         started_in: &payload.cwd,
     };
 
-    on_empty_disk(activities(&payload, &place, at))
+    activities(&payload, &place, at)
 }
 
 fn paths(activities: &[Activity]) -> Vec<PathBuf> {
@@ -237,6 +245,35 @@ fn maps_a_bash_commit_to_its_printed_sha() {
     assert_eq!(mapped.len(), 1);
     assert_eq!(mapped[0].git_action, Some(GitAction::Commit));
     assert_eq!(mapped[0].commit.as_deref(), Some("abc1234"));
+}
+
+#[test]
+fn a_bash_call_that_deletes_and_moves_files_gives_one_write_for_each() {
+    let mapped = map(post(
+        "Bash",
+        json!({ "command": "rm old.txt && mv -T a.txt docs/a.txt" }),
+        json!({ "stdout": "", "interrupted": false }),
+    ));
+
+    let writes: Vec<_> = mapped
+        .iter()
+        .map(|record| (record.kind, record.write_kind, record.paths.clone()))
+        .collect();
+    assert_eq!(
+        writes,
+        [
+            (
+                Kind::Write,
+                Some(WriteKind::Deleted),
+                vec![PathBuf::from("/work/old.txt")]
+            ),
+            (
+                Kind::Write,
+                Some(WriteKind::Moved),
+                vec!["/work/a.txt".into(), "/work/docs/a.txt".into()]
+            ),
+        ]
+    );
 }
 
 fn assert_only_the_plain_succeeded_activity(mapped: &[Activity]) {
@@ -581,32 +618,6 @@ fn recorded(project: &Path, payloads: impl IntoIterator<Item = Value>) -> Vec<Ac
     activities_in(&hooked(project, &payloads))
 }
 
-/// The kind and phase of each record that lights something, with its paths relative to `project`.
-pub(crate) fn lit(project: &Path, activity: &[Activity]) -> Vec<(Kind, Phase, Vec<String>)> {
-    activity
-        .iter()
-        .filter(|record| !record.paths.is_empty())
-        .map(|record| {
-            let paths = record.paths.iter().map(|path| {
-                let path = path.strip_prefix(project).unwrap_or(path);
-                path.to_str().unwrap().to_owned()
-            });
-            (record.kind, record.phase, paths.collect())
-        })
-        .collect()
-}
-
-/// The badge `activity` leaves on `file`, a path relative to `project`.
-pub(crate) fn badge_in(project: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
-    let path = project.join(file);
-    let name = path.file_name().unwrap().to_str().unwrap();
-
-    row_badge(path.parent().unwrap(), name, activity)
-}
-
-/// The kind of a call's record, and the paths its start and its end light.
-pub(crate) type Lights = (Kind, &'static [&'static str], &'static [&'static str]);
-
 /// What each call of `tools-hooks.jsonl` lights, by the end of its id.
 const LIGHTS: [(&str, &[Lights]); 16] = [
     ("01", &[(Kind::Read, &["src/app.rs"], &["src/app.rs"])]),
@@ -683,18 +694,7 @@ fn claude_calls_light_what_they_name() {
     };
 
     for (call, lights) in LIGHTS {
-        let owned = |paths: &[&str]| paths.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let starts = lights
-            .iter()
-            .map(|(kind, start, _)| (*kind, Phase::Started, owned(start)));
-        let ends = lights
-            .iter()
-            .map(|(kind, _, end)| (*kind, Phase::Succeeded, owned(end)));
-        let expected: Vec<_> = starts
-            .chain(ends)
-            .filter(|(_, _, paths)| !paths.is_empty())
-            .collect();
-
+        let expected = expected_lights(lights);
         assert_eq!(lit(&project, &of_call(call)), expected, "call {call}");
     }
 
@@ -736,19 +736,9 @@ fn claude_rows_stop_shimmering() {
     let project = fs::canonicalize(temp.path()).unwrap();
     let payloads = recorded_tools(&project);
     let last = payloads.last().unwrap().0;
-    let running = |payloads: &[(u64, Value)], now: u64| -> Vec<PathBuf> {
-        let mut store = Store::default();
-        for activity in activities_in(&hooked(&project, payloads)) {
-            store.apply(&activity);
-        }
-        let touches = &store.family("tools-session").unwrap().touches;
-        assert!(!touches.is_empty());
-
-        touches
-            .iter()
-            .filter(|(_, touches)| touches.iter().any(|touch| touch.is_running(now)))
-            .map(|(path, _)| path.clone())
-            .collect()
+    let running = |payloads: &[(u64, Value)], now: u64| {
+        let activity = activities_in(&hooked(&project, payloads));
+        running("tools-session", &activity, now)
     };
 
     let calls: Vec<_> = payloads
@@ -846,6 +836,92 @@ fn an_ended_command_that_changes_folder_is_read_from_the_folder_it_started_in() 
 }
 
 #[test]
+fn an_ended_command_reads_the_file_it_named_before_it_changed_folder() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    fs::write(project.join("a.rs"), "").unwrap();
+
+    for command in [
+        "cat a.rs; cd crates",
+        "cat a.rs; pushd crates",
+        "cat a.rs; . ./enter.sh",
+        "cat a.rs; $ENTER",
+        "cat a.rs; (true); cd crates",
+    ] {
+        let input = json!({ "command": command });
+        let start = run_in(&project, pre("Bash", input.clone()));
+        let end = post("Bash", input, json!({ "stdout": "", "interrupted": false }));
+        let end = run_in(&project.join("crates"), end);
+
+        let activity = recorded(&project, [start, end]);
+
+        let read = Some(Badge::Read);
+        assert_eq!(badge_in(&project, "a.rs", &activity), read, "{command}");
+        let other = badge_in(&project, "crates/a.rs", &activity);
+        assert_eq!(other, None, "{command}");
+    }
+}
+
+#[test]
+fn a_file_edited_and_committed_by_one_bash_call_keeps_the_badge_of_the_last_step() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+
+    for (command, badge) in EDIT_AND_COMMIT {
+        let input = json!({ "command": command });
+        let printed = json!({ "stdout": COMMIT_OUTPUT, "interrupted": false });
+        let start = run_in(&project, pre("Bash", input.clone()));
+        let end = run_in(&project, post("Bash", input, printed));
+
+        let left = committed_feed_badge(&project, recorded(&project, [start, end]));
+
+        assert_eq!(left, Some(badge), "{command}");
+    }
+}
+
+#[test]
+fn past_the_time_limit_a_claude_call_lights_only_what_its_command_names() {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let search = post(
+        "Bash",
+        json!({ "command": "rg needle src" }),
+        json!({ "stdout": "src/app.rs:needle", "interrupted": false }),
+    );
+    let mcp = post(
+        "mcp__probe__text_tool",
+        json!({ "file": "src/app.rs" }),
+        json!("see crates/a.rs"),
+    );
+
+    for (payload, in_time, late) in [
+        (
+            search,
+            vec![(
+                Kind::Search,
+                Phase::Succeeded,
+                vec!["src".to_owned(), "src/app.rs".to_owned()],
+            )],
+            vec![(Kind::Search, Phase::Succeeded, vec!["src".to_owned()])],
+        ),
+        (
+            mcp,
+            vec![(
+                Kind::Other,
+                Phase::Succeeded,
+                vec!["src/app.rs".to_owned(), "crates/a.rs".to_owned()],
+            )],
+            vec![],
+        ),
+    ] {
+        let records = records(run_in(&project, payload), 1);
+
+        assert_eq!(lit(&project, &resolve_on_disk(records.clone())), in_time);
+        assert_eq!(lit(&project, &past_the_time_limit(records)), late);
+    }
+}
+
+#[test]
 fn an_ended_command_that_changes_folder_lights_nothing_without_its_start() {
     let temp = tools_project();
     let project = fs::canonicalize(temp.path()).unwrap();
@@ -922,6 +998,13 @@ fn tools_whose_text_names_files_they_never_touch_light_nothing() {
         "Task",
         "SubagentHandback",
         "TodoWrite",
+        "TaskCreate",
+        "TaskUpdate",
+        "TaskGet",
+        "TaskList",
+        "SendMessage",
+        "AskUserQuestion",
+        "ExitPlanMode",
         "TaskOutput",
         "BashOutput",
     ] {

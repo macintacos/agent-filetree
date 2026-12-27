@@ -46,9 +46,9 @@ These rules govern the OpenCode adapter in the Rust crates and the reporter plug
   path the command names must exist too, but can lie outside the project. An unknown
   tool's input counts as what it prints does. Stop reading at command substitution,
   heredocs, subshells, groups and control keywords. `{}` alone is a literal word, so
-  `find -exec` doesn't stop the reader. Report no path for a command right after `||`,
-  because it may never have run. Trust a commit only through the SHA it printed. A wrong
-  badge misleads the user; a missing one only waits for the rescan.
+  `find -exec` doesn't stop the reader. Report no path for any command of the pipeline
+  after `||`, because it may never have run. Trust a commit only through the SHA it
+  printed. A wrong badge misleads the user; a missing one only waits for the rescan.
 - **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of

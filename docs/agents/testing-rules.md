@@ -16,6 +16,14 @@ repo root, and the servers tests run against.
   untracked, ignored and conflicted files; a binary; a PNG; a file over 1 MB; and good and
   broken symlinks. Reuse it, and extend it when a test needs a state it lacks, rather than
   building another.
+- **Replay the tool recordings in `tools_project()`.** In the same `support.rs`, it makes
+  a git worktree that holds the files `tools-hooks.jsonl` and `tools-events.jsonl` name.
+  Use it when a test checks which files a shell command or an unknown tool lights, because
+  only files that exist light.
+- **Resolve records with `on_empty_disk()` when no file matters.** It turns an agent's
+  records into Activity as if the disk held nothing, so a file that lights only when it
+  exists drops out, and so does a record that only adds such files. Use it to check the
+  rest of a call, such as its phase, its error and the paths that need no lookup.
 - **Spawn `git` only through `support::git`.** Git hooks export `GIT_DIR`, and hk's
   `pre-push` runs the tests inside one; the helper strips every inherited `GIT_*` variable
   so a test never writes to the real repo.

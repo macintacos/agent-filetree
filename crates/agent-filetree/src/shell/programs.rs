@@ -22,7 +22,8 @@ pub(super) enum Input {
     File,
 }
 
-/// What `call` names, besides its redirects; `None` for a program whose effects say it all.
+/// What `call` names, besides its redirects; `None` for a program whose effects say it all, or
+/// that only changes folder.
 pub(super) fn names(call: &Call) -> Option<Names> {
     let program = call.program.text.as_str();
     let name = Path::new(program)
@@ -30,118 +31,262 @@ pub(super) fn names(call: &Call) -> Option<Names> {
         .and_then(|name| name.to_str())
         .unwrap_or(program);
     if name != "git" {
-        return named(name, call);
+        return Some(named(&Program::find(name, call.args)?, call));
     }
 
-    let Some(git) = git_call(call.args, call.dir) else {
-        return named(name, &Call { args: &[], ..*call });
-    };
-    let name = if git.subcommand == "grep" {
-        "git grep"
+    let git = git_call(call.args, call.dir)?;
+    let program = if git.subcommand == "grep" {
+        Program::GIT_GREP
     } else {
-        name
+        Program::OTHER
+    };
+    let call = Call {
+        args: git.args,
+        dir: git.dir.as_deref(),
+        ..*call
     };
 
-    named(
-        name,
-        &Call {
-            args: git.args,
-            dir: git.dir.as_deref(),
-            ..*call
-        },
-    )
+    Some(named(&program, &call))
 }
 
-fn named(name: &str, call: &Call) -> Option<Names> {
-    let access = access(name, call.args)?;
-    let parsed = match name {
-        "find" => Parsed::starting_points(call.args),
-        _ => Parsed::new(name, call.args),
-    };
+fn named(program: &Program, call: &Call) -> Names {
+    let parsed = program.args.parse(call.args, call.input);
 
     let mut paths: Vec<PathBuf> = parsed
         .operands
         .iter()
-        .filter_map(|operand| match access {
+        // A bare `-` is standard input.
+        .filter(|operand| operand.text != "-")
+        .filter_map(|operand| match program.access {
             Access::Search => searched(call.dir, operand),
             Access::Read | Access::Edit | Access::Run => resolve(call.dir, operand),
         })
         .collect();
-    if access == Access::Search
-        && parsed.operands.is_empty()
-        && searches_current_folder(name, &parsed.options, call.input)
+    if parsed.operands.is_empty()
+        && program
+            .by_default
+            .is_current_folder(&parsed.options, call.input)
     {
         paths.extend(call.dir.map(Path::to_path_buf));
     }
-    if access == Access::Run && name != "codegraph" {
+    if matches!(program.args, Args::Any) {
         paths.extend(own_path(call));
         paths.extend(option_values(call));
     }
 
-    Some(Names {
-        access,
+    Names {
+        access: program.access,
         paths,
-        prints: prints(name, call.dir),
-        answers_with_exit_1: matches!(
-            name,
-            "grep" | "egrep" | "fgrep" | "git grep" | "rg" | "diff" | "cmp"
-        ),
-    })
-}
-
-fn access(name: &str, args: &[Word]) -> Option<Access> {
-    match name {
-        "rm" | "mkdir" | "touch" | "mv" | "cp" | "cd" | "pushd" | "popd" => None,
-        // The letters are the options that take a value, which may itself hold an `i`.
-        "sed" if edits_in_place(args, "ef") => Some(Access::Edit),
-        "perl" if edits_in_place(args, "eEFIMmxCD") => Some(Access::Edit),
-        "cat" | "head" | "tail" | "wc" | "nl" | "tac" | "sed" | "awk" | "gawk" | "jq" | "yq"
-        | "sort" | "uniq" | "cut" | "diff" | "cmp" | "less" | "more" | "bat" => Some(Access::Read),
-        "grep" | "egrep" | "fgrep" | "git grep" | "rg" | "fd" | "fdfind" | "find" | "ls"
-        | "tree" => Some(Access::Search),
-        _ => Some(Access::Run),
+        prints: program.output.prints(call.dir),
+        answers_with_exit_1: program.answers_with_exit_1,
     }
 }
 
-fn edits_in_place(args: &[Word], takes_value: &str) -> bool {
-    before_dashes(args).any(|arg| match arg.strip_prefix("--") {
-        Some(long) => long.split('=').next() == Some("in-place"),
-        None => arg.strip_prefix('-').is_some_and(|letters| {
-            letters
-                .chars()
-                .take_while(|&letter| !takes_value.contains(letter))
-                .any(|letter| letter == 'i')
-        }),
-    })
+/// What the reader knows of one program.
+#[derive(Debug, Clone, Copy)]
+struct Program {
+    access: Access,
+    args: Args,
+    output: Output,
+    by_default: ByDefault,
+    answers_with_exit_1: bool,
 }
 
-fn before_dashes(args: &[Word]) -> impl Iterator<Item = &str> {
-    args.iter()
-        .map(|arg| arg.text.as_str())
-        .take_while(|&arg| arg != "--")
+/// How a program's arguments read.
+#[derive(Debug, Clone, Copy)]
+enum Args {
+    /// Of a program the reader doesn't know: its own path and each `--option=value` count too.
+    Any,
+    Operands(&'static ValueOptions),
+    /// The first operand is a pattern or a script, unless one of `given_by` gives it.
+    AfterPattern {
+        options: &'static ValueOptions,
+        given_by: &'static [&'static str],
+    },
+    /// `sed -i`'s: BSD's takes its suffix, often empty, as a word before the script.
+    SedInPlace,
+    /// `yq`'s: a script first, but a lone operand is a file when no other input is given.
+    Yq,
+    /// `fd`'s: a pattern first, and another command after `-x`.
+    BeforeExec,
+    /// `find`'s: the words before its expression.
+    StartingPoints,
 }
 
-fn prints(name: &str, dir: Option<&Path>) -> Prints {
-    match (name, dir) {
-        ("codegraph", _) => Prints::Text,
-        ("grep" | "egrep" | "fgrep" | "git grep" | "rg" | "fd" | "fdfind" | "find", Some(dir)) => {
-            Prints::Files {
-                dir: dir.to_path_buf(),
-            }
+/// What a program's output says about files.
+#[derive(Debug, Clone, Copy)]
+enum Output {
+    Nothing,
+    Files,
+    Text,
+}
+
+/// What a program given no operand looks through.
+#[derive(Debug, Clone, Copy)]
+enum ByDefault {
+    Nothing,
+    Folder,
+    FolderIfRecursive,
+    FolderUnlessPiped,
+}
+
+impl Program {
+    const OTHER: Self = Self {
+        access: Access::Run,
+        args: Args::Any,
+        output: Output::Nothing,
+        by_default: ByDefault::Nothing,
+        answers_with_exit_1: false,
+    };
+
+    const GREP: Self = Self {
+        access: Access::Search,
+        args: Args::AfterPattern {
+            options: &GREP,
+            given_by: &["e", "f", "regexp", "file"],
+        },
+        output: Output::Files,
+        by_default: ByDefault::FolderIfRecursive,
+        answers_with_exit_1: true,
+    };
+
+    const GIT_GREP: Self = Self {
+        by_default: ByDefault::Folder,
+        ..Self::GREP
+    };
+
+    /// The program called `name`; `None` when its effects say it all, or it only changes folder.
+    fn find(name: &str, args: &[Word]) -> Option<Self> {
+        let program = match name {
+            "rm" | "mkdir" | "touch" | "mv" | "cp" | "cd" | "pushd" | "popd" => return None,
+            "sed" if edits_in_place(args, &SED) => Self::edits(Args::SedInPlace),
+            "perl" if edits_in_place(args, &PERL) => Self::edits(Args::AfterPattern {
+                options: &PERL,
+                given_by: &["e", "E"],
+            }),
+            "sed" => Self::reads(Args::AfterPattern {
+                options: &SED,
+                given_by: SED_SCRIPT,
+            }),
+            "awk" | "gawk" => Self::reads(Args::AfterPattern {
+                options: &AWK,
+                given_by: &["f", "e", "E", "file", "source", "exec"],
+            }),
+            "jq" => Self::reads(Args::AfterPattern {
+                options: &JQ,
+                given_by: &["f", "from-file"],
+            }),
+            "yq" if edits_in_place(args, &YQ) => Self::edits(Args::Yq),
+            "yq" => Self::reads(Args::Yq),
+            "head" | "tail" => Self::reads(Args::Operands(&HEAD_AND_TAIL)),
+            "sort" => Self::reads(Args::Operands(&SORT)),
+            "cut" => Self::reads(Args::Operands(&CUT)),
+            "uniq" => Self::reads(Args::Operands(&UNIQ)),
+            "bat" => Self::reads(Args::Operands(&BAT)),
+            "cat" | "wc" | "nl" | "tac" | "less" | "more" => Self::reads(Args::Operands(&UNLISTED)),
+            "diff" | "cmp" => Self {
+                answers_with_exit_1: true,
+                ..Self::reads(Args::Operands(&UNLISTED))
+            },
+            "grep" | "egrep" | "fgrep" => Self::GREP,
+            "rg" => Self {
+                access: Access::Search,
+                args: Args::AfterPattern {
+                    options: &RG,
+                    given_by: &["e", "f", "regexp", "file", "files"],
+                },
+                output: Output::Files,
+                by_default: ByDefault::FolderUnlessPiped,
+                answers_with_exit_1: true,
+            },
+            "fd" | "fdfind" => Self {
+                access: Access::Search,
+                args: Args::BeforeExec,
+                output: Output::Files,
+                by_default: ByDefault::FolderUnlessPiped,
+                answers_with_exit_1: false,
+            },
+            "find" => Self {
+                access: Access::Search,
+                args: Args::StartingPoints,
+                output: Output::Files,
+                by_default: ByDefault::Folder,
+                answers_with_exit_1: false,
+            },
+            "ls" => Self::lists(&UNLISTED),
+            "tree" => Self::lists(&TREE),
+            "codegraph" => Self {
+                access: Access::Run,
+                args: Args::Operands(&UNLISTED),
+                output: Output::Text,
+                by_default: ByDefault::Nothing,
+                answers_with_exit_1: false,
+            },
+            _ => Self::OTHER,
+        };
+
+        Some(program)
+    }
+
+    fn reads(args: Args) -> Self {
+        Self {
+            access: Access::Read,
+            args,
+            output: Output::Nothing,
+            by_default: ByDefault::Nothing,
+            answers_with_exit_1: false,
         }
-        _ => Prints::Nothing,
+    }
+
+    fn edits(args: Args) -> Self {
+        Self {
+            access: Access::Edit,
+            ..Self::reads(args)
+        }
+    }
+
+    fn lists(options: &'static ValueOptions) -> Self {
+        Self {
+            access: Access::Search,
+            args: Args::Operands(options),
+            output: Output::Nothing,
+            by_default: ByDefault::Folder,
+            answers_with_exit_1: false,
+        }
     }
 }
 
-/// Whether a search given no operand looks through the folder it runs in.
-fn searches_current_folder(name: &str, options: &[&str], input: Input) -> bool {
-    match name {
-        _ if input == Input::File => false,
-        "grep" | "egrep" | "fgrep" => options
-            .iter()
-            .any(|option| matches!(*option, "r" | "R" | "recursive" | "dereference-recursive")),
-        "rg" | "fd" | "fdfind" => input == Input::Inherited,
-        _ => true,
+fn edits_in_place(args: &[Word], options: &ValueOptions) -> bool {
+    Parsed::split(args, options)
+        .options
+        .iter()
+        .any(|option| matches!(*option, "i" | "in-place" | "inplace"))
+}
+
+impl Output {
+    fn prints(self, dir: Option<&Path>) -> Prints {
+        match (self, dir) {
+            (Self::Text, _) => Prints::Text,
+            (Self::Files, Some(dir)) => Prints::Files {
+                dir: dir.to_path_buf(),
+            },
+            (Self::Files, None) | (Self::Nothing, _) => Prints::Nothing,
+        }
+    }
+}
+
+impl ByDefault {
+    /// Whether a program run with `options` and `input` looks through the folder it runs in.
+    fn is_current_folder(self, options: &[&str], input: Input) -> bool {
+        match self {
+            _ if input == Input::File => false,
+            Self::Nothing => false,
+            Self::Folder => true,
+            Self::FolderIfRecursive => options
+                .iter()
+                .any(|option| matches!(*option, "r" | "R" | "recursive" | "dereference-recursive")),
+            Self::FolderUnlessPiped => input == Input::Inherited,
+        }
     }
 }
 
@@ -178,8 +323,13 @@ fn option_values(call: &Call) -> impl Iterator<Item = PathBuf> {
 /// The options that take a value, so that a value is never read as a pattern or a path.
 #[derive(Debug)]
 struct ValueOptions {
+    /// Letters whose value is the rest of the word, or else the next word.
     short: &'static str,
+    /// Letters whose value is only ever the rest of the word.
+    attached: &'static str,
     long: &'static [&'static str],
+    /// Whether every word after the first operand is an operand too.
+    end_at_operand: bool,
 }
 
 const GREP: ValueOptions = ValueOptions {
@@ -202,6 +352,7 @@ const GREP: ValueOptions = ValueOptions {
         "max-depth",
         "threads",
     ],
+    ..UNLISTED
 };
 
 const RG: ValueOptions = ValueOptions {
@@ -239,6 +390,7 @@ const RG: ValueOptions = ValueOptions {
         "field-match-separator",
         "field-context-separator",
     ],
+    ..UNLISTED
 };
 
 const FD: ValueOptions = ValueOptions {
@@ -265,6 +417,7 @@ const FD: ValueOptions = ValueOptions {
         "search-path",
         "and",
     ],
+    ..UNLISTED
 };
 
 const TREE: ValueOptions = ValueOptions {
@@ -277,13 +430,140 @@ const TREE: ValueOptions = ValueOptions {
         "timefmt",
         "sort",
     ],
+    ..UNLISTED
 };
 
-/// An unlisted option's value reads as an operand, which is harmless where no operand is a
-/// pattern: a value such as `1,80p` is no existing file.
+const HEAD_AND_TAIL: ValueOptions = ValueOptions {
+    short: "nbcs",
+    long: &[
+        "lines",
+        "bytes",
+        "sleep-interval",
+        "pid",
+        "max-unchanged-stats",
+    ],
+    ..UNLISTED
+};
+
+const SORT: ValueOptions = ValueOptions {
+    short: "ktoST",
+    long: &[
+        "key",
+        "field-separator",
+        "output",
+        "buffer-size",
+        "temporary-directory",
+        "sort",
+        "parallel",
+        "batch-size",
+        "compress-program",
+        "files0-from",
+        "random-source",
+    ],
+    ..UNLISTED
+};
+
+const CUT: ValueOptions = ValueOptions {
+    short: "bcdf",
+    long: &[
+        "bytes",
+        "characters",
+        "delimiter",
+        "fields",
+        "output-delimiter",
+    ],
+    ..UNLISTED
+};
+
+const UNIQ: ValueOptions = ValueOptions {
+    short: "fsw",
+    long: &["skip-fields", "skip-chars", "check-chars"],
+    ..UNLISTED
+};
+
+const BAT: ValueOptions = ValueOptions {
+    short: "lHrm",
+    long: &[
+        "language",
+        "highlight-line",
+        "line-range",
+        "map-syntax",
+        "file-name",
+        "diff-context",
+        "style",
+        "theme",
+        "color",
+        "decorations",
+        "italic-text",
+        "paging",
+        "pager",
+        "tabs",
+        "wrap",
+        "terminal-width",
+    ],
+    ..UNLISTED
+};
+
+const SED: ValueOptions = ValueOptions {
+    short: "ef",
+    attached: "i",
+    long: &["expression", "file", "line-length"],
+    ..UNLISTED
+};
+
+/// The options that give `sed` its script.
+const SED_SCRIPT: &[&str] = &["e", "f", "expression", "file"];
+
+const PERL: ValueOptions = ValueOptions {
+    short: "eEI",
+    attached: "iFMmxCD",
+    end_at_operand: true,
+    ..UNLISTED
+};
+
+const AWK: ValueOptions = ValueOptions {
+    short: "FvfeEil",
+    long: &[
+        "field-separator",
+        "assign",
+        "file",
+        "source",
+        "exec",
+        "include",
+        "load",
+    ],
+    ..UNLISTED
+};
+
+const JQ: ValueOptions = ValueOptions {
+    short: "fL",
+    long: &["from-file", "library-path", "indent"],
+    ..UNLISTED
+};
+
+const YQ: ValueOptions = ValueOptions {
+    short: "opIsf",
+    long: &[
+        "output-format",
+        "input-format",
+        "indent",
+        "split-exp",
+        "split-exp-file",
+        "front-matter",
+        "from-file",
+        "expression",
+    ],
+    ..UNLISTED
+};
+
+/// The value of an option listed nowhere reads as an operand. The disk lookup drops it, but a
+/// failed call may count it as a named file, so list the options of a program whose failure
+/// matters.
 const UNLISTED: ValueOptions = ValueOptions {
     short: "",
+    attached: "",
     long: &[],
+    end_at_operand: false,
 };
 
 /// A program's arguments, told apart.
@@ -295,25 +575,46 @@ struct Parsed<'a> {
     operands: Vec<&'a Word>,
 }
 
-impl<'a> Parsed<'a> {
-    fn new(name: &str, args: &'a [Word]) -> Self {
-        match name {
-            "grep" | "egrep" | "fgrep" | "git grep" => {
-                Self::split(args, &GREP).without_pattern(&["e", "f", "regexp", "file"])
+impl Args {
+    fn parse(self, args: &[Word], input: Input) -> Parsed<'_> {
+        match self {
+            Self::Any => Parsed::split(args, &UNLISTED),
+            Self::Operands(options) => Parsed::split(args, options),
+            Self::AfterPattern { options, given_by } => {
+                Parsed::split(args, options).without_pattern(given_by)
             }
-            "rg" => Self::split(args, &RG).without_pattern(&["e", "f", "regexp", "file", "files"]),
-            "fd" | "fdfind" => {
+            Self::SedInPlace => {
+                let mut parsed = Parsed::split(args, &SED);
+                if parsed
+                    .operands
+                    .first()
+                    .is_some_and(|word| word.text.is_empty())
+                {
+                    parsed.operands.remove(0);
+                }
+
+                parsed.without_pattern(SED_SCRIPT)
+            }
+            Self::Yq => {
+                let parsed = Parsed::split(args, &YQ);
+                if parsed.operands.len() == 1 && input == Input::Inherited {
+                    return parsed;
+                }
+
+                parsed.without_pattern(&["from-file", "expression"])
+            }
+            Self::BeforeExec => {
                 let end = args.iter().position(|arg| {
                     matches!(arg.text.as_str(), "-x" | "-X" | "--exec" | "--exec-batch")
                 });
-                Self::split(&args[..end.unwrap_or(args.len())], &FD).without_pattern(&[])
+                Parsed::split(&args[..end.unwrap_or(args.len())], &FD).without_pattern(&[])
             }
-            "tree" => Self::split(args, &TREE),
-            _ => Self::split(args, &UNLISTED),
+            Self::StartingPoints => Parsed::starting_points(args),
         }
     }
+}
 
-    /// `find`'s operands: the words before its expression.
+impl<'a> Parsed<'a> {
     fn starting_points(args: &'a [Word]) -> Self {
         let operands = args
             .iter()
@@ -338,6 +639,10 @@ impl<'a> Parsed<'a> {
                 }
                 None | Some("") => {
                     parsed.operands.push(arg);
+                    if values.end_at_operand {
+                        parsed.operands.extend(args);
+                        break;
+                    }
                     false
                 }
                 Some(option) => match option.strip_prefix('-') {
@@ -372,6 +677,9 @@ impl<'a> Parsed<'a> {
             self.options.push(&letters[at..end]);
             if values.short.contains(letter) {
                 return end == letters.len();
+            }
+            if values.attached.contains(letter) {
+                return false;
             }
         }
 

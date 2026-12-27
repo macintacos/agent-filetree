@@ -304,7 +304,8 @@ mod tests {
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
-    use agent_filetree::shell::{Finish, parse, succeeded_activities};
+    use agent_filetree::shell::{Finish, parse};
+    use agent_filetree::tool_paths::{Unresolved, shell_success};
     use agent_filetree_core::{GitAction, Kind};
 
     use super::*;
@@ -473,14 +474,11 @@ mod tests {
             exited_cleanly: true,
             output: Vec::new(),
         };
-        let end = shell("1", Phase::Succeeded, ROOT);
+        let end = Unresolved::settled(shell("1", Phase::Succeeded, ROOT), ROOT.into());
+        let ends = shell_success(end, &parse(command, Path::new(ROOT)), &finish);
 
         let mut records = vec![shell("1", Phase::Started, ROOT)];
-        records.extend(succeeded_activities(
-            end,
-            parse(command, Path::new(ROOT)),
-            &finish,
-        ));
+        records.extend(ends.into_iter().map(|record| record.activity));
         records
     }
 

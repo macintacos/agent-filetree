@@ -138,25 +138,28 @@ calls `Store::mark_truncated`, and while `Family::truncated` is set, the rule ab
 feed shows "older activity not loaded" when the oldest line is on screen.
 
 The adapter splits each `shell` call with `shell::parse`. On success it hands the
-sub-commands, the exit status and the output to `shell::succeeded_activities`, which gives
-one Activity per write or git action the exit status proves: a zero exit proves only the
+sub-commands, the exit status and the output to `tool_paths::shell_success`, which gives
+one record per write or git action the exit status proves: a zero exit proves only the
 sub-commands that must have run (`a || b` proves neither, `a | b` only `b`, and after `;`
 only the last list). A commit that printed its SHA counts whatever the exit status. A git
 action sits at the directory git ran in; writes and the call itself sit at the call's
 `workdir`, joined onto the session's directory when it is relative, or at that directory
-when the call names none. The call's plain Activity comes first unless the first write or
-git action already sits there, so the first record always names where the call ended, and
-every shell call that ran rescans its directory. Activities of one call share their
-`rescan_dir`, so the companion relists each directory once per batch. `commits::resolve`
-fills each commit's files through `git diff-tree` and returns one Gap spanning the commits
-it could not read. `follow_session` runs `commits::resolve` off the loop on each mapped
-batch, in order, before the store, and sends `follow::Followed::GitRescan` for that Gap.
+when the call names none. The call's plain record comes first unless its first change is a
+write or git action that already sits there, so the first record always names where the
+call ended, and every shell call that ran rescans its directory. Activities of one call
+share their `rescan_dir`, so the companion relists each directory once per batch.
+`commits::resolve` fills each commit's files through `git diff-tree` and returns one Gap
+spanning the commits it could not read. `follow_session` runs `commits::resolve` off the
+loop on each mapped batch, in order, before the store, and sends
+`follow::Followed::GitRescan` for that Gap.
 
 OpenCode reports every finished command as a success. The adapter maps one to failed, with
 the error `Exit code <n>`, when it exits non-zero and reads, edits or searches a path it
 names. Exit 1 doesn't count when the line holds a `grep`, `rg`, `diff` or `cmp`, because
-there it can mean "no match" or "they differ". An unknown tool whose `metadata.error` is
-true is failed too, without an error text.
+there it can mean "no match" or "they differ". `tool_paths::shell_failure` still puts the
+commits that printed their SHAs before the failure, after a plain succeeded record when
+git ran elsewhere, so there too the first record names where the call ended. An unknown
+tool whose `metadata.error` is true is failed too, without an error text.
 
 `opencode::text` reads the user's prompts from the same stream. `follow_session` takes a
 `Prompt` from each `session.inbox.enqueued` event of type `user` before the event goes to
@@ -383,10 +386,10 @@ of a shell call shows where the agent works. A later record of any call shows it
 its location differs from the call's first one, as after a `cd`. A call that ran in
 parallel with a `cd` can end after it and still name the old directory, so an end that
 names the call's own start is ignored. Only the first record of a call's end counts,
-because `shell::succeeded_activities` puts it where the call ended. A record older than
-the last one that counted changes nothing, and nor does one older than the Focus, whose
-`at` the `follow::Target` carries, because a resumed session starts in the Focus's
-directory. A manual run's own targets carry 0. A new directory goes to
+because `tool_paths::shell_success` and `shell_failure` put it where the call ended. A
+record older than the last one that counted changes nothing, and nor does one older than
+the Focus, whose `at` the `follow::Target` carries, because a resumed session starts in
+the Focus's directory. A manual run's own targets carry 0. A new directory goes to
 `OutsideWrites::follow` at once, and makes a move of the tree due. The move waits until
 `App::agent_turn_in` lets the agent move the tree, and while the user has a file open, the
 feed holds the keys, a palette is open or a name search is active. `event_loop::run` calls
@@ -1404,8 +1407,9 @@ joined onto `cwd` (else `cwd`) with `.` and `..` folded lexically, in their star
 failed records; a succeeded one names the files `tool_response.filenames` lists under that
 root, and Grep falls back to the `file:line:` prefixes of `tool_response.content`; Bash
 goes through `shell::parse` with the folder the call started in and shares
-`shell::succeeded_activities` with the OpenCode adapter. An ended call's `cwd` is the
-folder it ended in, so when its command contains `cd`, `handle` takes the starting folder
+`tool_paths::shell_success` with the OpenCode adapter. An ended call's `cwd` is the folder
+it ended in, so when `shell::may_change_folder` says its command holds a program such as
+`cd`, `pushd` or `source`, or a part it can't read, `handle` takes the starting folder
 from the call's start record through `claude::started_in`, which reads the session file.
 Without that record it uses `cwd`. A Bash `PostToolUse` counts as a clean exit only when
 it was not interrupted, not run in the background, and carries no
@@ -1517,12 +1521,17 @@ calls it in `spawn_blocking`, for live events and for the Backfill.
 
 `shell::parse` says what each sub-command names: `SubCommand::names` holds the paths,
 whether the program reads, edits, searches or runs them, and what its output says about
-files. `src/shell/programs.rs` holds that knowledge, program by program. `shell_records`
-turns it into one more record per kind of access. They come after the call's plain record,
-which holds only its commands, and the records of the writes and git actions its exit
-status proves. A record of this kind is dropped when none of its paths exists. A read or
-an edit lights only files, a search lights folders too, and any other program lights only
-files.
+files. `src/shell/programs.rs` holds that knowledge, program by program. Both mappers turn
+it into records through the same functions: `shell_call` for a phase with no output,
+`shell_success` for a success, and `shell_failure`, which only the OpenCode adapter needs.
+Each adds one record per kind of access after the call's plain record, which holds only
+its commands. In a success, each in-place edit gets a record of its own instead, which
+sits where its sub-command sits among the writes and git actions the exit status proves.
+So a file edited and then committed by one command ends as committed, and one edited after
+the commit ends as edited. An edit never comes first, because the feed takes a call's kind
+from its first record when it never saw the call start. A record of this kind is dropped
+when none of its paths exists. A read or an edit lights only files, a search lights
+folders too, and any other program lights only files.
 
 `unknown_tool` reads every string in a tool's input and, once it succeeded, its output,
 including JSON held in a string. A string whose key contains `path`, `file`, `dir`,
@@ -1534,7 +1543,8 @@ agent isn't touching, `Tool::Quiet` in the hook and `subagent` and `todowrite` i
 adapter, give no such record.
 
 Two limits bound the found paths. `RECOGNITION_LIMIT`, 250 ms, covers one batch: a hook
-payload, a stream batch or a Backfill. `FOUND_LIMIT`, 200, covers one record. A record
+payload, a stream batch or a Backfill. `resolve` starts with the newest record, so in a
+long Backfill the oldest calls lose out. `FOUND_LIMIT`, 200, covers one record. A record
 past either keeps none of its found paths. Named paths are looked up whatever the limits
 say. A found path outside the project is dropped by its text, before any lookup. The
 project is the worktree holding the session's home, plus the one holding the folder the

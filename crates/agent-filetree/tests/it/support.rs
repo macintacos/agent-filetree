@@ -1,4 +1,4 @@
-//! Shared fixtures for integration tests: a git repo and a fake `OpenCode` service.
+//! Shared fixtures for integration tests: git repos and a fake `OpenCode` service.
 //!
 //! [`FakeOpenCode`] serves a recorded event stream on 127.0.0.1 behind Basic auth.
 //!
@@ -10,7 +10,11 @@
 //! - conflicted (`UU`): `conflict.txt`, from an unresolved merge of branch `other`;
 //! - staged rename (`R`): `old-name.txt` → `new-name.txt`;
 //! - untracked: `untracked.txt`; ignored: `ignored.log`.
+//!
+//! [`tools_project`] builds a clean git worktree holding exactly the files the recorded tool calls
+//! name, for a test that replays them or looks their paths up on disk.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -24,10 +28,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use agent_filetree::commits;
 use agent_filetree::follow::Followed;
 use agent_filetree::opencode::TESTED_VERSION;
-use agent_filetree::tool_paths::{Unresolved, World, resolve};
-use agent_filetree_core::{Activity, Phase};
+use agent_filetree::tool_paths::{Entry, RECOGNITION_LIMIT, Unresolved, World, resolve};
+use agent_filetree::tree::{RealFs, SortOrder, Tree};
+use agent_filetree_core::{Activity, Badge, Kind, Phase, Store};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use tokio::time::timeout;
 
@@ -228,6 +234,138 @@ pub fn on_empty_disk(records: Vec<Unresolved>) -> Vec<Activity> {
             projects: &|home, _| vec![home.to_path_buf()],
         },
     )
+}
+
+/// The Activity `records` give on the real disk when the time to recognize paths is up at once.
+pub fn past_the_time_limit(records: Vec<Unresolved>) -> Vec<Activity> {
+    let start = Instant::now();
+    let is_started = Cell::new(false);
+
+    resolve(
+        records,
+        &World {
+            entry: &|path| {
+                let meta = fs::metadata(path).ok()?;
+                Some(if meta.is_dir() {
+                    Entry::Folder
+                } else {
+                    Entry::File
+                })
+            },
+            clock: &|| {
+                if is_started.replace(true) {
+                    start + RECOGNITION_LIMIT
+                } else {
+                    start
+                }
+            },
+            projects: &|home, _| vec![home.to_path_buf()],
+        },
+    )
+}
+
+/// The kind of a call's record, and the paths its start and its end light.
+pub type Lights = (Kind, &'static [&'static str], &'static [&'static str]);
+
+/// What [`lit`] gives for a call that succeeded and lights `lights`.
+pub fn expected_lights(lights: &[Lights]) -> Vec<(Kind, Phase, Vec<String>)> {
+    let owned = |paths: &[&str]| paths.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let starts = lights
+        .iter()
+        .map(|(kind, start, _)| (*kind, Phase::Started, owned(start)));
+    let ends = lights
+        .iter()
+        .map(|(kind, _, end)| (*kind, Phase::Succeeded, owned(end)));
+
+    starts
+        .chain(ends)
+        .filter(|(_, _, paths)| !paths.is_empty())
+        .collect()
+}
+
+/// The kind and phase of each record that lights something, with its paths relative to `project`.
+pub fn lit(project: &Path, activity: &[Activity]) -> Vec<(Kind, Phase, Vec<String>)> {
+    activity
+        .iter()
+        .filter(|record| !record.paths.is_empty())
+        .map(|record| {
+            let paths = record.paths.iter().map(|path| {
+                let path = path.strip_prefix(project).unwrap_or(path);
+                path.to_str().unwrap().to_owned()
+            });
+            (record.kind, record.phase, paths.collect())
+        })
+        .collect()
+}
+
+/// The badge `activity` leaves on `file`'s row in a tree of `root`, looked up as the tree view
+/// looks it up.
+pub fn row_badge(root: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
+    let mut store = Store::default();
+    for activity in activity {
+        store.apply(activity);
+    }
+    let tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
+    let row = tree.path(tree.find(Path::new(file)).unwrap());
+
+    let family = store.family(&activity[0].root_session_id)?;
+    family.badges.get(&row).map(|file| file.badge)
+}
+
+/// The badge `activity` leaves on `file`, a path relative to `project`.
+pub fn badge_in(project: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
+    let path = project.join(file);
+    let name = path.file_name().unwrap().to_str().unwrap();
+
+    row_badge(path.parent().unwrap(), name, activity)
+}
+
+/// What a commit run by one of [`EDIT_AND_COMMIT`] prints.
+pub const COMMIT_OUTPUT: &str = "[main abc1234] wip";
+
+/// Command lines that edit and commit `src/feed.rs`, and the badge the last step leaves on it.
+pub const EDIT_AND_COMMIT: [(&str, Badge); 3] = [
+    (
+        "sed -i.bak s/a/b/ src/feed.rs && git commit -am wip",
+        Badge::Committed,
+    ),
+    (
+        "sed -i.bak s/a/b/ src/feed.rs && git commit -am wip && git push",
+        Badge::Pushed,
+    ),
+    (
+        "git commit -am wip && sed -i.bak s/a/b/ src/feed.rs",
+        Badge::Edited,
+    ),
+];
+
+/// The badge `activity` leaves on `src/feed.rs` in `project`, when each commit holds that file.
+pub fn committed_feed_badge(project: &Path, mut activity: Vec<Activity>) -> Option<Badge> {
+    let feed = "src/feed.rs";
+    let gap = commits::resolve(&mut activity, |_, _| Ok(vec![project.join(feed)]));
+
+    assert_eq!(gap, None);
+    badge_in(project, feed, &activity)
+}
+
+/// The rows of the session `root` that still shimmer at `now` once `activity` is folded.
+pub fn running<'a>(
+    root: &str,
+    activity: impl IntoIterator<Item = &'a Activity>,
+    now: u64,
+) -> Vec<PathBuf> {
+    let mut store = Store::default();
+    for activity in activity {
+        store.apply(activity);
+    }
+    let touches = &store.family(root).unwrap().touches;
+    assert!(!touches.is_empty());
+
+    touches
+        .iter()
+        .filter(|(_, touches)| touches.iter().any(|touch| touch.is_running(now)))
+        .map(|(path, _)| path.clone())
+        .collect()
 }
 
 /// Replays one `shell` call in a session at `/work/control/sandbox` that ends with `output` and

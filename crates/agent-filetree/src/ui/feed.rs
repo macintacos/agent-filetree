@@ -545,8 +545,9 @@ fn is_git(line: &FeedLine) -> bool {
     line.kind == Kind::Git || !line.git_actions.is_empty()
 }
 
-/// Whether the line names its command rather than its path: a command that wrote a known file, such
-/// as `git rm`, names the file unless it failed.
+/// Whether the line names its command rather than its path: a command with a known write kind, such
+/// as `git rm`, names the file unless it failed. An in-place edit such as `sed -i` has none, so it
+/// names the command.
 fn names_command(line: &FeedLine) -> bool {
     let wrote = line.write_kind.is_some() && trouble(&line.outcome).is_none();
 

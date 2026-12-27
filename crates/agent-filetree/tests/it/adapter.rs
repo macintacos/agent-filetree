@@ -4,15 +4,16 @@ use std::path::{Path, PathBuf};
 use agent_filetree::commits::resolve as resolve_commits;
 use agent_filetree::opencode::Adapter;
 use agent_filetree::tool_paths::{Unresolved, resolve_on_disk};
-use agent_filetree::tree::{RealFs, SortOrder, Tree};
 use agent_filetree_core::{
     Activity, Agent, Badge, Gap, GitAction, Kind, Phase, RUN_CAP, Store, WriteKind,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::hook::{Lights, badge_in, lit};
-use crate::support::{lines, on_empty_disk, shell_call, tools_project};
+use crate::support::{
+    COMMIT_OUTPUT, EDIT_AND_COMMIT, Lights, badge_in, committed_feed_badge, expected_lights, lines,
+    lit, on_empty_disk, past_the_time_limit, row_badge, running, shell_call, tools_project,
+};
 
 const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
 const S1_ACTIVITY: &str = include_str!("../../../../tests/fixtures/opencode/s1-activity.jsonl");
@@ -752,20 +753,6 @@ fn a_call_names_its_files_with_dots_folded() {
     }
 }
 
-/// The badge `activity` leaves on `file`'s row in a tree of `root`, looked up as the tree view
-/// looks it up.
-pub(crate) fn row_badge(root: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
-    let mut store = Store::default();
-    for activity in activity {
-        store.apply(activity);
-    }
-    let tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
-    let row = tree.path(tree.find(Path::new(file)).unwrap());
-
-    let family = store.family(&activity[0].root_session_id)?;
-    family.badges.get(&row).map(|file| file.badge)
-}
-
 #[test]
 fn an_edit_through_a_dotted_path_badges_its_row() {
     let dir = tempfile::tempdir().unwrap();
@@ -942,17 +929,7 @@ fn opencode_calls_light_what_they_name() {
     };
 
     for (call, lights) in LIGHTS {
-        let starts = lights
-            .iter()
-            .map(|(kind, start, _)| light(*kind, Phase::Started, start));
-        let ends = lights
-            .iter()
-            .map(|(kind, _, end)| light(*kind, Phase::Succeeded, end));
-        let expected: Vec<_> = starts
-            .chain(ends)
-            .filter(|(_, _, paths)| !paths.is_empty())
-            .collect();
-
+        let expected = expected_lights(lights);
         assert_eq!(lit(&project, &of_call(call)), expected, "{call}");
     }
 
@@ -1003,22 +980,6 @@ fn opencode_calls_light_what_they_name() {
     }
 }
 
-/// The rows of the recording's session that still shimmer at `now` once `activity` is folded.
-fn running<'a>(activity: impl IntoIterator<Item = &'a Activity>, now: u64) -> Vec<PathBuf> {
-    let mut store = Store::default();
-    for activity in activity {
-        store.apply(activity);
-    }
-    let touches = &store.family("ses_tools").unwrap().touches;
-    assert!(!touches.is_empty());
-
-    touches
-        .iter()
-        .filter(|(_, touches)| touches.iter().any(|touch| touch.is_running(now)))
-        .map(|(path, _)| path.clone())
-        .collect()
-}
-
 #[test]
 fn opencode_rows_stop_shimmering() {
     let (_temp, project) = project();
@@ -1033,6 +994,7 @@ fn opencode_rows_stop_shimmering() {
             ends.into_iter().chain(starts)
         })
         .collect();
+    let running = |activity: Vec<&Activity>, now| running("ses_tools", activity, now);
     assert_eq!(running(ends_first, last), [] as [PathBuf; 0]);
 
     let starts: Vec<&Activity> = activity
@@ -1049,19 +1011,16 @@ fn a_shell_call_fails_when_it_reads_a_file_and_exits_with_an_error() {
     let (_temp, project) = project();
     let read = |phase| light(Kind::Read, phase, &["crates/a.rs"]);
     let cases = [
-        ("cargo test", 101, Phase::Succeeded, None, vec![]),
         (
             "cat crates/a.rs && false",
             1,
-            Phase::Failed,
-            Some("Exit code 1"),
+            "Exit code 1",
             vec![read(Phase::Started), read(Phase::Failed)],
         ),
         (
             "grep nomatch crates/a.rs",
             2,
-            Phase::Failed,
-            Some("Exit code 2"),
+            "Exit code 2",
             vec![
                 light(Kind::Search, Phase::Started, &["crates/a.rs"]),
                 light(Kind::Search, Phase::Failed, &["crates/a.rs"]),
@@ -1069,17 +1028,112 @@ fn a_shell_call_fails_when_it_reads_a_file_and_exits_with_an_error() {
         ),
     ];
 
-    for (command, exit, phase, error, lights) in cases {
+    for (command, exit, error, lights) in cases {
         let activity = shell_in(&project, command, "src/app.rs", exit);
 
-        let ends: Vec<_> = activity
-            .iter()
-            .filter(|a| a.phase != Phase::Started)
-            .map(|a| (a.phase, a.error.as_deref()))
-            .collect();
-        assert!(!ends.is_empty(), "{command}");
-        assert_eq!(ends, vec![(phase, error); ends.len()], "{command}");
+        assert_ended(&activity, Phase::Failed, Some(error), command);
         assert_eq!(lit(&project, &activity), lights, "{command}");
+    }
+}
+
+/// Asserts that every end record of `activity`, `command`'s, ends as `phase` with `error`.
+#[track_caller]
+fn assert_ended(activity: &[Activity], phase: Phase, error: Option<&str>, command: &str) {
+    let ends: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase != Phase::Started)
+        .map(|a| (a.phase, a.error.as_deref()))
+        .collect();
+
+    assert!(!ends.is_empty(), "{command}");
+    assert_eq!(ends, vec![(phase, error); ends.len()], "{command}");
+}
+
+#[test]
+fn a_shell_call_that_names_no_file_succeeds_whatever_its_exit_status() {
+    let (_temp, project) = project();
+
+    for (command, exit) in [
+        ("cargo test", 101),
+        ("set -o pipefail; cargo test | tail -40", 101),
+        ("set -o pipefail; cargo test | tail -n 40", 101),
+        ("set -o pipefail; cargo test | sed -n 1,20p", 101),
+        ("set -o pipefail; cargo test | cat -", 101),
+        ("curl -s localhost | jq .foo", 5),
+    ] {
+        let activity = shell_in(&project, command, "src/app.rs", exit);
+
+        assert_ended(&activity, Phase::Succeeded, None, command);
+        assert_eq!(lit(&project, &activity), [], "{command}");
+    }
+}
+
+#[test]
+fn a_file_edited_and_committed_by_one_shell_call_keeps_the_badge_of_the_last_step() {
+    let (_temp, project) = project();
+
+    for (command, badge) in EDIT_AND_COMMIT {
+        let activity = shell_in(&project, command, COMMIT_OUTPUT, 0);
+
+        let left = committed_feed_badge(&project, activity);
+
+        assert_eq!(left, Some(badge), "{command}");
+    }
+}
+
+#[test]
+fn a_failed_call_that_committed_elsewhere_ends_where_it_ran() {
+    let (_temp, project) = project();
+
+    let activity = shell_in(
+        &project,
+        "cd crates && git commit -m wip; cat missing.rs",
+        "[main abc1234] wip",
+        1,
+    );
+
+    let ends: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase != Phase::Started)
+        .collect();
+    assert_eq!(ends[0].location, project);
+    assert_eq!(ends.last().unwrap().phase, Phase::Failed);
+    let commit = ends.iter().find(|a| a.git_action.is_some()).unwrap();
+    assert_eq!(commit.location, project.join("crates"));
+}
+
+#[test]
+fn past_the_time_limit_an_opencode_call_lights_only_what_its_command_names() {
+    let (_temp, project) = project();
+
+    for (tool, input, output, in_time, late) in [
+        (
+            "shell",
+            json!({ "command": "rg needle src" }),
+            "src/app.rs:needle",
+            light(Kind::Search, Phase::Succeeded, &["src", "src/app.rs"]),
+            Some(light(Kind::Search, Phase::Succeeded, &["src"])),
+        ),
+        (
+            "probe_text_tool",
+            json!({ "file": "src/app.rs" }),
+            "see crates/a.rs",
+            light(
+                Kind::Other,
+                Phase::Succeeded,
+                &["src/app.rs", "crates/a.rs"],
+            ),
+            None,
+        ),
+    ] {
+        let end = printed(output, &json!({ "exit": 0 }));
+        let mut records = tool_records(&project, tool, &input, Some(("session.tool.success", end)));
+        records.retain(|record| record.activity.phase == Phase::Succeeded);
+
+        let on_time = resolve_on_disk(records.clone());
+        assert_eq!(lit(&project, &on_time), [in_time], "{tool}");
+        let past = past_the_time_limit(records);
+        assert_eq!(lit(&project, &past), Vec::from_iter(late), "{tool}");
     }
 }
 

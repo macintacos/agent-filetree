@@ -6,18 +6,20 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agent_filetree_core::{Activity, Kind};
+use agent_filetree_core::{Activity, GitAction, Kind, Phase};
 use serde_json::Value;
 
 use crate::mentions::{Unlogged, locate, path_in};
-use crate::shell::{Access, Names, Prints, SubCommand, join_normalized};
+use crate::shell::{self, Access, Finish, Names, Prints, SubCommand, join_normalized};
 use crate::tree::RealFs;
 use crate::watch::{project_of, repository_of};
 
 /// How long recognizing one batch may take before it gives up.
 pub const RECOGNITION_LIMIT: Duration = Duration::from_millis(250);
-/// The most files one record's output may light.
+/// The most paths one record may find in its input and output.
 pub const FOUND_LIMIT: usize = 200;
+/// Linux's `PATH_MAX`, above macOS's: a longer text, such as a whole output, can be no path.
+const LONGEST_PATH: usize = 4096;
 
 /// One record of a call, before anything looks its paths up on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,27 +27,13 @@ pub struct Unresolved {
     pub activity: Activity,
     /// The folder the session works in, which decides what the project is.
     pub home: PathBuf,
-    /// What the call itself names, looked up whatever the limits say.
-    pub named: Vec<Candidate>,
+    /// The absolute paths the call itself names, looked up whatever the limits say; only a search
+    /// may name a folder.
+    pub named: Vec<PathBuf>,
     /// What its input or output may name, looked up only inside the project and the limits.
     pub found: Found,
     /// Kept even when no path is left; false for a record that only adds paths to its call.
     pub stands_alone: bool,
-}
-
-/// A path a call names, which may not exist.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidate {
-    /// Absolute.
-    pub path: PathBuf,
-    pub want: Want,
-}
-
-/// What must be at a [`Candidate`]'s path for it to count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Want {
-    File,
-    Any,
 }
 
 /// Text that may name paths.
@@ -118,10 +106,15 @@ impl Unresolved {
 pub fn resolve(batch: Vec<Unresolved>, world: &World) -> Vec<Activity> {
     let mut lookup = Lookup::new(world);
 
-    batch
+    // Newest first, because only a call that runs or has just ended still shimmers.
+    let mut activities: Vec<Activity> = batch
         .into_iter()
+        .rev()
         .filter_map(|record| lookup.resolve(record))
-        .collect()
+        .collect();
+    activities.reverse();
+
+    activities
 }
 
 /// [`resolve`] against the real disk and clock.
@@ -166,7 +159,7 @@ fn projects_on_disk(home: &Path, location: &Path) -> Vec<PathBuf> {
 /// The lookups of one batch, each made once.
 struct Lookup<'a> {
     world: &'a World<'a>,
-    // shortcut: the deadline covers a whole batch, so the newest calls of a very long history may
+    // shortcut: the deadline covers a whole batch, so the oldest calls of a very long history may
     // show only what their commands name; give each call its own deadline if that shows.
     deadline: Instant,
     entries: RefCell<HashMap<PathBuf, Option<Entry>>>,
@@ -188,14 +181,12 @@ impl<'a> Lookup<'a> {
         let found = self.found(&record);
         let mut activity = record.activity;
 
-        let named = record.named.into_iter().filter(|candidate| {
-            let entry = self.entry(&candidate.path);
-            match candidate.want {
-                Want::File => entry == Some(Entry::File),
-                Want::Any => entry.is_some(),
-            }
+        let takes_folders = activity.kind == Kind::Search;
+        let named = record.named.into_iter().filter(|path| {
+            let entry = self.entry(path);
+            entry.is_some_and(|entry| takes_folders || entry == Entry::File)
         });
-        for path in named.map(|candidate| candidate.path).chain(found) {
+        for path in named.chain(found) {
             push_new(&mut activity.paths, path);
         }
 
@@ -227,8 +218,11 @@ impl<'a> Lookup<'a> {
                     .chain(&projects)
                     .map(PathBuf::as_path)
                     .collect();
-                let place =
-                    |path: &str| locate(path, &bases, |path| self.find(path, &projects).is_some());
+                let place = |path: &str| {
+                    (path.len() <= LONGEST_PATH)
+                        .then(|| locate(path, &bases, |path| self.find(path, &projects).is_some()))
+                        .flatten()
+                };
                 let is_late = || self.is_late();
                 self.within_limits(
                     texts
@@ -366,40 +360,118 @@ fn is_numbered_source(line: &str) -> bool {
     })
 }
 
-/// One record per kind of access `subs` make, cloned from `plain`; `output` only when the call
-/// succeeded.
+/// The records of a shell call with no output to read: `plain`, which names the call in the feed,
+/// then what `subs` name.
 #[must_use]
-pub fn shell_records(
+pub fn shell_call(plain: Unresolved, subs: &[SubCommand]) -> Vec<Unresolved> {
+    let accesses = [Access::Read, Access::Edit, Access::Search, Access::Run];
+    let named = shell_records(&plain, subs, &accesses, None);
+
+    std::iter::once(plain).chain(named).collect()
+}
+
+/// The records of a shell call that ended as `finish` says: its proven writes, git actions and
+/// in-place edits in the order of `subs`, so a file's last change decides its badge, then what
+/// else `subs` name and the output lists. The first record is `plain`, or a proven write or git
+/// action at `plain`'s own location.
+#[must_use]
+pub fn shell_success(plain: Unresolved, subs: &[SubCommand], finish: &Finish) -> Vec<Unresolved> {
+    let edits = subs.iter().enumerate().flat_map(|(at, sub)| {
+        let edit = shell_records(&plain, std::slice::from_ref(sub), &[Access::Edit], None);
+        edit.into_iter().map(move |edit| (at, edit))
+    });
+    let mut changes: Vec<(usize, Unresolved)> = proven(&plain, subs, finish).chain(edits).collect();
+    changes.sort_by_key(|&(at, _)| at);
+    let changes = changes.into_iter().map(|(_, change)| change).collect();
+
+    let prints = |sub: &SubCommand| {
+        let names = sub.names.as_ref();
+        names.is_some_and(|names| names.prints != Prints::Nothing)
+    };
+    let output = subs.iter().any(prints).then(|| finish.output.join("\n"));
+    let accesses = [Access::Read, Access::Search, Access::Run];
+    let named = shell_records(&plain, subs, &accesses, output.as_deref());
+
+    let mut records = led_by(plain, changes);
+    records.extend(named);
+    records
+}
+
+/// The records of a shell call that ended as `finish` says and counts as `failed`: the commits it
+/// proves, then `failed` and what `subs` name. The first record sits at `failed`'s location.
+#[must_use]
+pub fn shell_failure(failed: Unresolved, subs: &[SubCommand], finish: &Finish) -> Vec<Unresolved> {
+    let succeeded = Activity {
+        phase: Phase::Succeeded,
+        error: None,
+        ..failed.activity.clone()
+    };
+    let succeeded = Unresolved::settled(succeeded, failed.home.clone());
+    let commits: Vec<Unresolved> = proven(&succeeded, subs, finish)
+        .map(|(_, commit)| commit)
+        .filter(|commit| commit.activity.git_action == Some(GitAction::Commit))
+        .collect();
+
+    let mut records = if commits.is_empty() {
+        commits
+    } else {
+        led_by(succeeded, commits)
+    };
+    records.extend(shell_call(failed, subs));
+    records
+}
+
+/// The writes and git actions `finish` proves, each with the index of its sub-command.
+fn proven<'a>(
+    plain: &'a Unresolved,
+    subs: &[SubCommand],
+    finish: &Finish,
+) -> impl Iterator<Item = (usize, Unresolved)> + use<'a> {
+    shell::succeeded_activities(&plain.activity, subs, finish)
+        .into_iter()
+        .map(|(at, activity)| (at, Unresolved::settled(activity, plain.home.clone())))
+}
+
+/// `changes` after `plain`, or alone when the first is a proven one at `plain`'s location: a
+/// call's first record says where it ended, and gives a call whose start was never seen its kind.
+fn led_by(plain: Unresolved, changes: Vec<Unresolved>) -> Vec<Unresolved> {
+    let leads = |first: &Unresolved| {
+        first.stands_alone && first.activity.location == plain.activity.location
+    };
+
+    if changes.first().is_some_and(leads) {
+        changes
+    } else {
+        std::iter::once(plain).chain(changes).collect()
+    }
+}
+
+/// One record per kind of access in `accesses` that `subs` make, cloned from `plain`; `output`
+/// only when the call succeeded.
+fn shell_records(
     plain: &Unresolved,
     subs: &[SubCommand],
+    accesses: &[Access],
     output: Option<&str>,
 ) -> Vec<Unresolved> {
-    let kinds = [
-        (Access::Read, Kind::Read),
-        (Access::Edit, Kind::Write),
-        (Access::Search, Kind::Search),
-        (Access::Run, plain.activity.kind),
-    ];
-
-    kinds
-        .into_iter()
-        .filter_map(|(access, kind)| {
+    accesses
+        .iter()
+        .filter_map(|&access| {
             let of_access: Vec<&Names> = subs
                 .iter()
                 .filter_map(|sub| sub.names.as_ref())
                 .filter(|names| names.access == access)
                 .collect();
-            let want = match access {
-                Access::Search => Want::Any,
-                Access::Read | Access::Edit | Access::Run => Want::File,
+            let kind = match access {
+                Access::Read => Kind::Read,
+                Access::Edit => Kind::Write,
+                Access::Search => Kind::Search,
+                Access::Run => plain.activity.kind,
             };
-            let named: Vec<Candidate> = of_access
+            let named: Vec<PathBuf> = of_access
                 .iter()
                 .flat_map(|names| &names.paths)
-                .map(|path| Candidate {
-                    path: path.clone(),
-                    want,
-                })
+                .cloned()
                 .collect();
             let found = output.map_or(Found::Nothing, |output| printed(&of_access, output));
 
@@ -420,7 +492,9 @@ pub fn shell_records(
 /// What `output` may name, printed by the sub-commands of `names`.
 fn printed(names: &[&Names], output: &str) -> Found {
     if names.iter().any(|names| names.prints == Prints::Text) {
-        return found_in(&[&Value::from(output)]);
+        let mut texts = Vec::new();
+        collect_text(output, false, &mut texts);
+        return found_among(texts);
     }
 
     let searches: Vec<Searched> = names
@@ -459,6 +533,10 @@ fn found_in(values: &[&Value]) -> Found {
         collect_texts(value, false, &mut texts);
     }
 
+    found_among(texts)
+}
+
+fn found_among(texts: Vec<Text>) -> Found {
     if texts.is_empty() {
         Found::Nothing
     } else {
@@ -466,8 +544,8 @@ fn found_in(values: &[&Value]) -> Found {
     }
 }
 
-/// Adds each string in `value` to `texts`, reading a string that is itself a JSON object or array
-/// as one. `is_path` says whether the key holding `value` names a path.
+/// Adds each string in `value` to `texts`. `is_path` says whether the key holding `value` names a
+/// path.
 fn collect_texts(value: &Value, is_path: bool, texts: &mut Vec<Text>) {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
@@ -481,16 +559,19 @@ fn collect_texts(value: &Value, is_path: bool, texts: &mut Vec<Text>) {
                 collect_texts(value, names_path(key), texts);
             }
         }
-        Value::String(text) => {
-            if let Some(nested) = nested_json(text) {
-                collect_texts(&nested, is_path, texts);
-            } else if !text.is_empty() {
-                texts.push(Text {
-                    text: text.clone().into(),
-                    is_path,
-                });
-            }
-        }
+        Value::String(text) => collect_text(text, is_path, texts),
+    }
+}
+
+/// Adds `text` to `texts`, or each string in it when it is itself a JSON object or array.
+fn collect_text(text: &str, is_path: bool, texts: &mut Vec<Text>) {
+    if let Some(nested) = nested_json(text) {
+        collect_texts(&nested, is_path, texts);
+    } else if !text.is_empty() {
+        texts.push(Text {
+            text: text.to_owned().into(),
+            is_path,
+        });
     }
 }
 
@@ -510,8 +591,7 @@ fn names_path(key: &str) -> bool {
 }
 
 /// `found`, or `searched` alone when there are more than [`FOUND_LIMIT`].
-#[must_use]
-pub fn capped(found: Vec<PathBuf>, searched: PathBuf) -> Vec<PathBuf> {
+pub(crate) fn capped(found: Vec<PathBuf>, searched: PathBuf) -> Vec<PathBuf> {
     if found.len() > FOUND_LIMIT {
         vec![searched]
     } else {
@@ -522,13 +602,11 @@ pub fn capped(found: Vec<PathBuf>, searched: PathBuf) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::fs;
 
-    use agent_filetree_core::{Agent, Phase};
+    use agent_filetree_core::Agent;
     use serde_json::json;
 
     use super::*;
-    use crate::commits::run_git;
     use crate::shell::parse;
 
     const PROJECT: &str = "/w";
@@ -620,10 +698,22 @@ mod tests {
         Unresolved::settled(activity, PROJECT.into())
     }
 
-    /// The records of `command`, run in `/w`, that printed `output`.
-    fn shell(command: &str, output: &str) -> Vec<Unresolved> {
+    /// The records of `command`, run in `/w`, that exited `0` and printed `output`.
+    fn succeeded(command: &str, output: &str) -> Vec<Unresolved> {
+        let finish = Finish {
+            exited_cleanly: true,
+            output: output.split('\n').collect(),
+        };
         let subs = parse(command, Path::new(PROJECT));
-        shell_records(&plain(Kind::Shell, PROJECT), &subs, Some(output))
+
+        shell_success(plain(Kind::Shell, PROJECT), &subs, &finish)
+    }
+
+    /// Those records of [`succeeded`] that only add paths to the call.
+    fn shell(command: &str, output: &str) -> Vec<Unresolved> {
+        let mut records = succeeded(command, output);
+        records.retain(|record| !record.stands_alone);
+        records
     }
 
     fn paths(activity: &Activity) -> Vec<String> {
@@ -660,8 +750,8 @@ mod tests {
             (
                 "sh check.sh; ls src; sed -i s/a/b/ b.rs; cat a.rs",
                 vec![
-                    (Kind::Read, vec!["/w/a.rs"]),
                     (Kind::Write, vec!["/w/b.rs"]),
+                    (Kind::Read, vec!["/w/a.rs"]),
                     (Kind::Search, vec!["/w/src"]),
                     (Kind::Shell, vec!["/w/check.sh"]),
                 ],
@@ -680,6 +770,59 @@ mod tests {
                 expected,
                 "{command}"
             );
+        }
+    }
+
+    #[test]
+    fn a_calls_first_record_sits_where_it_ended_and_its_changes_keep_their_order() {
+        const OTHER: &str = "/work/other";
+
+        for (command, expected) in [
+            (
+                "git -C /work/other push && git push",
+                vec![
+                    (Kind::Shell, PROJECT),
+                    (Kind::Git, OTHER),
+                    (Kind::Git, PROJECT),
+                ],
+            ),
+            (
+                "git -C /work/other push && touch notes.md",
+                vec![
+                    (Kind::Shell, PROJECT),
+                    (Kind::Git, OTHER),
+                    (Kind::Write, PROJECT),
+                ],
+            ),
+            (
+                "git push && git -C /work/other push",
+                vec![(Kind::Git, PROJECT), (Kind::Git, OTHER)],
+            ),
+            // An edit never leads.
+            (
+                "sed -i s/a/b/ a.rs && git push",
+                vec![
+                    (Kind::Shell, PROJECT),
+                    (Kind::Write, PROJECT),
+                    (Kind::Git, PROJECT),
+                ],
+            ),
+            (
+                "git push && sed -i s/a/b/ a.rs",
+                vec![(Kind::Git, PROJECT), (Kind::Write, PROJECT)],
+            ),
+        ] {
+            let records = succeeded(command, "");
+
+            let produced: Vec<_> = records
+                .iter()
+                .filter(|record| record.stands_alone || record.activity.kind == Kind::Write)
+                .map(|record| {
+                    let activity = &record.activity;
+                    (activity.kind, activity.location.to_str().unwrap())
+                })
+                .collect();
+            assert_eq!(produced, expected, "{command}");
         }
     }
 
@@ -758,9 +901,12 @@ mod tests {
         let disk = Disk::new(&["/w/src/", "/w/src/a.rs"]);
         let subs = parse("rg needle src", Path::new(PROJECT));
 
-        let records = shell_records(&plain(Kind::Shell, PROJECT), &subs, None);
+        let records = shell_call(plain(Kind::Shell, PROJECT), &subs);
 
-        let expected = [(Kind::Search, vec!["/w/src".to_owned()])];
+        let expected = [
+            (Kind::Shell, vec![]),
+            (Kind::Search, vec!["/w/src".to_owned()]),
+        ];
         assert_eq!(lit(&disk.resolve(records)), expected);
     }
 
@@ -806,7 +952,17 @@ mod tests {
     }
 
     #[test]
-    fn past_the_deadline_only_named_paths_light() {
+    fn a_text_longer_than_any_path_is_looked_up_only_word_by_word() {
+        let disk = Disk::new(&["/w/src/a.rs"]);
+        let text = format!("{} src/a.rs", "word ".repeat(1_000));
+
+        assert_eq!(disk.lit_by(&json!(text), PROJECT), ["/w/src/a.rs"]);
+
+        assert_eq!(*disk.lookups.borrow(), [Path::new("/w/src/a.rs")]);
+    }
+
+    #[test]
+    fn past_the_deadline_the_oldest_calls_light_only_named_paths() {
         let disk = Disk::new(&["/w/src/", "/w/src/a.rs", "/w/src/b.rs"]);
         let start = Instant::now();
         // Jumps past the limit once the first found path has been looked up.
@@ -817,24 +973,24 @@ mod tests {
                 start
             }
         };
-        let mut batch = shell("rg needle src", "src/a.rs:1\nsrc/b.rs:1");
-        batch.extend(shell("ls src/b.rs", ""));
-        batch.push(unknown_tool(
-            plain(Kind::Other, PROJECT),
-            &[&json!("src/b.rs")],
-        ));
-        let mut adds_only = unknown_tool(plain(Kind::Other, PROJECT), &[&json!("src/b.rs")]);
+        let older = unknown_tool(plain(Kind::Other, PROJECT), &[&json!("src/b.rs")]);
+        let mut adds_only = older.clone();
         adds_only.stands_alone = false;
-        batch.push(adds_only);
+        let mut batch = vec![adds_only, older];
+        batch.extend(shell("ls src/b.rs", ""));
+        batch.extend(shell("rg needle src", "src/a.rs:1\nsrc/b.rs:1"));
+        let newest = json!({ "path": "src" });
+        batch.push(unknown_tool(plain(Kind::Other, PROJECT), &[&newest]));
 
         let activities = disk.resolve_at(batch, PROJECT, &clock);
 
         assert_eq!(
             lit(&activities),
             [
-                (Kind::Search, vec!["/w/src".to_owned()]),
-                (Kind::Search, vec!["/w/src/b.rs".to_owned()]),
                 (Kind::Other, vec![]),
+                (Kind::Search, vec!["/w/src/b.rs".to_owned()]),
+                (Kind::Search, vec!["/w/src".to_owned()]),
+                (Kind::Other, vec!["/w/src".to_owned()]),
             ]
         );
     }
@@ -970,12 +1126,7 @@ mod tests {
         let disk = Disk::new(&["/w/a.rs", "/w/b.rs", "/w/c.rs"]);
         let mut record = unknown_tool(plain(Kind::Other, PROJECT), &[&json!("c.rs b.rs a.rs")]);
         record.activity.paths = vec!["/w/gone.rs".into(), "/w/a.rs".into()];
-        record.named = ["/w/b.rs", "/w/a.rs"]
-            .map(|path| Candidate {
-                path: path.into(),
-                want: Want::File,
-            })
-            .into();
+        record.named = ["/w/b.rs", "/w/a.rs"].map(PathBuf::from).into();
 
         let activities = disk.resolve(vec![record]);
 
@@ -1029,58 +1180,6 @@ mod tests {
             let expected = expected.map(|path| Path::new(SANDBOX).join(path));
             assert_eq!(activities[0].paths, expected, "{tool}");
         }
-    }
-
-    #[test]
-    fn a_folder_in_another_worktree_counts_as_the_project_and_an_unrelated_one_does_not() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = fs::canonicalize(temp.path()).unwrap();
-        let [main, linked, unrelated] = ["main", "linked", "unrelated"].map(|name| dir.join(name));
-        fs::create_dir(&main).unwrap();
-        run_git(&main, &["init", "-q"]).unwrap();
-        let commit = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "base",
-        ];
-        run_git(&main, &commit).unwrap();
-        let worktree = ["worktree", "add", "-q", linked.to_str().unwrap()];
-        run_git(&main, &worktree).unwrap();
-        for folder in [&main, &linked, &unrelated] {
-            fs::create_dir_all(folder.join("src")).unwrap();
-        }
-        fs::write(linked.join("src/a.rs"), "").unwrap();
-        fs::write(linked.join("b.rs"), "").unwrap();
-        fs::write(unrelated.join("src/a.rs"), "").unwrap();
-        fs::write(main.join("c.rs"), "").unwrap();
-
-        let record = |location: &Path| {
-            let mut plain = plain(Kind::Other, "");
-            plain.activity.location = location.join("src");
-            plain.home = main.join("src");
-            unknown_tool(plain, &[&json!("a.rs b.rs c.rs src")])
-        };
-        let activities = resolve_on_disk(vec![record(&linked), record(&unrelated)]);
-
-        assert_eq!(
-            activities[0].paths,
-            [
-                linked.join("src/a.rs"),
-                linked.join("b.rs"),
-                main.join("c.rs")
-            ]
-        );
-        assert_eq!(activities[1].paths, [main.join("c.rs")]);
     }
 
     #[test]

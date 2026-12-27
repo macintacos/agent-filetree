@@ -7,7 +7,7 @@ use agent_filetree_core::{Activity, Agent, Kind, Phase};
 
 use super::{Handler, Payload, Place};
 use crate::shell::{self, Finish, SubCommand};
-use crate::tool_paths::{Unresolved, capped, shell_records, unknown_tool};
+use crate::tool_paths::{Unresolved, capped, shell_call, shell_success, unknown_tool};
 
 pub(super) const HANDLERS: &[Handler] = &[
     Handler {
@@ -49,9 +49,9 @@ impl Tool {
             "Glob" => Self::Glob,
             "Grep" => Self::Grep,
             "Bash" => Self::Bash,
-            "Agent" | "Task" | "SubagentHandback" | "TodoWrite" | "TaskOutput" | "BashOutput" => {
-                Self::Quiet
-            }
+            "Agent" | "Task" | "SubagentHandback" | "SendMessage" | "TodoWrite" | "TaskCreate"
+            | "TaskUpdate" | "TaskGet" | "TaskList" | "TaskOutput" | "BashOutput"
+            | "AskUserQuestion" | "ExitPlanMode" => Self::Quiet,
             _ => Self::Other,
         }
     }
@@ -203,8 +203,7 @@ impl<'a> Call<'a> {
             return vec![unknown_tool(plain, &[&self.payload.tool_input])];
         }
 
-        let named = shell_records(&plain, &self.subs, None);
-        std::iter::once(plain).chain(named).collect()
+        shell_call(plain, &self.subs)
     }
 }
 
@@ -241,13 +240,8 @@ fn succeeded(payload: &Payload, place: &Place, at: u64) -> Vec<Unresolved> {
                     .collect(),
             };
             let plain = call.settled(call.activity(Phase::Succeeded, Vec::new(), at));
-            let named = shell_records(&plain, &call.subs, response["stdout"].as_str());
 
-            shell::succeeded_activities(plain.activity, call.subs, &finish)
-                .into_iter()
-                .map(|activity| Unresolved::settled(activity, plain.home.clone()))
-                .chain(named)
-                .collect()
+            shell_success(plain, &call.subs, &finish)
         }
         Tool::Other => {
             let plain = call.settled(call.activity(Phase::Succeeded, Vec::new(), at));
