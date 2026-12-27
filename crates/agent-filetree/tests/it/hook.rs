@@ -248,10 +248,10 @@ fn maps_a_bash_commit_to_its_printed_sha() {
 }
 
 #[test]
-fn a_bash_call_that_deletes_and_moves_files_gives_one_write_for_each() {
+fn a_bash_call_that_changes_files_gives_one_write_for_each() {
     let mapped = map(post(
         "Bash",
-        json!({ "command": "rm old.txt && mv -T a.txt docs/a.txt" }),
+        json!({ "command": "rm old.txt && mv -T a.txt docs/a.txt && echo x > out.txt" }),
         json!({ "stdout": "", "interrupted": false }),
     ));
 
@@ -272,6 +272,7 @@ fn a_bash_call_that_deletes_and_moves_files_gives_one_write_for_each() {
                 Some(WriteKind::Moved),
                 vec!["/work/a.txt".into(), "/work/docs/a.txt".into()]
             ),
+            (Kind::Write, None, vec![PathBuf::from("/work/out.txt")]),
         ]
     );
 }
