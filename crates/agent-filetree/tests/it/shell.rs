@@ -899,6 +899,11 @@ fn leaves_a_line_it_cannot_parse_unread() {
         nested("( case x in a) ", "", ""),
         nested("case x in a) ", "", ""),
         "( case x in a) ".repeat(24),
+        format!(
+            "{}b=1 a[{}]",
+            "case x in x) ".repeat(7),
+            r#""a""#.repeat(2_000)
+        ),
         format!("[[ {}a ]]", "! ".repeat(5_000)),
         format!("[[ {}a ]]", "a && ".repeat(10_000)),
         format!("rm {}", nested("a[", "a", "]")),

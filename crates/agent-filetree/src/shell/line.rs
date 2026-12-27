@@ -20,9 +20,10 @@ const MAX_LINE_BYTES: usize = 48 * 1024;
 /// longer line could overflow the stack.
 const MAX_TOKENS: usize = 4096;
 
-/// The most work to parse a line with: its tokens, doubled for each word that opens a construct.
-/// The parser recurses into each, and may read all that follows a `(` or a `case`'s arm twice.
-const MAX_WORK: usize = 1 << 20;
+/// The most work to parse a line with: its bytes, doubled for each word that opens a construct.
+/// The parser recurses into each, and may read all that follows a `(` or a `case`'s arm twice,
+/// some words character by character.
+const MAX_WORK: usize = 1 << 22;
 
 /// One step of running a line.
 #[derive(Debug)]
@@ -152,14 +153,15 @@ fn parse(line: &str) -> Option<ast::Program> {
     // The cached tokenizer would keep whole lines, and any file content in them, in memory.
     let tokens = uncached_tokenize_str(line, &options.tokenizer_options()).ok()?;
 
-    is_safe_to_parse(&tokens)
+    is_safe_to_parse(line, &tokens)
         .then(|| parse_tokens(&tokens, &options).ok())
         .flatten()
 }
 
-/// Whether `tokens` are few enough, and open and nest few enough constructs, to parse. No word
-/// counts as closing one: `}` or `done` may be an argument, and a `)` may end a `case` pattern.
-fn is_safe_to_parse(tokens: &[Token]) -> bool {
+/// Whether `line`, made of `tokens`, is short enough, and opens and nests few enough constructs, to
+/// parse. No word counts as closing one: `}` or `done` may be an argument, and a `)` may end a
+/// `case` pattern.
+fn is_safe_to_parse(line: &str, tokens: &[Token]) -> bool {
     let doublings: u32 = tokens
         .iter()
         .map(|token| match token.to_str() {
@@ -171,7 +173,7 @@ fn is_safe_to_parse(tokens: &[Token]) -> bool {
         .sum();
 
     tokens.len() <= MAX_TOKENS
-        && tokens.len() <= MAX_WORK.checked_shr(doublings).unwrap_or(0)
+        && line.len() <= MAX_WORK.checked_shr(doublings).unwrap_or(0)
         && !tokens.iter().enumerate().any(|(at, token)| {
             // A heredoc's body is the token after its tag.
             let is_heredoc_body = at >= 2

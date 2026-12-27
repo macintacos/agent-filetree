@@ -1548,10 +1548,10 @@ the steps a shell takes: each simple command, a nested list for each part that c
 folder only for itself, such as a subshell or a pipeline's command, and where the folder
 stops being known. Each command carries whether it surely runs and whether the line
 exiting 0 proves it. The parser recurses into nested commands and takes exponential time
-on nested `case`s and unclosed `(`s, so `line.rs` first bounds the work: the line's token
-count, doubled for each word that opens a construct, such as `(`, `{`, `if` or `!`, and
+on nested `case`s and unclosed `(`s, so `line.rs` first bounds the work: the line's length
+in bytes, doubled for each word that opens a construct, such as `(`, `{`, `if` or `!`, and
 twice for a `case`. A line longer than 48 KiB, with more than 4,096 tokens, or whose work
-is over 1,048,576, is not parsed. No closing word lowers the work, because `}` or `done`
+is over 4,194,304, is not parsed. No closing word lowers the work, because `}` or `done`
 may be a plain argument and a `)` may end a `case` pattern. Such a line, and any other the
 parser rejects, is one sub-command of which nothing is known. `line.rs` unquotes words
 itself, in one pass, because the parser's own word reader takes exponential time on nested
