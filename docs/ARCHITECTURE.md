@@ -712,7 +712,7 @@ Rex's iPhone app sends what a finger does as mouse input. Measured with
 - a press and its release at once for a tap, for a finger held in place, and for a tap
   with three fingers
 - nothing for a tap or a drag with two fingers, or for a sideways swipe
-- no moves
+- no moves, and nothing when a finger lands for a swipe or lifts after one
 
 A mouse reports a move to a cell before it presses or turns the wheel there. So
 `App::note_pointing` takes a press or a turn with no such move for a finger's, but only
@@ -728,8 +728,8 @@ used by a mouse, until the next input says otherwise.
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
 finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.
 `App::swipe` moves the cursor of the tree or of an open menu by one, the way the finger
-goes, or scrolls what else is there. `App::tap` keeps a tap on the tree or on an open menu
-as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
+goes, or scrolls what else the swipe started on. `App::tap` keeps a tap on the tree or on
+an open menu as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
 `App::next_wake` covers the end of that wait. When it is up, the event loop calls
 `App::finish_tap`, and `App::act_on_tap` does what one tap asks. `CursorState::Tapped`
 lights the row meanwhile. While a menu is open, `App::reachable_at` gives a finger the
@@ -739,6 +739,12 @@ row. Before a finger's press or release looks for its target, `App::touched_cell
 onto a small control within `FINGERTIP` of it, which `App::nearest_control` finds in the
 hit map. `App::turn` there picks `App::wheel` or `App::swipe`, which share
 `App::scrolled_at` and `App::scroll`.
+
+All of a swipe scrolls what is at the first cell it came to where something scrolls, which
+`TouchInput::swipe` keeps with the place and time of its last turn. `Swipe::goes_on` takes
+the next turn as part of it within `SKIPPING_GAP`, because a fast thumb skips rows, or
+within `SWIPE_PAUSE` when the turn comes under the same `FINGERTIP`. `App::note_pointing`
+ends it on any mouse event but a turn.
 
 `src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies

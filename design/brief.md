@@ -62,7 +62,8 @@ must also hold from 28 to 48 columns and at 16 rows.
   anywhere on the tree acts on the row under that cursor. Two taps open that row's menu,
   and two more close it. While the menu is open, a tap anywhere in the pane runs its item.
   On the tree, only that row's peek, with its `⤢`, and its `⋮` have taps of their own.
-  What has no cursor to act on, such as a page, moves with the finger. A mouse never gets
+  What has no cursor to act on, such as a page, moves with the finger. With no menu open,
+  a swipe moves only what it started on, whatever the finger crosses. A mouse never gets
   any of this.
 - **Use vim keys everywhere, and give each action a pointer.** `?` is the footer's only
   key hint. It opens the keys sheet, which groups every key, filters them and runs the one

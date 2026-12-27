@@ -247,6 +247,9 @@ there you can tap anywhere. A single tap on the tree or in an open menu
 | anywhere, while a row's menu is open | tap twice, within 250 ms | close the menu |
 | a page, the feed or a list | swipe up or down | scroll it, a row for each row you cross |
 
+With no menu open, a swipe moves only [what it started on](behaviour.md#a-finger),
+wherever your finger goes.
+
 The `?`, the icon at the bottom right, a page's header and a `⤢` also take a tap
 [close beside them](behaviour.md#a-finger). Anywhere else, a tap does what a click does. A
 finger can't mark rows or resize the feed, so use [the keys](#keys) for those. Rex passes

@@ -299,26 +299,35 @@ Skip this section if you have no iPhone or iPad with Rex on it.
    going down one row for each row you cross, and rows still showing below it at the
    bottom of the screen. Flick. Look for: the highlight running on, then slowing to a
    stop.
-3. With a file highlighted, tap another row. Look for: the highlighted row lighting up at
+3. Swipe the highlight back to the top, then tap the icon in the bottom corner to open the
+   feed. If the feed's lines all fit, ask the agent to read a few files. Move your thumb
+   slowly from the tree down into the feed, stop there for a second, then go on. Look for:
+   the highlight moving all the way, and the feed staying still.
+4. Lift your thumb and wait three seconds, then swipe up and down in the middle of the
+   feed. Look for: the feed scrolling, and the highlight staying on its row.
+5. Swipe the highlight down to the last files, then flick up the tree. While the highlight
+   still runs on, swipe in the feed. Look for: the highlight stopping, and the feed
+   scrolling. Tap the icon again to close the feed.
+6. With a file highlighted, tap another row. Look for: the highlighted row lighting up at
    once, then its peek, and the highlight where it was. Tap the peek. Look for: the file's
    page. Tap the page's top row. Look for: the tree.
-4. Tap twice, quickly. Look for: the highlighted row's menu, with the peek or the folder
+7. Tap twice, quickly. Look for: the highlighted row's menu, with the peek or the folder
    never opening or closing, and `tap to run, tap twice to close` in the footer. Swipe to
    `copy path`. Look for: the menu's highlight moving, and the tree's staying. Tap a
    different item. Look for: `copy path` running, not the item you tapped, with the menu
    closing and `copied 1 path` in the footer. Open the menu again and tap twice beside it.
    Look for: the menu closing, and nothing else.
-5. Open a folder, then tap `fold` under the top row. Look for: every folder closing, the
+8. Open a folder, then tap `fold` under the top row. Look for: every folder closing, the
    button saying `open`, and `expand every folder zR` under the buttons. Tap just above
    the `?` at the bottom. Look for: the list of keys, over the buttons. Tap the `?` at the
    bottom again. Look for: the tree and the buttons. Open the companion in a new pane with
    `/filetree`. Look for: the buttons before you touch that pane.
-6. Back on the Mac, click a row. Look for: that row opening. Scroll slowly on the
+9. Back on the Mac, click a row. Look for: that row opening. Scroll slowly on the
    trackpad. Look for: the rows staying under your fingers, and the highlight staying on
    its row. Flick. Look for: the rows running on, then slowing to a stop. Look for: no
    buttons under the top row. Rest the pointer on the top row. Look for: the five icons in
    the branch's place.
-7. Run `rm file-*.txt` in the scratch repo.
+10. Run `rm file-*.txt` in the scratch repo.
 
 ## The look and the agent's pane
 
