@@ -18,7 +18,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
-use agent_filetree::rex::{HostMouse, Link, News, Request};
+use agent_filetree::rex::{HostMouse, Link, News, Request, Visibility};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::theme::Ground;
@@ -162,7 +162,8 @@ impl Workers {
 /// are also asked for every `COLOUR_POLL` while the pane is out of focus. The pane's title is
 /// `App::pane_title`, set after the frame that first shows its root. A build of the companion a key
 /// asked for runs beside the loop, which its success ends. `corners` is `None` where the terminal
-/// can't round them.
+/// can't round them. While the pane is off screen, events still reach `app` and `workers`, but
+/// nothing is drawn or timed; the frame that brings it back shows all of it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -193,17 +194,19 @@ pub async fn run(
             drawn_at = SystemTime::now();
             app.advance(drawn_at, &RealFs);
             workers.submit(app);
-            let corners = corners.as_deref_mut().zip(window.as_ref());
-            match draw(terminal, app, corners, drawn_at) {
-                Ok(()) => {}
-                Err(error) if hung_up(io::stdout()) => {
-                    tracing::info!(%error, "terminal gone");
-                    return Ok(());
+            if app.is_shown() {
+                let corners = corners.as_deref_mut().zip(window.as_ref());
+                match draw(terminal, app, corners, drawn_at) {
+                    Ok(()) => {}
+                    Err(error) if hung_up(io::stdout()) => {
+                        tracing::info!(%error, "terminal gone");
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error).context("drawing the frame"),
                 }
-                Err(error) => return Err(error).context("drawing the frame"),
+                // A page drawn wide enough for the pager only now asks for its diff.
+                workers.submit_preview(app);
             }
-            // A page drawn wide enough for the pager only now asks for its diff.
-            workers.submit_preview(app);
             needs_redraw = false;
             show_title(terminal.backend_mut(), &mut title, app.pane_title());
         }
@@ -314,13 +317,20 @@ fn flow_for_terminal(app: &mut App, input: Event) -> Flow {
 }
 
 fn flow_after_noting(app: &mut App, input: Event, now: SystemTime) -> Flow {
+    // These reach only a pane in use, and can come before Rex's word that it is on screen again.
+    let is_in_use = matches!(input, Event::Key(_) | Event::Mouse(_) | Event::FocusGained);
+    let seen = if is_in_use {
+        app.set_visibility(Visibility::Shown)
+    } else {
+        Flow::Continue
+    };
     let noted = app.note_input(&input, now);
     let flow = match input {
         Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
         input => flow_for_input(app, &input, &RealFs),
     };
 
-    noted.max(flow)
+    seen.max(noted).max(flow)
 }
 
 /// Installs the companion from `checkout` with its own build task, run by path because mise refuses
@@ -712,8 +722,8 @@ mod tests {
     use tokio::sync::watch;
 
     use super::{
-        ContextSinks, PARENT_POLL, flow_with_ready_turns, forward, hung_up, next_events,
-        spawn_parent_watch, spawn_scan_results,
+        ContextSinks, PARENT_POLL, Visibility, flow_for_terminal, flow_with_ready_turns, forward,
+        hung_up, next_events, spawn_parent_watch, spawn_scan_results,
     };
     use crate::app::{App, AppEvent, Flow};
     use crate::test_fs;
@@ -922,6 +932,25 @@ mod tests {
         assert_eq!(app.offset(), 3);
         let next = input.next().now_or_never().flatten();
         assert_matches!(next, Some(Ok(event)) if event == key);
+    }
+
+    #[test]
+    fn only_input_that_needs_the_pane_on_screen_shows_a_hidden_one() {
+        for (input, is_shown) in [
+            (Event::Key(KeyCode::Char('j').into()), true),
+            (WHEEL_TURN, true),
+            (Event::FocusGained, true),
+            (Event::FocusLost, false),
+            (Event::Resize(40, 20), false),
+        ] {
+            let mut app = drawn_app();
+            app.set_visibility(Visibility::Hidden);
+
+            let flow = flow_for_terminal(&mut app, input.clone());
+
+            assert_eq!(app.is_shown(), is_shown, "{input:?}");
+            assert!(!is_shown || flow == Flow::Redraw, "{input:?}");
+        }
     }
 
     #[test]

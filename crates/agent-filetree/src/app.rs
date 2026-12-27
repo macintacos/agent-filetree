@@ -97,7 +97,7 @@ use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
-use agent_filetree::rex;
+use agent_filetree::rex::{self, Visibility};
 use agent_filetree::search::Found;
 use agent_filetree::theme::{
     GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
@@ -180,6 +180,7 @@ pub struct App {
     /// The default until the terminal reports its colours.
     shades: Shades,
     pane_focus: PaneFocus,
+    visibility: Visibility,
     focus_source: FocusSource,
     colour_reread: ColourReread,
     colour_output: ColourOutput,
@@ -364,6 +365,7 @@ impl App {
             time_zone: TimeZone::UTC,
             shades: Shades::default(),
             pane_focus: PaneFocus::default(),
+            visibility: Visibility::default(),
             focus_source: FocusSource::default(),
             colour_reread: ColourReread::default(),
             colour_output: ColourOutput::default(),
@@ -592,6 +594,28 @@ impl App {
         }
     }
 
+    /// Records whether the pane is on screen, redrawing when that changes. An open look has the
+    /// agent's status read only while it shows.
+    pub fn set_visibility(&mut self, visibility: Visibility) -> Flow {
+        if std::mem::replace(&mut self.visibility, visibility) == visibility {
+            return Flow::Continue;
+        }
+
+        if self.is_look_across_window() {
+            self.rex_requests.push(match visibility {
+                Visibility::Shown => rex::Request::WatchAgent,
+                Visibility::Hidden => rex::Request::UnwatchAgent,
+            });
+        }
+
+        Flow::Redraw
+    }
+
+    /// Whether the pane can be on screen, so that drawing it is worth it.
+    pub fn is_shown(&self) -> bool {
+        self.visibility == Visibility::Shown
+    }
+
     /// `[theme.palette]`, which recolours every drawn frame.
     pub fn slot_overrides(&self) -> &SlotOverrides {
         &self.sections.theme.palette
@@ -628,10 +652,10 @@ impl App {
         requested
     }
 
-    /// Whether to keep asking for the colours: no focus gain will, and no key can cross the
-    /// replies.
+    /// Whether to keep asking for the colours: the pane shows, no focus gain will ask, and no key
+    /// can cross the replies.
     pub fn polls_colours(&self) -> bool {
-        self.colour_reread != ColourReread::Never && self.is_focus_elsewhere()
+        self.colour_reread != ColourReread::Never && self.is_focus_elsewhere() && self.is_shown()
     }
 
     /// Whether the terminal said that another pane has the keys.
@@ -686,16 +710,22 @@ impl App {
     }
 
     /// Whether a row shimmers, a menu opens or a tree comes up on a new root at `now`, which is
-    /// what arms the frame tick. A glide has a faster one, armed by `App::is_gliding`.
+    /// what arms the frame tick. A glide has a faster one, armed by `App::is_gliding`. Never off
+    /// screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.any_lit(now) || self.is_menu_opening(now) || self.is_arriving(now)
+        self.is_shown() && (self.any_lit(now) || self.is_menu_opening(now) || self.is_arriving(now))
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
     /// the tree's due move to the agent's directory, the agent's next file, the end of a
     /// resting pointer's hover, the end of a tap's wait for a second, a change in what the corner or
-    /// a running call's row says, or a page saying that it is loading; `None` while none waits.
+    /// a running call's row says, or a page saying that it is loading; `None` while none waits,
+    /// and off screen, where all of them wait for the pane to show again or for an event.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
+        if !self.is_shown() {
+            return None;
+        }
+
         [
             self.next_collapse(now),
             self.next_agent_move(now),

@@ -208,9 +208,12 @@ impl App {
     }
 
     /// Whether the last frame drew the tree or the page short of its rest, which is what arms the
-    /// glide tick.
+    /// glide tick. Never off screen.
     pub fn is_gliding(&self) -> bool {
-        self.glide.to_go != Distance::default() || self.page().coast.rows_to_go() != 0
+        let is_short_of_rest =
+            self.glide.to_go != Distance::default() || self.page().coast.rows_to_go() != 0;
+
+        self.is_shown() && is_short_of_rest
     }
 
     /// Whether something has moved the view since the last frame in a way that glides.

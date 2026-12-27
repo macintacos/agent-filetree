@@ -522,13 +522,15 @@ pub(super) mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::rex::Visibility;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase, RUN_CAP};
+    use crossterm::event::Event;
 
     use super::*;
 
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::tests::feed;
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs::{self, NOW_MS, ROOT};
 
     fn app() -> App {
@@ -681,6 +683,41 @@ pub(super) mod tests {
         touch(&mut app, read(NOW_MS));
 
         assert!(!app.is_animating(test_fs::now()));
+    }
+
+    #[test]
+    fn a_pane_off_screen_turns_the_loop_only_for_events() {
+        let (now, fs) = (test_fs::now(), test_fs::fixture_fs());
+        let mut app = app();
+        app.reread_colours_on_focus();
+        let running = Activity {
+            commands: vec!["cargo test".into()],
+            ..started_edit_of("README.md", NOW_MS)
+        };
+        touch(&mut app, running);
+        // A view shorter than the tree glides to where a key takes it.
+        app.set_viewport(3);
+        app.advance(now, &fs);
+        feed(&mut app, "gg", &fs);
+        app.advance(now, &fs);
+        feed(&mut app, "G", &fs);
+        app.advance(now, &fs);
+        flow_for_input(&mut app, &Event::FocusLost, &fs);
+        let turns = |app: &App| {
+            [
+                app.is_animating(now),
+                app.is_gliding(),
+                app.next_wake(now).is_some(),
+                app.polls_colours(),
+            ]
+        };
+        assert_eq!(turns(&app), [true; 4]);
+
+        app.set_visibility(Visibility::Hidden);
+        assert_eq!(turns(&app), [false; 4]);
+
+        app.set_visibility(Visibility::Shown);
+        assert_eq!(turns(&app), [true; 4]);
     }
 
     #[test]

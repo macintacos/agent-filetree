@@ -14,7 +14,8 @@ use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::pty::{Winsize, openpty};
 use nix::sys::select::{FdSet, select};
 use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
+use nix::sys::stat::Mode;
+use nix::unistd::{Pid, mkfifo};
 use tempfile::TempDir;
 
 use agent_filetree::claude::{self, SessionId};
@@ -157,6 +158,30 @@ impl Companion {
                 panic!("{word:?} never drawn in {colour}: {:?}", self.text());
             };
             self.output.extend(chunk);
+        }
+    }
+
+    /// Waits until `count` frames have been drawn.
+    fn wait_for_frames(&mut self, count: usize) {
+        let deadline = Instant::now() + LIMIT;
+        while self.text().matches(SHOW).count() < count {
+            assert!(Instant::now() < deadline, "too few frames");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// How much it has drawn, once it has drawn nothing for half a second.
+    fn settled_len(&mut self) -> usize {
+        let deadline = Instant::now() + LIMIT;
+        let mut len = self.text().len();
+        loop {
+            thread::sleep(Duration::from_millis(500));
+            let now = self.text().len();
+            if now == len {
+                return len;
+            }
+            assert!(Instant::now() < deadline, "still drawing");
+            len = now;
         }
     }
 
@@ -908,6 +933,63 @@ fn stays_quiet_while_idle() {
 }
 
 #[test]
+fn a_tree_off_screen_draws_nothing_and_shows_what_it_missed_once_back() {
+    let bin = tempfile::tempdir().unwrap();
+    let mut layouts = rex_layouts(bin.path());
+    let (search_path, _) = recording_rex(bin.path());
+    let mut companion = Companion::start(
+        &["--pane", "test-pane", "--log-level", "debug"],
+        &[("PATH", &search_path), ("REX_BLOCK", "block:T")],
+    );
+    let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
+    let state = companion.state.join("agent-filetree");
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    focus_claude_pane(&state, session, &root);
+    companion.wait_for(ROOT_FILE);
+
+    // The agent's pane fills the window.
+    let covered = rex_view("block:O", Some("block:O"));
+    writeln!(layouts, "{covered}").unwrap();
+    companion.wait_for_log("Visibility(Hidden)", LIMIT);
+    let hidden_len = companion.settled_len();
+
+    fs::write(root.join("missed.txt"), "").unwrap();
+    let running: Activity = serde_json::from_value(serde_json::json!({
+        "agent": "claude-code",
+        "sessionId": session,
+        "rootSessionId": session,
+        "callId": "toolu_1",
+        "tool": "Read",
+        "kind": "read",
+        "paths": [root.join(ROOT_FILE)],
+        "location": root,
+        "commands": [],
+        "phase": "started",
+        "at": u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap(),
+    }))
+    .unwrap();
+    claude::append(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+        &[running.into()],
+    )
+    .unwrap();
+    companion.wait_for_log("folded activity", LIMIT);
+    companion.wait_for_log("outside changes paths=1", LIMIT);
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(companion.text().len(), hidden_len);
+
+    companion.output.clear();
+    writeln!(layouts, "{}", rex_view("block:O", None)).unwrap();
+    companion.wait_for("missed.txt");
+    // The running call's light needs a frame for each of its steps.
+    companion.wait_for_frames(10);
+
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(LIMIT).success());
+}
+
+#[test]
 fn an_outside_file_shows_in_the_tree() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for_first_frame();
@@ -1316,14 +1398,16 @@ fn start_from_origin_pane(bin: &Path, own_block: &str) -> (Companion, PathBuf) {
 
 /// A `PATH` whose `rex` appends each argument to the returned file, one per line. It prints the
 /// files `view`, `status` and `client` in `bin` for a session's layout, an agent's status and an
-/// app instead, and fails when there is no such file.
+/// app instead, and fails when there is no such file. The layouts a session goes through come from
+/// `layouts`, a pipe [`rex_layouts`] makes.
 fn recording_rex(bin: &Path) -> (String, PathBuf) {
     let calls = bin.join("rex-calls");
     let search_path = path_with_fake(
         bin,
         "rex",
         &format!(
-            "case \"$*\" in\n*session.view*) exec cat '{0}/view';;\n\
+            "case \"$*\" in\n*session_view_changed*) exec cat '{0}/layouts';;\n\
+             *session.view*) exec cat '{0}/view';;\n\
              *program_status*) exec cat '{0}/status';;\n\
              *client.inspect*) exec cat '{0}/client';;\n\
              *' size') exec cat '{0}/size';;\nesac\n\
@@ -1333,6 +1417,15 @@ fn recording_rex(bin: &Path) -> (String, PathBuf) {
         ),
     );
     (search_path, calls)
+}
+
+/// Makes the pipe the `rex` of [`recording_rex`] in `bin` reads layouts from; each line written to
+/// the returned file is the session's next one.
+fn rex_layouts(bin: &Path) -> File {
+    let pipe = bin.join("layouts");
+    mkfifo(&pipe, Mode::S_IRWXU).unwrap();
+    // Reading too, so that opening it doesn't wait for the companion.
+    File::options().read(true).write(true).open(pipe).unwrap()
 }
 
 /// What Rex says of a window with `block:O` on the left and `block:T`, 40% wide, on the right:
