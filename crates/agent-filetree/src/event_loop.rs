@@ -3,7 +3,7 @@
 use std::io;
 use std::iter;
 use std::os::fd::AsFd;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
@@ -159,10 +159,10 @@ impl Workers {
 /// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
 /// a due move re-roots the tree, then a git read request goes out. A yank goes to the terminal as
 /// OSC 52, and a request for its colours as queries, as soon as the input that made it; the colours
-/// are also asked for every `COLOUR_POLL` while the pane is out of focus. The pane's title is the
-/// root's name, set after the frame that first shows it. A build of the companion a key asked for
-/// runs beside the loop, which its success ends. `corners` is `None` where the terminal can't round
-/// them.
+/// are also asked for every `COLOUR_POLL` while the pane is out of focus. The pane's title is
+/// `App::pane_title`, set after the frame that first shows its root. A build of the companion a key
+/// asked for runs beside the loop, which its success ends. `corners` is `None` where the terminal
+/// can't round them.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -205,7 +205,7 @@ pub async fn run(
             // A page drawn wide enough for the pager only now asks for its diff.
             workers.submit_preview(app);
             needs_redraw = false;
-            show_title(terminal.backend_mut(), &mut title, app.root());
+            show_title(terminal.backend_mut(), &mut title, app.pane_title());
         }
         let wake_in = app.next_wake(SystemTime::now());
         let flow = tokio::select! {
@@ -377,9 +377,8 @@ fn draw(
     drawn
 }
 
-/// Titles the pane with the name of `root`, when that is not the title `shown`.
-fn show_title(out: &mut impl io::Write, shown: &mut String, root: &Path) {
-    let title = ui::root_name(root);
+/// Titles the pane `title`, when that is not the title `shown`.
+fn show_title(out: &mut impl io::Write, shown: &mut String, title: String) {
     if *shown == title {
         return;
     }

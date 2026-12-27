@@ -118,6 +118,9 @@ upstream = false
 [palette]
 spacing = false
 
+[pane]
+title_icon = ""
+
 [preview]
 position = "auto"
 diff_groups = "off"
@@ -146,6 +149,7 @@ command = "nvim"
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
 | `branch_row.upstream` | `false` | `true` (the row under the header names the branch's upstream, such as `origin/main`, while the pointer rests on the header; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
 | `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi`, `go` and `gr` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (only below, and only when the palette is at least 17 rows tall) | `src/app/palette.rs` |
+| `pane.title_icon` | `""` | text such as `"🌲"`, or any icon your terminal's font has, to put before the name of the tree's root in the pane's title, which Rex shows, with a space between them; empty or blank shows the name alone; spaces around the text and control characters in it are dropped; `theme.glyphs` doesn't change it | `src/app/pane.rs` |
 | `preview.position` | `"auto"` | where [a page](behaviour.md#the-page) goes in a pane of 100 columns or more: `auto` and `beside` (beside the tree), `below` (under it); a narrower pane gives the page all its room, so the key does nothing there | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](behaviour.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |

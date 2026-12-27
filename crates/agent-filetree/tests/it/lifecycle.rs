@@ -341,6 +341,16 @@ fn the_pane_is_titled_with_the_projects_name_until_it_quits() {
 }
 
 #[test]
+fn the_panes_title_starts_with_the_icon_the_config_names() {
+    let config_home = config_home("[theme]\nglyphs = \"text\"\n\n[pane]\ntitle_icon = \"🌲\"\n");
+    let config_home = config_home.path().to_str().unwrap();
+
+    let mut companion = Companion::start(&[], &[("XDG_CONFIG_HOME", config_home)]);
+
+    companion.wait_for(&title(&format!("🌲 {ROOT_NAME}")));
+}
+
+#[test]
 fn a_tree_inside_a_project_git_cannot_read_shows_the_project_and_its_path_there() {
     let sandbox = tempfile::tempdir().unwrap();
     let project = sandbox.path().join("monorepo");

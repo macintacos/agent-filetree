@@ -68,6 +68,7 @@ fn bad_config_exits_naming_the_key_and_line() {
         ("[keymap]\nqiut = [\"x\"]\n", &["line 2", "qiut"]),
         ("[keymap]\nquit = [\"<C-\"]\n", &["line 2", "<C-"]),
         ("[feed]\nheight = 0\n", &["line 2", "height"]),
+        ("[pane]\ntitle_icon = 1\n", &["line 2", "title_icon"]),
         ("[feed\n", &["line 1"]),
     ];
 
