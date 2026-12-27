@@ -407,9 +407,10 @@ impl Reader<'_> {
             }
         };
         let Range { start, end } = byte_range(span?);
-        let before = slice(self.line, 0..start)
-            .trim_end()
-            .trim_end_matches(['<', '>', '&', '|', '-'])
+        let before = slice(self.line, 0..start).trim_end();
+        let before = before
+            .strip_suffix(operator(redirect).as_str())
+            .unwrap_or(before)
             .trim_end_matches(|c: char| c.is_ascii_digit());
 
         Some(before.len()..end)
@@ -703,6 +704,17 @@ fn written(line: &str, spans: impl IntoIterator<Item = Range<usize>>) -> String 
         .reduce(|whole, span| whole.start.min(span.start)..whole.end.max(span.end))
         .map_or("", |whole| slice(line, whole).trim())
         .to_owned()
+}
+
+fn operator(redirect: &IoRedirect) -> String {
+    match redirect {
+        IoRedirect::File(_, kind, _) => kind.to_string(),
+        IoRedirect::HereDocument(_, document) if document.remove_tabs => "<<-".to_owned(),
+        IoRedirect::HereDocument(..) => "<<".to_owned(),
+        IoRedirect::HereString(..) => "<<<".to_owned(),
+        IoRedirect::OutputAndError(_, true) => "&>>".to_owned(),
+        IoRedirect::OutputAndError(_, false) => "&>".to_owned(),
+    }
 }
 
 fn byte_range(span: &SourceSpan) -> Range<usize> {

@@ -371,6 +371,20 @@ fn splits_and_classifies_each_form() {
 }
 
 #[test]
+fn starts_a_command_at_its_leading_redirect() {
+    let rows = [
+        ("x&<a", ["x", "<a"]),
+        ("x&&<a cat", ["x", "<a cat"]),
+        ("x|<<<a cat", ["x", "<<<a cat"]),
+        ("x&&2>>a cat", ["x", "2>>a cat"]),
+        ("x&<<-E cat\na\nE", ["x", "<<-E cat\na"]),
+    ];
+    for (command, expected) in rows {
+        assert_eq!(texts(&run(command)), expected, "{command}");
+    }
+}
+
+#[test]
 fn proves_by_exit_only_what_the_exit_status_covers() {
     let rows: [(&str, &[&str]); 28] = [
         ("a && b && c", &["a", "b", "c"]),
