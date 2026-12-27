@@ -407,13 +407,13 @@ impl Reader<'_> {
             }
         };
         let Range { start, end } = byte_range(span?);
-        let before = slice(self.line, 0..start).trim_end();
-        let before = before
+        let before_word = slice(self.line, 0..start).trim_end();
+        let before_redirect = before_word
             .strip_suffix(operator(redirect).as_str())
-            .unwrap_or(before)
+            .unwrap_or(before_word)
             .trim_end_matches(|c: char| c.is_ascii_digit());
 
-        Some(before.len()..end)
+        Some(before_redirect.len()..end)
     }
 
     /// Adds a command at `span` whose words are left unread.
