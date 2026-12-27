@@ -8,7 +8,6 @@ use brush_parser::ast::{
     CompoundList, CompoundListItem, ExtendedTestExpr, IoFileRedirectKind, IoFileRedirectTarget,
     IoRedirect, Pipeline, PipelineOperator, SeparatorOperator, SimpleCommand, SourceLocation,
 };
-use brush_parser::word::{self, WordPiece, WordPieceWithSource};
 use brush_parser::{ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str};
 use tracing::{Dispatch, dispatcher};
 
@@ -21,13 +20,6 @@ const MAX_TOKENS: usize = 4096;
 /// The most a line's opening words may weigh together. The parser recurses into each, and takes
 /// time exponential in the `(` and `case` among them.
 const MAX_OPENING_WEIGHT: usize = 16;
-
-/// The most `(` a word is parsed with. The parser recurses into each, as in `$((((1))))`.
-const MAX_WORD_PARENS: usize = 256;
-
-/// The most array elements, such as `a[1]`, a word is parsed with. The parser recurses into each,
-/// and takes time exponential in those nested in one another.
-const MAX_WORD_ELEMENTS: usize = 4;
 
 /// One step of running a line.
 #[derive(Debug)]
@@ -173,29 +165,24 @@ fn is_safe_to_parse(tokens: &[Token]) -> bool {
 
     tokens.len() <= MAX_TOKENS
         && opening_weight <= MAX_OPENING_WEIGHT
-        && tokens
-            .iter()
-            .map(Token::to_str)
-            .all(|word| !starts_with_element(word) || is_safe_word(word))
+        && !tokens.iter().enumerate().any(|(at, token)| {
+            // A heredoc's body is the token after its tag.
+            let is_heredoc_body = at >= 2 && matches!(tokens[at - 2].to_str(), "<<" | "<<-");
+            !is_heredoc_body && nests_in_element(token.to_str())
+        })
 }
 
-/// Whether `word` nests little enough to parse. The parser looks for array elements only at a
-/// word's start and in what a `$` expands.
-fn is_safe_word(word: &str) -> bool {
-    let may_name_elements = word.contains('$') || starts_with_element(word);
-    let elements = word
-        .as_bytes()
-        .windows(2)
-        .filter(|pair| is_name_byte(pair[0]) && pair[1] == b'[')
-        .count();
-
-    word.matches('(').count() <= MAX_WORD_PARENS
-        && (!may_name_elements || elements <= MAX_WORD_ELEMENTS)
-}
-
-fn starts_with_element(word: &str) -> bool {
-    word.split_once('[')
-        .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_name_byte))
+/// Whether `word` starts with an array element, such as `a[1]`, whose index could nest something.
+/// The parser recurses into it, and takes time exponential in how deep it nests.
+fn nests_in_element(word: &str) -> bool {
+    word.split_once('[').is_some_and(|(name, rest)| {
+        let index = rest.split(']').next().unwrap_or_default();
+        !name.is_empty()
+            && name.bytes().all(is_name_byte)
+            // A quoted or escaped `]` may not end the index, so what follows it counts too.
+            && index.contains(['\\', '\'', '"', '`', '(', '[', '{'])
+            && rest.contains(['`', '(', '[', '{'])
+    })
 }
 
 fn is_name_byte(byte: u8) -> bool {
@@ -603,61 +590,48 @@ impl Word {
         }
     }
 
+    /// Reads `word` in one pass. The parser's own word reader recurses into expansions, and takes
+    /// time exponential in how deep they nest.
     fn read(word: &ast::Word) -> Self {
-        let raw = word.value.as_str();
         let mut read = Self::literal("");
-        if is_safe_word(raw)
-            && let Ok(pieces) = word::parse(raw, &ParserOptions::default())
-        {
-            read.extend(raw, &pieces);
-            if has_braces(&pieces) {
-                read.form = Form::Unknown;
+        let mut unquoted = String::new();
+        let mut quote = None;
+        let mut chars = word.value.chars().peekable();
+        if chars.peek() == Some(&'~') {
+            read.form = Form::Unknown;
+        }
+
+        while let Some(char) = chars.next() {
+            match (char, quote) {
+                ('\\', None) => read.text.extend(chars.next().filter(|next| *next != '\n')),
+                ('\\', Some('"')) => match chars.next_if(|next| "$`\"\\\n".contains(*next)) {
+                    Some('\n') => {}
+                    escaped => read.text.push(escaped.unwrap_or(char)),
+                },
+                (_, Some(open)) if char == open => quote = None,
+                ('\'' | '"', None) => quote = Some(char),
+                (_, Some('\'')) => read.text.push(char),
+                _ => {
+                    if starts_expansion(char, chars.peek().copied(), quote.is_some()) {
+                        read.form = Form::Unknown;
+                    }
+                    if quote.is_none() {
+                        unquoted.push(char);
+                        // An unquoted `(` in a word is an extended glob's, as in `!(a)`.
+                        if read.form == Form::Literal && "*?[(".contains(char) {
+                            read.form = Form::Glob(read.text.len());
+                        }
+                    }
+                    read.text.push(char);
+                }
             }
-        } else {
-            raw.clone_into(&mut read.text);
+        }
+
+        if has_braces(&unquoted) {
             read.form = Form::Unknown;
         }
 
         read
-    }
-
-    fn extend(&mut self, raw: &str, pieces: &[WordPieceWithSource]) {
-        for piece in pieces {
-            match &piece.piece {
-                WordPiece::Text(text) => {
-                    if self.form == Form::Literal
-                        // An unquoted `(` in a word is an extended glob's, as in `!(a)`.
-                        && let Some(at) = text.find(['*', '?', '[', '('])
-                    {
-                        self.form = Form::Glob(self.text.len() + at);
-                    }
-                    self.text.push_str(text);
-                }
-                WordPiece::SingleQuotedText(text) => self.text.push_str(text),
-                WordPiece::EscapeSequence(escape) => {
-                    let escaped = escape.strip_prefix('\\').unwrap_or(escape);
-                    self.text.push_str(escaped.trim_start_matches('\n'));
-                }
-                WordPiece::DoubleQuotedSequence(pieces)
-                | WordPiece::GettextDoubleQuotedSequence(pieces) => {
-                    let outer_form = self.form;
-                    self.extend(raw, pieces);
-                    if matches!(self.form, Form::Glob(_)) {
-                        self.form = outer_form;
-                    }
-                }
-                WordPiece::AnsiCQuotedText(_)
-                | WordPiece::TildeExpansion(_)
-                | WordPiece::ParameterExpansion(_)
-                | WordPiece::CommandSubstitution(_)
-                | WordPiece::BackquotedCommandSubstitution(_)
-                | WordPiece::ArithmeticExpression(_) => {
-                    self.form = Form::Unknown;
-                    self.text
-                        .push_str(slice(raw, piece.start_index..piece.end_index));
-                }
-            }
-        }
     }
 
     /// Whether its text says which program runs.
@@ -667,17 +641,23 @@ impl Word {
     }
 }
 
-/// Whether the shell may make several words of `pieces`, as of `{a,b}`. The parser's own check
-/// overflows the stack on a long run of `{`.
-fn has_braces(pieces: &[WordPieceWithSource]) -> bool {
-    let unquoted: String = pieces
-        .iter()
-        .filter_map(|piece| match &piece.piece {
-            WordPiece::Text(text) => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+/// Whether the shell puts something else in place of `char` and what follows it, outside single
+/// quotes.
+fn starts_expansion(char: char, next: Option<char>, in_double_quotes: bool) -> bool {
+    match char {
+        '`' => true,
+        '$' => next.is_some_and(|next| {
+            next.is_ascii_alphanumeric()
+                || "_{([@*#?-$!".contains(next)
+                || !in_double_quotes && matches!(next, '\'' | '"')
+        }),
+        _ => false,
+    }
+}
 
+/// Whether the shell may make several words of one that holds `unquoted` outside its quotes, as of
+/// `{a,b}`.
+fn has_braces(unquoted: &str) -> bool {
     unquoted
         .split_once('{')
         .and_then(|(_, rest)| rest.rsplit_once('}'))

@@ -935,8 +935,9 @@ fn reads_a_line_with_many_brackets() {
 }
 
 #[test]
-fn claims_nothing_of_a_word_with_many_brackets() {
+fn claims_nothing_of_an_argument_that_nests_expansions() {
     let words = [
+        format!("{}1{}", r#""x$(("#.repeat(32), r#"))""#.repeat(32)),
         format!("$({}1{})", "(".repeat(5_000), ")".repeat(5_000)),
         format!("$(({}a{}))", "a[".repeat(5_000), "]".repeat(5_000)),
         format!(r#""${{a[{}]}}""#, r"a[\\".repeat(24)),
@@ -950,8 +951,50 @@ fn claims_nothing_of_a_word_with_many_brackets() {
 
 #[test]
 fn reads_a_line_that_names_array_elements() {
-    let subs = run(r#"rm "${files[0]}" a[1] b"#);
-    assert_eq!(effects(&subs), [write(Some(WriteKind::Deleted), &["/w/b"])]);
+    let commands = [
+        r#"rm "${files[0]}" a[1] b"#,
+        "files[0]=$(ls); rm b",
+        r#"m["key"]=v; rm b"#,
+    ];
+    for command in commands {
+        let deleted = write(Some(WriteKind::Deleted), &["/w/b"]);
+        assert_eq!(effects(&run(command)), [deleted], "{command}");
+    }
+}
+
+#[test]
+fn reads_a_line_whose_heredoc_starts_with_an_array_element() {
+    let command = "cat b.txt; cat > x.py <<'EOF'\nr[0] = a[1] + b[2] + c[3] + d[4]\nEOF";
+    let subs = parse(command, Path::new("/w"));
+
+    assert_eq!(effects(&subs), [write(None, &["/w/x.py"])]);
+    let named: Vec<Option<Names>> = subs.into_iter().map(|sub| sub.names).collect();
+    assert_eq!(named, [read(&["/w/b.txt"]), read(&[])]);
+}
+
+#[test]
+fn unquotes_a_word_as_the_shell_does() {
+    let rows = [
+        (r#"'a "$x" \b'"#, Some(r#"/w/a "$x" \b"#)),
+        (r#""it's a""#, Some("/w/it's a")),
+        (r#"a'b'"c"d"#, Some("/w/abcd")),
+        (r"\$x", Some("/w/$x")),
+        (r#""a\"b""#, Some(r#"/w/a"b"#)),
+        (r#""a\d""#, Some(r"/w/a\d")),
+        ("a\\\nb", Some("/w/ab")),
+        ("\"a\\\nb\"", Some("/w/ab")),
+        (r#""a$""#, Some("/w/a$")),
+        ("a$", Some("/w/a$")),
+        (r#"'*'"?"\["#, Some("/w/*?[")),
+        ("'{a,b}'", Some("/w/{a,b}")),
+        (r#"$"a""#, None),
+        (r#""`a`""#, None),
+    ];
+    for (word, path) in rows {
+        let deleted = path.map(|path| write(Some(WriteKind::Deleted), &[path]));
+        let subs = run(&format!("rm {word}"));
+        assert_eq!(effects(&subs), Vec::from_iter(deleted), "{word}");
+    }
 }
 
 #[test]

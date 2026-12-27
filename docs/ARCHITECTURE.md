@@ -1553,10 +1553,10 @@ words that open a construct, such as `(`, `{`, `if` or `!`, with `case` counting
 line with more than 4,096 tokens, or whose opening words add up to more than 16, is not
 parsed. No closing word lowers the count, because `}` or `done` may be a plain argument
 and a `)` may end a `case` pattern. Such a line, and any other the parser rejects, is one
-sub-command of which nothing is known. A word with more than 256 `(`, or with more than
-four array elements such as `a[1]` where it holds a `$`, is an argument of which nothing
-is known, and a line with a word that starts with an element and breaks either limit is
-not parsed.
+sub-command of which nothing is known. `line.rs` unquotes words itself, in one pass,
+because the parser's own word reader takes exponential time on nested expansions. A line
+is not parsed either when a word other than a heredoc's body starts with an array element
+whose index could nest something, as in `a[$((1))]=x`.
 
 `shell::parse` follows those steps and says what each sub-command names:
 `SubCommand::names` holds the paths, whether the program reads, edits, searches or runs
