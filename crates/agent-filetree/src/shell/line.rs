@@ -14,15 +14,15 @@ use tracing::{Dispatch, dispatcher};
 use super::programs::Input;
 
 /// The longest line to read. The tokenizer takes time quadratic in what follows a heredoc's tag.
-const MAX_LINE_BYTES: usize = 64 * 1024;
+const MAX_LINE_BYTES: usize = 48 * 1024;
 
 /// The most tokens a line is parsed with. The parser recurses once per `&&` inside `[[ ]]`, so a
 /// longer line could overflow the stack.
 const MAX_TOKENS: usize = 4096;
 
-/// The most a line's opening words may weigh together. The parser recurses into each, and takes
-/// time exponential in the `(` and `case` among them.
-const MAX_OPENING_WEIGHT: usize = 16;
+/// The most work to parse a line with: its tokens, doubled for each word that opens a construct.
+/// The parser recurses into each, and may read all that follows a `(` or a `case`'s arm twice.
+const MAX_WORK: usize = 1 << 20;
 
 /// One step of running a line.
 #[derive(Debug)]
@@ -160,7 +160,7 @@ fn parse(line: &str) -> Option<ast::Program> {
 /// Whether `tokens` are few enough, and open and nest few enough constructs, to parse. No word
 /// counts as closing one: `}` or `done` may be an argument, and a `)` may end a `case` pattern.
 fn is_safe_to_parse(tokens: &[Token]) -> bool {
-    let opening_weight: usize = tokens
+    let doublings: u32 = tokens
         .iter()
         .map(|token| match token.to_str() {
             // The parser reads an arm with no `;;` twice.
@@ -171,7 +171,7 @@ fn is_safe_to_parse(tokens: &[Token]) -> bool {
         .sum();
 
     tokens.len() <= MAX_TOKENS
-        && opening_weight <= MAX_OPENING_WEIGHT
+        && tokens.len() <= MAX_WORK.checked_shr(doublings).unwrap_or(0)
         && !tokens.iter().enumerate().any(|(at, token)| {
             // A heredoc's body is the token after its tag.
             let is_heredoc_body = at >= 2

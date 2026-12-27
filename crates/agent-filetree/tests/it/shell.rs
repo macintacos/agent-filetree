@@ -885,6 +885,8 @@ fn leaves_a_line_it_cannot_parse_unread() {
     let rows = [
         "rm a; fi".to_owned(),
         "(".repeat(100),
+        "(".repeat(16) + &"\n".repeat(4_000),
+        format!("{}rm a{}", "( ".repeat(16), " )".repeat(16)),
         nested("( ", "rm a", " )"),
         nested("{ ", "rm a;", " }"),
         nested("if a; then ", "rm a", "; fi"),
@@ -902,7 +904,7 @@ fn leaves_a_line_it_cannot_parse_unread() {
         format!("rm {}", nested("a[", "a", "]")),
         format!("rm {}", r"a[\\".repeat(24)),
         format!("cat <<'<<' x {}\nb\n<<", nested("a[", "a", "]")),
-        format!("rm {}", "a".repeat(64 * 1024)),
+        format!("rm {}", "a".repeat(48 * 1024)),
     ];
     for command in rows {
         let unread = SubCommand {
@@ -917,7 +919,7 @@ fn leaves_a_line_it_cannot_parse_unread() {
 fn reads_a_line_with_many_brackets() {
     let rows = [
         (
-            format!("{}rm a{}", "( ".repeat(16), " )".repeat(16)),
+            format!("{}rm a{}", "( ".repeat(12), " )".repeat(12)),
             "/w/a",
         ),
         (
@@ -925,8 +927,8 @@ fn reads_a_line_with_many_brackets() {
             "/w/a",
         ),
         (
-            "rm /".to_owned() + &"{a,".repeat(20_000),
-            &("/".to_owned() + &"{a,".repeat(20_000)),
+            "rm /".to_owned() + &"{a,".repeat(16_000),
+            &("/".to_owned() + &"{a,".repeat(16_000)),
         ),
     ];
     for (command, path) in rows {
