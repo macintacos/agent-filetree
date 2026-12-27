@@ -19,7 +19,8 @@ pub(super) struct Call<'a> {
 pub(super) enum Input {
     Inherited,
     Piped,
-    File,
+    /// A file, a heredoc or a here-string.
+    Given,
 }
 
 /// What `call` names, besides its redirects; `None` for a program whose effects say it all, or
@@ -279,7 +280,7 @@ impl ByDefault {
     /// Whether a program run with `options` and `input` looks through the folder it runs in.
     fn is_current_folder(self, options: &[&str], input: Input) -> bool {
         match self {
-            _ if input == Input::File => false,
+            _ if input == Input::Given => false,
             Self::Nothing => false,
             Self::Folder => true,
             Self::FolderIfRecursive => options

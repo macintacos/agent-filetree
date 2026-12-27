@@ -205,11 +205,7 @@ fn write_rows() -> Vec<Row> {
         ),
         (
             "rm a # b",
-            vec![sub(
-                "rm a # b",
-                false,
-                vec![write(Some(Deleted), &["/w/a"])],
-            )],
+            vec![sub("rm a", false, vec![write(Some(Deleted), &["/w/a"])])],
         ),
         (
             r"rm a\ b",
@@ -306,6 +302,15 @@ fn redirect_rows() -> Vec<Row> {
         ("make &> out.txt", vec![out("make &> out.txt")]),
         ("make &>> out.txt", vec![out("make &>> out.txt")]),
         ("make 2>> out.txt", vec![out("make 2>> out.txt")]),
+        ("> out.txt", vec![out("> out.txt")]),
+        (
+            "cat > out.txt <<'EOF'\n$x; rm y\nEOF",
+            vec![out("cat > out.txt <<'EOF'\n$x; rm y")],
+        ),
+        (
+            "{ a && b; } > out.txt",
+            vec![plain("a"), plain("b"), out("> out.txt")],
+        ),
         (
             "make 2>&1 | tee x",
             vec![
@@ -367,7 +372,7 @@ fn splits_and_classifies_each_form() {
 
 #[test]
 fn proves_by_exit_only_what_the_exit_status_covers() {
-    let rows: [(&str, &[&str]); 12] = [
+    let rows: [(&str, &[&str]); 26] = [
         ("a && b && c", &["a", "b", "c"]),
         ("a; b", &["b"]),
         ("a | b", &["b"]),
@@ -376,7 +381,21 @@ fn proves_by_exit_only_what_the_exit_status_covers() {
         ("a || b", &[]),
         ("x || a && b", &["b"]),
         ("a && b || c", &[]),
-        (r#"a && b "$(c)""#, &[]),
+        (r#"a && b "$(c)""#, &["a", r#"b "$(c)""#]),
+        ("a & b", &["b"]),
+        ("a && b &", &[]),
+        ("! a", &[]),
+        ("(a; b)", &["b"]),
+        ("{ a && b; }", &["a", "b"]),
+        ("a && { b || c; }", &["a"]),
+        ("if a; then b; fi", &[]),
+        ("while a; do b; done", &[]),
+        ("case a in a) b;; esac", &[]),
+        ("test a && exit; b", &[]),
+        ("if a; then exit 0; fi; b", &[]),
+        ("a || exit 1; b", &["b"]),
+        ("(exit); b", &["b"]),
+        ("f() { exit; }; f; b", &[]),
         (
             "git add -A && git commit -m x && git push",
             &["git add -A", "git commit -m x", "git push"],
@@ -396,13 +415,12 @@ fn proves_by_exit_only_what_the_exit_status_covers() {
 }
 
 /// A command, the texts it splits into when they matter, and every effect it yields.
-type StopRow = (&'static str, Option<Vec<&'static str>>, Vec<Effect>);
+type EffectRow = (&'static str, Option<Vec<&'static str>>, Vec<Effect>);
 
 #[test]
-fn stops_at_what_it_cannot_follow() {
+fn claims_only_what_it_can_follow() {
     let commit_none = || vec![git(GitAction::Commit, None)];
-    let heredoc = "git commit -m \"$(cat <<'EOF'\nmsg; rm -rf x\nEOF\n)\" && git push";
-    let rows: Vec<StopRow> = vec![
+    let rows: Vec<EffectRow> = vec![
         ("rm $FILE", None, vec![]),
         ("rm *.log", None, vec![]),
         ("rm ~/x", None, vec![]),
@@ -418,27 +436,18 @@ fn stops_at_what_it_cannot_follow() {
         ("mkdir -m 755 x", None, vec![]),
         ("touch -d now x", None, vec![]),
         (
-            heredoc,
-            Some(vec![heredoc]),
-            vec![git(GitAction::Commit, Some("/w"))],
-        ),
-        (
             "cd ${REPO} && git commit -m x",
             Some(vec!["cd ${REPO}", "git commit -m x"]),
             commit_none(),
         ),
         (
             "cd ${X:-y} && git commit -m x",
-            Some(vec!["cd ${X:-y} && git commit -m x"]),
-            vec![],
+            Some(vec!["cd ${X:-y}", "git commit -m x"]),
+            commit_none(),
         ),
         (r#"for f in *.txt; do rm "$f"; done"#, None, vec![]),
-        ("(cd x && rm a)", None, vec![]),
-        ("{ cd x; rm a; }", None, vec![]),
-        ("if true; then rm a; fi", None, vec![]),
         ("rm `cat list`", None, vec![]),
         (r#"echo "unbalanced && rm a"#, None, vec![]),
-        ("sleep 1 & rm a", None, vec![]),
         ("cat <<EOF > f", None, vec![]),
         ("cd x | cat; git commit -m y", None, commit_none()),
         ("cat | cd x; git commit -m y", None, commit_none()),
@@ -453,7 +462,81 @@ fn stops_at_what_it_cannot_follow() {
         ("builtin cd x; git commit -m y", None, commit_none()),
         ("command cd x; git commit -m y", None, commit_none()),
         ("mv d n/", None, vec![]),
+        ("a || cd x; rm b", None, vec![]),
+        ("if a; then cd x; fi; rm b", None, vec![]),
+        ("case a in a) cd x;; esac; rm b", None, vec![]),
+        ("while a; do rm b; cd ..; done; rm c", None, vec![]),
+        ("f() { cd x; }; f; rm a", None, vec![]),
+        ("{ cd x; } > out.txt", None, vec![]),
+        ("rm {a,b}", None, vec![]),
+        ("rm a{1..3}", None, vec![]),
+        ("rm $'a'", None, vec![]),
     ];
+    check_effects(rows);
+}
+
+#[test]
+fn follows_the_parts_of_a_compound_command() {
+    use GitAction::{Commit, Push};
+    let deleted = |path| write(Some(WriteKind::Deleted), &[path]);
+    let commit = "git commit -m \"$(cat <<'EOF'\nmsg; rm -rf x\nEOF\n)\"";
+    let rows: Vec<EffectRow> = vec![
+        (
+            "git commit -m \"$(cat <<'EOF'\nmsg; rm -rf x\nEOF\n)\" && git push",
+            Some(vec![commit, "git push"]),
+            vec![git(Commit, Some("/w")), git(Push, Some("/w"))],
+        ),
+        (
+            "git commit -F - <<EOF && git push\n\nfix: z\nEOF",
+            Some(vec!["git commit -F - <<EOF\n\nfix: z", "git push"]),
+            vec![git(Commit, Some("/w")), git(Push, Some("/w"))],
+        ),
+        (
+            "(cd x && rm a); rm b",
+            Some(vec!["cd x", "rm a", "rm b"]),
+            vec![deleted("/w/x/a"), deleted("/w/b")],
+        ),
+        (
+            "{ cd x; rm a; }; rm b",
+            Some(vec!["cd x", "rm a", "rm b"]),
+            vec![deleted("/w/x/a"), deleted("/w/x/b")],
+        ),
+        (
+            "cd x & rm a",
+            Some(vec!["cd x", "rm a"]),
+            vec![deleted("/w/a")],
+        ),
+        (
+            "if cd x; then rm a; else rm b; fi; rm c",
+            Some(vec!["cd x", "rm a", "rm b", "rm c"]),
+            vec![deleted("/w/x/a"), deleted("/w/x/b"), deleted("/w/x/c")],
+        ),
+        (
+            "until a; do rm b; done; rm c",
+            Some(vec!["a", "rm b", "rm c"]),
+            vec![deleted("/w/b"), deleted("/w/c")],
+        ),
+        (
+            "for i in 1 2; do rm $i; done; rm é a@{1}",
+            Some(vec!["rm $i", "rm é a@{1}"]),
+            vec![deleted("/w/é"), deleted("/w/a@{1}")],
+        ),
+        (
+            "case $x in a|b) rm a;; *) rm b;; esac",
+            Some(vec!["rm a", "rm b"]),
+            vec![deleted("/w/a"), deleted("/w/b")],
+        ),
+        (
+            "f() { rm a; }; rm b",
+            Some(vec!["f() { rm a; }", "rm b"]),
+            vec![deleted("/w/b")],
+        ),
+        ("# why\nrm a", Some(vec!["rm a"]), vec![deleted("/w/a")]),
+    ];
+    check_effects(rows);
+}
+
+fn check_effects(rows: Vec<EffectRow>) {
     for (command, expected_texts, expected) in rows {
         let subs = run(command);
         assert_eq!(effects(&subs), expected, "{command}");
@@ -690,7 +773,47 @@ fn line_rows() -> Vec<NamesRow> {
         (r#"cat ~/a "$B""#, vec![read(&[])]),
         ("cat a || cat b", vec![read(&["/w/a"]), None]),
         ("cat a ||\ncat b", vec![read(&["/w/a"]), None]),
-        ("cat a `cat b`", vec![None]),
+        ("cat a `cat b`", vec![read(&["/w/a"])]),
+        (r#"cat "$(pwd)/a" b"#, vec![read(&["/w/b"])]),
+        ("cat {a,b}.rs c", vec![read(&["/w/c"])]),
+        (
+            "cat > a <<'EOF'\nx\nEOF\ncat b",
+            vec![read(&[]), read(&["/w/b"])],
+        ),
+        (
+            "python3 - <<'EOF' && cat a\nopen('b')\nEOF",
+            vec![other(&[]), read(&["/w/a"])],
+        ),
+        ("rg needle <<< a", vec![grep(&[])]),
+        (
+            "(cd x && cat a); cat b",
+            vec![None, read(&["/w/x/a"]), read(&["/w/b"])],
+        ),
+        (
+            "if grep -q needle a; then cat b; fi; cat c",
+            vec![grep(&["/w/a"]), None, read(&["/w/c"])],
+        ),
+        (
+            "while true; do cat b; done < a",
+            vec![other(&[]), None, read(&["/w/a"])],
+        ),
+        (
+            "for i in 1 2; do cat a; done; cat b",
+            vec![None, read(&["/w/b"])],
+        ),
+        ("cat a | { rg needle; }", vec![read(&["/w/a"]), grep(&[])]),
+        ("{ rg needle; } < a", vec![grep(&[]), read(&["/w/a"])]),
+        ("diff <(cat a) b", vec![answering(read(&["/w/b"]))]),
+        (
+            "[[ -f a && ! $b == c ]] && cat d",
+            vec![other(&["/w/a", "/w/c"]), read(&["/w/d"])],
+        ),
+        ("time cat a", vec![read(&["/w/a"])]),
+        ("! cat a", vec![read(&["/w/a"])]),
+        (
+            "cat a && exit; cat b",
+            vec![read(&["/w/a"]), other(&[]), None],
+        ),
         ("$TOOL a", vec![None]),
         ("FOO=1 cat a", vec![read(&["/w/a"])]),
         (
@@ -744,13 +867,62 @@ fn reads_commit_shas() {
     }
 }
 
+#[test]
+fn leaves_a_line_it_cannot_parse_unread() {
+    let nested = |open: &str, inner: &str, close: &str| {
+        format!("{}{inner}{}", open.repeat(5_000), close.repeat(5_000))
+    };
+    let rows = [
+        "rm a; fi".to_owned(),
+        "(".repeat(100),
+        nested("( ", "rm a", " )"),
+        nested("{ ", "rm a;", " }"),
+        nested("if a; then ", "rm a", "; fi"),
+        nested("while ", "rm a", "; do b; done"),
+        nested("rm $(", "a", ")"),
+        nested("coproc ", "rm a", ""),
+    ];
+    for command in rows {
+        let unread = SubCommand {
+            proven_by_exit: false,
+            ..plain(&command)
+        };
+        assert_eq!(run(&command), [unread]);
+    }
+}
+
+#[test]
+fn reads_a_line_with_many_brackets() {
+    let rows = [
+        (
+            format!("{}rm a{}", "( ".repeat(16), " )".repeat(16)),
+            "/w/a",
+        ),
+        (
+            "rm a <<'EOF'\n".to_owned() + &"( ".repeat(5_000) + "\nEOF",
+            "/w/a",
+        ),
+        (
+            "rm /".to_owned() + &"{a,".repeat(20_000),
+            &("/".to_owned() + &"{a,".repeat(20_000)),
+        ),
+    ];
+    for (command, path) in rows {
+        let subs = run(&command);
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].effects, [write(Some(WriteKind::Deleted), &[path])]);
+    }
+}
+
 fn check_invariants(command: &str) {
     let mut rest = command;
     for sub in parse(command, Path::new("/w")) {
+        // A heredoc's body follows the whole line it starts on, not its own command.
+        let line = sub.text.lines().next().unwrap_or_default();
         let at = rest
-            .find(&sub.text)
+            .find(line)
             .expect("text should follow the previous one");
-        rest = &rest[at + sub.text.len()..];
+        rest = &rest[at + line.len()..];
         let effect_paths = sub.effects.into_iter().flat_map(|effect| match effect {
             Effect::Write { paths, .. } => paths,
             Effect::Git { dir, .. } => dir.into_iter().collect(),

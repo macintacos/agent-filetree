@@ -3,18 +3,19 @@
 //! call produced. It never guesses: whatever it cannot follow yields no path.
 
 use std::path::{Component, Path, PathBuf};
-use std::{iter::Peekable, mem, str::CharIndices};
 
 use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
 
+mod line;
 mod programs;
 
-use programs::{Call, Input};
+use line::{Form, Segment, Step, Word};
+use programs::Call;
 
 /// One sub-command of a command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubCommand {
-    /// The sub-command as the agent wrote it, trimmed.
+    /// The sub-command as the agent wrote it, trimmed, then the body of each heredoc it opens.
     pub text: String,
     /// Whether its program is `git` or `gh`.
     pub runs_git: bool,
@@ -79,31 +80,29 @@ pub enum Effect {
 /// `workdir` must be absolute.
 #[must_use]
 pub fn parse(command: &str, workdir: &Path) -> Vec<SubCommand> {
-    let segments = split(command);
-    let proven = proven_by_exit(&segments);
     let mut dir = Some(normalize(workdir));
+    let mut outer_dirs = Vec::new();
     let mut subs = Vec::new();
-    for (i, (segment, proven_by_exit)) in segments.iter().zip(proven).enumerate() {
-        let (sub, next) = classify(segment, dir.as_deref());
-        subs.push(SubCommand {
-            proven_by_exit,
-            names: sub.names.filter(|_| !is_or_fallback(&segments, i)),
-            ..sub
-        });
-        dir = next;
+    for step in line::read(command) {
+        match step {
+            Step::Run(segment) => {
+                let (sub, next) = classify(&segment, dir.as_deref());
+                subs.push(sub);
+                dir = next;
+            }
+            Step::Enter => outer_dirs.push(dir.clone()),
+            Step::Leave => dir = outer_dirs.pop().flatten(),
+            Step::Lost => dir = None,
+        }
     }
 
     subs
 }
 
-/// Whether `command` holds a program that may leave the shell in another folder, or a part that
-/// can't be read.
+/// Whether `command` holds a program that may leave the shell in another folder, or can't be
+/// read.
 pub(crate) fn may_change_folder(command: &str) -> bool {
-    split(command).iter().any(|segment| {
-        segment.stopped
-            || program(&segment.words)
-                .is_some_and(|(program, args)| !is_known(program) || changes_folder(program, args))
-    })
+    line::may_change_folder(&line::read(command))
 }
 
 /// The SHA `git commit` printed on `line`, if it is the commit's summary line.
@@ -207,35 +206,6 @@ pub(crate) fn proven_activities(
         .collect()
 }
 
-/// For each segment, whether a zero exit of the whole line proves it succeeded. Without
-/// `pipefail` a pipeline's status is its last command's, `|` binds tighter than `&&`/`||`,
-/// and those bind tighter than `;`/newline.
-fn proven_by_exit(segments: &[Segment]) -> Vec<bool> {
-    let n = segments.len();
-    if segments.last().is_none_or(|last| last.stopped) {
-        return vec![false; n];
-    }
-    let join = |i: usize| (i + 1 < n).then_some(segments[i].join);
-
-    (0..n)
-        .map(|i| {
-            let nothing_after_masks_exit =
-                (i..n).all(|j| !matches!(join(j), Some(Join::List | Join::Or)));
-
-            join(i) != Some(Join::Pipe) && nothing_after_masks_exit && !is_or_fallback(segments, i)
-        })
-        .collect()
-}
-
-/// Whether the pipeline that holds `segments[i]` follows `||`, so it may never have run.
-fn is_or_fallback(segments: &[Segment], i: usize) -> bool {
-    let pipeline_start = segments[..=i]
-        .iter()
-        .rfind(|segment| segment.before != Some(Join::Pipe));
-
-    pipeline_start.is_some_and(|segment| segment.before == Some(Join::Or))
-}
-
 /// `path` with `.` and `..` folded lexically, as the shell's own `cd` folds them.
 #[must_use]
 pub fn normalize(path: &Path) -> PathBuf {
@@ -259,368 +229,28 @@ pub fn join_normalized(dir: &Path, path: &str) -> PathBuf {
     normalize(&dir.join(path))
 }
 
-#[derive(Debug)]
-struct Word {
-    text: String,
-    form: Form,
-}
-
-/// Whether a word's text is what the program receives.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Form {
-    #[default]
-    Literal,
-    /// Its first unquoted glob character is at this byte of the text.
-    Glob(usize),
-    /// It holds a variable or a leading `~`.
-    Unknown,
-}
-
-/// What a redirect does with the word after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Redirect {
-    Writes,
-    Reads,
-    /// The word is a descriptor or the input itself, not a file.
-    NamesNoFile,
-}
-
-#[derive(Debug)]
-enum Token {
-    Word(Word),
-    Redirect(Redirect),
-    /// A separator spanning `start..end` of the command line.
-    Separator {
-        start: usize,
-        end: usize,
-        join: Join,
-    },
-}
-
-/// The separator that ends a segment.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Join {
-    And,
-    Or,
-    /// `;` or a newline.
-    #[default]
-    List,
-    Pipe,
-}
-
-#[derive(Debug)]
-struct Lexed {
-    tokens: Vec<Token>,
-    stopped: bool,
-}
-
-/// Lexing hit something it cannot follow; see [`Lexer::run`].
-#[derive(Debug)]
-struct Stopped;
-
-#[derive(Debug)]
-struct Lexer<'a> {
-    chars: Peekable<CharIndices<'a>>,
-    tokens: Vec<Token>,
-    word: String,
-    started: bool,
-    quoted: bool,
-    form: Form,
-}
-
-fn lex(command: &str) -> Lexed {
-    let mut lexer = Lexer {
-        chars: command.char_indices().peekable(),
-        tokens: Vec::new(),
-        word: String::new(),
-        started: false,
-        quoted: false,
-        form: Form::Literal,
-    };
-    let stopped = lexer.run().is_err();
-
-    Lexed {
-        tokens: lexer.tokens,
-        stopped,
-    }
-}
-
-impl Lexer<'_> {
-    // ponytail: no subshells, groups, substitutions, heredocs, control flow or background jobs;
-    // the sub-command in progress swallows the rest of the line. Follow them if agents lean on them.
-    fn run(&mut self) -> Result<(), Stopped> {
-        while let Some((at, c)) = self.chars.next() {
-            match c {
-                ' ' | '\t' => self.end_word(),
-                '\n' | ';' => self.separate(at, at + 1, Join::List),
-                '|' if self.eat('|') => self.separate(at, at + 2, Join::Or),
-                '|' => self.separate(at, at + 1, Join::Pipe),
-                '&' if self.eat('&') => self.separate(at, at + 2, Join::And),
-                '&' if self.eat('>') => {
-                    self.eat('>');
-                    self.redirect(Redirect::Writes);
-                }
-                '>' if self.eat('&') => self.redirect(Redirect::NamesNoFile),
-                '>' => {
-                    if !self.eat('>') {
-                        self.eat('|');
-                    }
-                    self.redirect(Redirect::Writes);
-                }
-                '<' if self.eat('<') => {
-                    if !self.eat('<') {
-                        return Err(Stopped);
-                    }
-                    self.redirect(Redirect::NamesNoFile);
-                }
-                '<' if self.eat('&') => self.redirect(Redirect::NamesNoFile),
-                '<' => self.redirect(Redirect::Reads),
-                '\\' => match self.chars.next() {
-                    Some((_, '\n')) | None => {}
-                    Some((_, escaped)) => self.push(escaped),
-                },
-                '\'' => self.single_quoted()?,
-                '"' => self.double_quoted()?,
-                '$' => self.dollar()?,
-                '{' if self.eat('}') => {
-                    self.push('{');
-                    self.push('}');
-                }
-                '&' | '`' | '(' | ')' | '{' | '}' => return Err(Stopped),
-                '*' | '?' | '[' => {
-                    if self.form == Form::Literal {
-                        self.form = Form::Glob(self.word.len());
-                    }
-                    self.push(c);
-                }
-                '~' if !self.started => self.unknown(c),
-                '#' if !self.started => {
-                    while self.chars.next_if(|&(_, next)| next != '\n').is_some() {}
-                }
-                _ => self.push(c),
-            }
-        }
-        self.end_word();
-
-        Ok(())
-    }
-
-    fn single_quoted(&mut self) -> Result<(), Stopped> {
-        self.started = true;
-        self.quoted = true;
-        loop {
-            match self.chars.next().ok_or(Stopped)? {
-                (_, '\'') => return Ok(()),
-                (_, c) => self.word.push(c),
-            }
-        }
-    }
-
-    fn double_quoted(&mut self) -> Result<(), Stopped> {
-        self.started = true;
-        self.quoted = true;
-        loop {
-            match self.chars.next().ok_or(Stopped)? {
-                (_, '"') => return Ok(()),
-                (_, '\\') => match self
-                    .chars
-                    .next_if(|&(_, c)| matches!(c, '"' | '\\' | '$' | '`'))
-                {
-                    Some((_, escaped)) => self.word.push(escaped),
-                    None => self.word.push('\\'),
-                },
-                (_, '$') => self.dollar()?,
-                (_, '`') => return Err(Stopped),
-                (_, c) => self.word.push(c),
-            }
-        }
-    }
-
-    fn dollar(&mut self) -> Result<(), Stopped> {
-        if self.eat('(') {
-            return Err(Stopped);
-        }
-        self.unknown('$');
-        if self.eat('{') {
-            let name_start = self
-                .chars
-                .next_if(|&(_, c)| c.is_ascii_alphabetic() || c == '_');
-            while self
-                .chars
-                .next_if(|&(_, c)| c.is_ascii_alphanumeric() || c == '_')
-                .is_some()
-            {}
-            if name_start.is_none() || !self.eat('}') {
-                return Err(Stopped);
-            }
-        }
-
-        Ok(())
-    }
-
-    fn eat(&mut self, expected: char) -> bool {
-        self.chars.next_if(|&(_, c)| c == expected).is_some()
-    }
-
-    fn push(&mut self, c: char) {
-        self.word.push(c);
-        self.started = true;
-    }
-
-    fn unknown(&mut self, c: char) {
-        self.push(c);
-        self.form = Form::Unknown;
-    }
-
-    fn end_word(&mut self) {
-        if self.started {
-            self.tokens.push(Token::Word(Word {
-                text: mem::take(&mut self.word),
-                form: self.form,
-            }));
-        }
-        self.started = false;
-        self.quoted = false;
-        self.form = Form::Literal;
-    }
-
-    fn separate(&mut self, start: usize, end: usize, join: Join) {
-        self.end_word();
-        self.tokens.push(Token::Separator { start, end, join });
-    }
-
-    /// Emits a redirect, first dropping a descriptor number written right before it (`2>`).
-    fn redirect(&mut self, redirect: Redirect) {
-        let descriptor =
-            !self.quoted && !self.word.is_empty() && self.word.bytes().all(|b| b.is_ascii_digit());
-        if descriptor {
-            self.word.clear();
-            self.started = false;
-        }
-        self.end_word();
-        self.tokens.push(Token::Redirect(redirect));
-    }
-}
-
-#[derive(Debug, Default)]
-struct Segment<'a> {
-    text: &'a str,
-    words: Vec<Word>,
-    write_targets: Vec<Word>,
-    /// The files its input is redirected from.
-    read_sources: Vec<Word>,
-    /// The separator before it; `None` on the first segment.
-    before: Option<Join>,
-    /// The separator after it; meaningless on the last segment.
-    join: Join,
-    /// Parsing stopped inside it; its words are those read before the stop.
-    stopped: bool,
-}
-
-const RESERVED: [&str; 14] = [
-    "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done", "case", "esac",
-    "select", "function",
-];
-
-fn split(command: &str) -> Vec<Segment<'_>> {
-    let Lexed { tokens, stopped } = lex(command);
-    let mut segments = Vec::new();
-    let mut current = Segment::default();
-    let mut start = 0;
-    let mut tokens = tokens.into_iter().peekable();
-    while let Some(token) = tokens.next() {
-        match token {
-            Token::Word(word) => current.words.push(word),
-            Token::Redirect(redirect) => {
-                if let Some(Token::Word(target)) = tokens.next_if(|t| matches!(t, Token::Word(_))) {
-                    match redirect {
-                        Redirect::Writes => current.write_targets.push(target),
-                        Redirect::Reads => current.read_sources.push(target),
-                        Redirect::NamesNoFile => {}
-                    }
-                }
-            }
-            Token::Separator {
-                start: end,
-                end: next_start,
-                join,
-            } => {
-                current.text = command[start..end].trim();
-                current.join = join;
-                // A control keyword: the rest of the line joins this sub-command, unread.
-                if reserved(&current) {
-                    break;
-                }
-                let segment = mem::take(&mut current);
-                // A newline right after `|`, `&&` or `||` continues that line.
-                if segment.text.is_empty() {
-                    current.before = segment.before;
-                } else {
-                    current.before = Some(join);
-                    segments.push(segment);
-                }
-                start = next_start;
-            }
-        }
-    }
-
-    current.text = command[start..].trim();
-    current.stopped = stopped || reserved(&current);
-    if !current.text.is_empty() {
-        segments.push(current);
-    }
-
-    segments
-}
-
-fn reserved(segment: &Segment) -> bool {
-    program(&segment.words).is_some_and(|(program, _)| RESERVED.contains(&program.text.as_str()))
-}
-
-/// The words after any leading `NAME=value` assignments: the program, then its arguments.
-fn program(words: &[Word]) -> Option<(&Word, &[Word])> {
-    words[assignments(words)..].split_first()
-}
-
-fn assignments(words: &[Word]) -> usize {
-    words
-        .iter()
-        .take_while(|word| is_assignment(&word.text))
-        .count()
-}
-
-fn is_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
-    let mut chars = name.chars();
-
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 /// What `segment` does when run in `dir`, and the directory the next sub-command runs in.
 fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBuf>) {
     let mut sub = SubCommand {
-        text: segment.text.to_owned(),
+        text: segment.text.clone(),
         runs_git: false,
-        proven_by_exit: false,
+        proven_by_exit: segment.reach.is_proven,
         effects: Vec::new(),
         names: None,
     };
-
-    let git_env = segment.words[..assignments(&segment.words)]
-        .iter()
-        .any(|word| word.text.starts_with("GIT_DIR=") || word.text.starts_with("GIT_WORK_TREE="));
-    let Some((program, args)) = program(&segment.words) else {
+    let Some((program, args)) = segment.program() else {
+        sub.effects.extend(redirected_writes(segment, dir));
+        sub.names = redirected_reads(segment, dir);
         return (sub, dir.map(Path::to_path_buf));
     };
-    if !is_known(program) {
+    if !program.is_known_program() {
         return (sub, None);
     }
 
+    let git_env = segment
+        .assignments()
+        .iter()
+        .any(|word| word.text.starts_with("GIT_DIR=") || word.text.starts_with("GIT_WORK_TREE="));
     sub.runs_git = matches!(program.text.as_str(), "git" | "gh");
     let git = match program.text.as_str() {
         "git" => git_subcommand(args, dir).map(|(action, dir)| (action, dir.filter(|_| !git_env))),
@@ -629,26 +259,15 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     };
     sub.effects
         .extend(git.map(|(action, dir)| Effect::Git { action, dir }));
-    if !segment.stopped {
-        sub.effects.extend(writes(&program.text, args, dir));
-        sub.effects.extend(
-            segment
-                .write_targets
-                .iter()
-                .filter_map(|target| resolve(dir, target))
-                .filter(|path| !path.starts_with("/dev"))
-                .map(|path| Effect::Write {
-                    paths: vec![path],
-                    kind: None,
-                }),
-        );
+    sub.effects.extend(writes(&program.text, args, dir));
+    sub.effects.extend(redirected_writes(segment, dir));
+    if segment.reach.is_certain {
         sub.names = names(segment, program, args, dir);
     }
 
-    let piped = segment.before == Some(Join::Pipe) || segment.join == Join::Pipe;
-    let next_dir = if program.text == "cd" && !piped {
+    let next_dir = if program.text == "cd" {
         cd_target(args, dir)
-    } else if changes_folder(program, args) {
+    } else if segment.may_change_folder() {
         None
     } else {
         dir.map(Path::to_path_buf)
@@ -657,42 +276,40 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     (sub, next_dir)
 }
 
-/// Whether `program`'s text says which program runs.
-fn is_known(program: &Word) -> bool {
-    // A lone `[` or `[[` is the test command, not a glob.
-    program.form == Form::Literal || matches!(program.text.as_str(), "[" | "[[")
+/// The write of each file `segment` redirects output to.
+fn redirected_writes(segment: &Segment, dir: Option<&Path>) -> impl Iterator<Item = Effect> {
+    segment
+        .write_targets
+        .iter()
+        .filter_map(move |target| resolve(dir, target))
+        .filter(|path| !path.starts_with("/dev"))
+        .map(|path| Effect::Write {
+            paths: vec![path],
+            kind: None,
+        })
 }
 
-/// Whether running `program` can leave the shell in another folder.
-fn changes_folder(program: &Word, args: &[Word]) -> bool {
-    match program.text.as_str() {
-        "cd" | "pushd" | "popd" | "source" | "." | "eval" | "exec" => true,
-        "builtin" | "command" => args
-            .first()
-            .is_some_and(|arg| matches!(arg.text.as_str(), "cd" | "pushd" | "popd")),
-        _ => false,
-    }
+/// The files `segment`, which runs no program, redirects input from.
+fn redirected_reads(segment: &Segment, dir: Option<&Path>) -> Option<Names> {
+    let is_read = segment.reach.is_certain && !segment.read_sources.is_empty();
+
+    is_read.then(|| Names {
+        access: Access::Read,
+        paths: resolve_all(dir, &segment.read_sources),
+        prints: Prints::Nothing,
+        answers_with_exit_1: false,
+    })
 }
 
 /// What `program` names when `segment` runs it in `dir`, its input redirects included.
 fn names(segment: &Segment, program: &Word, args: &[Word], dir: Option<&Path>) -> Option<Names> {
-    let input = if !segment.read_sources.is_empty() {
-        Input::File
-    } else if segment.before == Some(Join::Pipe) {
-        Input::Piped
-    } else {
-        Input::Inherited
-    };
     let mut names = programs::names(&Call {
         program,
         args,
         dir,
-        input,
+        input: segment.reach.input,
     })?;
-    let sources = segment.read_sources.iter();
-    names
-        .paths
-        .extend(sources.filter_map(|source| resolve(dir, source)));
+    names.paths.extend(resolve_all(dir, &segment.read_sources));
 
     Some(names)
 }
@@ -715,6 +332,11 @@ fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
     }
 
     join_text(dir, &word.text)
+}
+
+/// Each of `words` that [`resolve`] can resolve.
+fn resolve_all(dir: Option<&Path>, words: &[Word]) -> Vec<PathBuf> {
+    words.iter().filter_map(|word| resolve(dir, word)).collect()
 }
 
 /// `text` as a path in `dir`, or `None` when it is empty, or relative in an unknown folder.
