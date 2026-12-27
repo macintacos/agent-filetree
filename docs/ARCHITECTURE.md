@@ -663,6 +663,9 @@ new scan requests, so folders a key or event expands get their sizes and line co
 `src/app/help.rs` also owns the `[footer]` section: `ui/footer.rs` asks
 `App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key.
 
+`src/app/pane.rs` owns the `[pane]` section. `App::pane_title` is the root's name, after
+`title_icon` when that is set.
+
 The header, the footer and the corner: `ui/header.rs` draws the project and its branch, or
 the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over the row
 below. Otherwise `header::draw_place` draws that row: the root's path in `App::project`,
@@ -690,7 +693,7 @@ the marked paths, or the cursor row's when nothing is marked, to `src/app/contex
 `App::take_clipboard`, which the loop writes as OSC 52 through `src/clipboard.rs`.
 `main.rs` turns mouse capture and focus reporting on, and every restore path, normal exit
 and the panic hook in `logging.rs`, turns both off and clears the pane's title, which the
-loop sets to the root's name after the first frame that shows it. The loop routes
+loop sets to `App::pane_title` after the first frame that shows the root. The loop routes
 `Event::Mouse` to `app::flow_for_mouse` with the time it read and every other input to
 `flow_for_input`.
 

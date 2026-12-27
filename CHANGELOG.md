@@ -4,6 +4,10 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- Puts an icon of your own in front of the name in the pane's title, which Rex shows. Set `title_icon` under `[pane]` in the config file, such as `title_icon = "🌲"`. Without it, the title is the name alone.
+
 ### Changed
 
 - Lights the files the agent works on through any tool, not only its own file tools. A shell command that reads a file, such as `cat`, or edits it in place, such as `sed -i`, now looks like the agent's own read or edit: the file gets its badge, and the cursor goes to it. Files that a shell search such as `rg` finds, or that an MCP tool or a command such as `sh check.sh` names, light up in cyan and open no folder. With OpenCode, a shell command that fails to read, search or edit a file now shows as failed.

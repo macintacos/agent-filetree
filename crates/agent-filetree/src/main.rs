@@ -670,6 +670,7 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         footer: config.section()?,
         branch_row: config.section()?,
         palette: config.section()?,
+        pane: config.section()?,
     };
     config.finish()?;
 
@@ -743,6 +744,7 @@ mod tests {
             app::FooterSection::NAME,
             app::BranchRowSection::NAME,
             app::PaletteSection::NAME,
+            app::PaneSection::NAME,
             agent_filetree::preview::Preview::NAME,
             agent_filetree::launch::Editor::NAME,
         ];
@@ -758,6 +760,7 @@ mod tests {
         assert_default::<app::FooterSection>(defaults);
         assert_default::<app::BranchRowSection>(defaults);
         assert_default::<app::PaletteSection>(defaults);
+        assert_default::<app::PaneSection>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);
         assert_default::<agent_filetree::launch::Editor>(defaults);
     }

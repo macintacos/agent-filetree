@@ -32,6 +32,7 @@ mod navigate;
 mod outside;
 mod page;
 mod palette;
+mod pane;
 mod peek;
 mod preview;
 mod prompt;
@@ -69,6 +70,7 @@ pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
 pub use page::{Body, Gutter, PageRow, Part};
 pub use palette::PaletteSection;
+pub use pane::PaneSection;
 pub use peek::{PeekRow, Place};
 pub use preview::Region;
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
@@ -137,6 +139,7 @@ pub struct Sections {
     pub footer: FooterSection,
     pub branch_row: BranchRowSection,
     pub palette: PaletteSection,
+    pub pane: PaneSection,
 }
 
 /// The state views read.
