@@ -571,7 +571,7 @@ const UNLISTED: ValueOptions = ValueOptions {
 struct Parsed<'a> {
     /// Each option's name, without dashes; a cluster gives one per letter.
     options: Vec<&'a str>,
-    /// The files and folders it is given.
+    /// The words that are no option, a pattern too until [`Parsed::without_pattern`] drops it.
     operands: Vec<&'a Word>,
 }
 

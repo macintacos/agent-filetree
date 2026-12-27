@@ -639,7 +639,6 @@ mod tests {
             })
         }
 
-        /// Resolves `batch` in the project `project`, reading `clock`.
         fn resolve_at(
             &self,
             batch: Vec<Unresolved>,
@@ -721,7 +720,6 @@ mod tests {
         paths.map(|path| path.display().to_string()).collect()
     }
 
-    /// Each record's kind and paths.
     fn lit(activities: &[Activity]) -> Vec<(Kind, Vec<String>)> {
         let lit = activities.iter();
         lit.map(|activity| (activity.kind, paths(activity)))

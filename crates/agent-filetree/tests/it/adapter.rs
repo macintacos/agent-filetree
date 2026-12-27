@@ -787,7 +787,6 @@ fn printed(output: &str, metadata: &Value) -> Value {
     json!({ "content": [{ "type": "text", "text": output }], "metadata": metadata })
 }
 
-/// Runs `command` in a session at `project`, ending with `output` and `exit`.
 fn shell_in(project: &Path, command: &str, output: &str, exit: i64) -> Vec<Activity> {
     tool_call_in(
         project,
@@ -800,7 +799,6 @@ fn shell_in(project: &Path, command: &str, output: &str, exit: i64) -> Vec<Activ
     )
 }
 
-/// The kind, phase and paths of a record that lights `paths`.
 fn light(kind: Kind, phase: Phase, paths: &[&str]) -> (Kind, Phase, Vec<String>) {
     let paths = paths.iter().map(ToString::to_string).collect();
     (kind, phase, paths)

@@ -598,13 +598,11 @@ fn activities_in(written: &str) -> Vec<Activity> {
         .collect()
 }
 
-/// `payload` run in `cwd`.
 fn run_in(cwd: &Path, mut payload: Value) -> Value {
     payload["cwd"] = json!(cwd);
     payload
 }
 
-/// `payload` as the call's failure with `error`.
 fn failing(mut payload: Value, error: &str) -> Value {
     payload["hook_event_name"] = "PostToolUseFailure".into();
     payload["error"] = error.into();
