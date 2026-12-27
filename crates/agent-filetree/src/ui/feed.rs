@@ -429,8 +429,10 @@ impl CallText {
         }
 
         let command = command_name(line);
+        // An unknown tool's paths are only guessed from its input and output.
         let path = shown_paths(line, root)
             .next()
+            .filter(|_| line.kind != Kind::Other)
             .map(|path| path.strip_prefix(root).unwrap_or(path));
 
         match (command, path) {
@@ -1052,6 +1054,20 @@ mod tests {
         );
         assert_eq!(glyph.fg, theme::badge_color(Badge::Deleted));
         assert_eq!(row_text(&terminal, 1), row("D foo", "16m"));
+    }
+
+    #[test]
+    fn an_unknown_tools_line_names_the_tool_and_not_the_files() {
+        let explore = Activity {
+            tool: "codegraph_explore".into(),
+            paths: [at("src/app.rs"), at("src/new.rs")].concat(),
+            ..call("1", Kind::Other, Phase::Succeeded)
+        };
+
+        assert_eq!(
+            drawn(&[explore], None, (34, 2)),
+            [row("* codegraph_explore", "16m")]
+        );
     }
 
     #[test]

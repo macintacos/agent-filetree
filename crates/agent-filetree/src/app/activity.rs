@@ -94,12 +94,6 @@ impl ShownTouches<'_> {
             .is_some_and(|line| matches!(line.outcome, Outcome::Denied { .. }))
     }
 
-    /// Whether the call behind `touch` searched, so it names no one file.
-    pub(super) fn is_search(&self, touch: &Touch) -> bool {
-        self.line(touch)
-            .is_some_and(|line| line.kind == Kind::Search)
-    }
-
     /// The line of the call behind `touch`, while the feed holds it.
     fn line(&self, touch: &Touch) -> Option<&FeedLine> {
         self.feed.iter().rfind(|line| line.call_id == touch.call_id)

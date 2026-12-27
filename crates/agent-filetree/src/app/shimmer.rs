@@ -297,9 +297,9 @@ impl App {
         self.glide(now);
     }
 
-    /// The shown family's touches under the root whose calls run at `now` or ended within
-    /// `FOLLOW_FOR` of it, oldest first, whether or not the shimmer draws, less those of searches
-    /// and those `[activity] kinds` hides.
+    /// The shown family's touches under the root that reveal their file and whose calls run at
+    /// `now` or ended within `FOLLOW_FOR` of it, oldest first, whether or not the shimmer draws,
+    /// less those `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
         let Some(touches) = self.shown_touches() else {
             return Vec::new();
@@ -310,7 +310,7 @@ impl App {
             .filter_map(|(path, row)| {
                 let shown = row
                     .iter()
-                    .filter(|touch| touches.shows(touch) && !touches.is_search(touch));
+                    .filter(|touch| touches.shows(touch) && touch.reveals);
                 let newest = shown.max_by_key(|touch| touch.at)?;
                 is_followed(newest, now).then(|| (path.clone(), newest.at))
             })
@@ -521,7 +521,7 @@ pub(super) mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Kind, Phase, RUN_CAP};
+    use agent_filetree_core::{Activity, GitAction, Kind, Phase, RUN_CAP};
 
     use super::*;
 
@@ -1003,33 +1003,42 @@ pub(super) mod tests {
 
     #[test]
     fn a_search_opens_no_folder_and_a_read_or_an_edit_does() {
-        let ended = |kind| Activity {
-            paths: vec![Path::new(ROOT).join("docs/config.md")],
+        let names_none = |kind| Activity {
             at: NOW_MS,
-            ..test_fs::activity("call_1", kind, Phase::Succeeded)
+            ..test_fs::activity("call_1", kind, Phase::Started)
         };
-        for (kind, opens) in [
-            (Kind::Search, false),
-            (Kind::Read, true),
-            (Kind::Write, true),
+        let names_file = |kind| Activity {
+            paths: vec![Path::new(ROOT).join("docs/config.md")],
+            ..names_none(kind)
+        };
+        let in_shell = |kind| vec![names_none(Kind::Shell), names_file(kind)];
+        let commit = Activity {
+            git_action: Some(GitAction::Commit),
+            ..names_file(Kind::Git)
+        };
+        for (case, records, opens) in [
+            ("a search", vec![names_file(Kind::Search)], false),
+            ("a read", vec![names_file(Kind::Read)], true),
+            ("an edit", vec![names_file(Kind::Write)], true),
+            ("an unknown tool", vec![names_file(Kind::Other)], false),
+            ("another program", in_shell(Kind::Shell), false),
+            ("a shell search", in_shell(Kind::Search), false),
+            ("a shell read", in_shell(Kind::Read), true),
+            ("a commit", vec![names_none(Kind::Git), commit], true),
         ] {
-            for phase in [Phase::Started, Phase::Succeeded] {
+            for phase in [Phase::Started, Phase::Succeeded, Phase::Failed] {
                 let mut app = app();
                 app.set_viewport(20);
                 let rows = app.rows().len();
-                touch(
-                    &mut app,
-                    Activity {
-                        phase,
-                        ..ended(kind)
-                    },
-                );
+                for record in records.clone() {
+                    touch(&mut app, Activity { phase, ..record });
+                }
 
                 app.advance(test_fs::now(), &test_fs::fixture_fs());
 
-                assert_eq!(docs_expanded(&app), opens, "{kind:?} {phase:?}");
-                assert_eq!(app.rows().len() > rows, opens, "{kind:?} {phase:?}");
-                assert!(app.is_animating(test_fs::now()), "{kind:?} {phase:?}");
+                assert_eq!(docs_expanded(&app), opens, "{case} {phase:?}");
+                assert_eq!(app.rows().len() > rows, opens, "{case} {phase:?}");
+                assert!(app.is_animating(test_fs::now()), "{case} {phase:?}");
             }
         }
     }
