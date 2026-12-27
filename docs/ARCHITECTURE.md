@@ -717,16 +717,18 @@ Rex's iPhone app sends what a finger does as mouse input. Measured with
 - nothing for a tap or a drag with two fingers, or for a sideways swipe
 - no moves, and nothing when a finger lands for a swipe or lifts after one
 
-A mouse reports a move to a cell before it presses or turns the wheel there. So
+A computer's mouse reports a move to a cell before it presses or turns the wheel there. So
 `App::note_pointing` takes a press or a turn with no such move for a finger's, but only
-while Rex says the pane is on a phone (`TouchInput::device`): some terminals report no
-moves at all. The question is due at the start. `App::ask_device` makes it due again on a
-new size, on a focus and on such a press or turn from a computer, once for each cell.
-While an answer is on its way, it waits for that answer and is then asked once more.
-`App::take_device_question` hands it to the loop. When the answer names another device,
-`App::device_found` forgets the mouse's last cell and the pointer, so a touch on that cell
-is a finger's. From then on a touchscreen counts as used by a finger, and a computer as
-used by a mouse, until the next input says otherwise.
+while Rex says the pane is on a phone or a tablet (`TouchInput::device`): some terminals
+report no moves at all. While no button is held, the app sends no moves of an iPad's
+trackpad or mouse either, so their presses and turns count as a finger's. The question is
+due at the start. `App::ask_device` makes it due again on a new size, on a focus and on
+such a press or turn from a computer, once for each cell. While an answer is on its way,
+it waits for that answer and is then asked once more. `App::take_device_question` hands it
+to the loop. When the answer names another device, `App::device_found` forgets the mouse's
+last cell and the pointer, so a touch on that cell is a finger's. From then on a
+touchscreen counts as used by a finger, and a computer as used by a mouse, until the next
+input says otherwise.
 
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
 finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.

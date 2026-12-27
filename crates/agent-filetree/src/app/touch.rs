@@ -75,7 +75,8 @@ impl Swipe {
 }
 
 /// What a press or a turn of the wheel came from. A finger's comes on a touchscreen with no move to
-/// its cell first. A mouse or a trackpad there reports one.
+/// its cell first. One from an iPad's trackpad or mouse looks the same, because Rex's app reports no
+/// moves of the pointer while no button is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Pointing {
     #[default]
