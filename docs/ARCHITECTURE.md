@@ -728,8 +728,8 @@ used by a mouse, until the next input says otherwise.
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
 finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.
 `App::swipe` moves the cursor of the tree or of an open menu by one, the way the finger
-goes, or scrolls what else is there. `App::tap` keeps a tap on the tree or on an open menu
-as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
+goes, or scrolls what else the swipe started on. `App::tap` keeps a tap on the tree or on
+an open menu as a `WaitingTap`. A second within `DOUBLE_TAP` opens the menu or closes it.
 `App::next_wake` covers the end of that wait. When it is up, the event loop calls
 `App::finish_tap`, and `App::act_on_tap` does what one tap asks. `CursorState::Tapped`
 lights the row meanwhile. While a menu is open, `App::reachable_at` gives a finger the

@@ -28,10 +28,10 @@ const DOUBLE_TAP: Duration = Duration::from_millis(250);
 const SWIPE_CONTEXT: usize = 3;
 /// How many cells a fingertip covers to each side of the one it is on, and above and below it.
 const FINGERTIP: Margin = Margin::new(3, 1);
-/// The longest a thumb stays still in the middle of a swipe, where one stopped for 1.7 s. A turn that
-/// comes later starts another swipe.
+/// How long a thumb can stay still in the middle of a swipe; one stopped for 1.7 s. A turn that
+/// comes later starts another.
 const SWIPE_PAUSE: Duration = Duration::from_secs(2);
-/// The longest gap between two turns of a thumb fast enough to skip rows, which came 30 ms apart. A
+/// The longest gap between two turns of a thumb fast enough to skip rows, which came 31 ms apart. A
 /// thumb takes longer to land somewhere else and cross a row there.
 const SKIPPING_GAP: Duration = Duration::from_millis(50);
 
@@ -53,18 +53,20 @@ pub(super) struct TouchInput {
 /// nor that it lifts, so where and when the next turn comes tell whether it is part of it too.
 #[derive(Debug, Clone, Copy)]
 struct Swipe {
-    /// The first cell it came to where something scrolls. All of the swipe scrolls that.
+    /// The first cell it came to where something scrolls. A cell, because a key can open a list or
+    /// a page there before the swipe ends.
     from: Position,
     /// The cell its last turn came at.
     last: Position,
-    at: SystemTime,
+    /// When its last turn came.
+    when: SystemTime,
 }
 
 impl Swipe {
     /// Whether a turn at `at` comes from the finger that made this swipe, still down, or from its
     /// flick: right after the last one, or from under the same fingertip.
     fn goes_on(&self, at: Position, now: SystemTime) -> bool {
-        let gap = now.duration_since(self.at).unwrap_or_default();
+        let gap = now.duration_since(self.when).unwrap_or_default();
         let is_under_fingertip = self.last.x.abs_diff(at.x) <= FINGERTIP.horizontal
             && self.last.y.abs_diff(at.y) <= FINGERTIP.vertical;
 
@@ -245,8 +247,7 @@ impl App {
             return Flow::Redraw;
         }
 
-        let from = self.swipe_start(at, now);
-        match self.scrolled_at(from) {
+        match self.scrolled_by_swipe(at, now) {
             Some(Scrolled::Region(Region::Tree)) => {
                 self.give_to_user();
                 self.take_keys_to_tree();
@@ -261,17 +262,18 @@ impl App {
         }
     }
 
-    /// The cell whose pane the swipe that comes to `at` scrolls, which is where it started.
-    fn swipe_start(&mut self, at: Position, now: SystemTime) -> Position {
+    /// What the swipe that comes to `at` scrolls: what is where it started.
+    fn scrolled_by_swipe(&mut self, at: Position, now: SystemTime) -> Option<Scrolled> {
         let last = self.touch.swipe.filter(|swipe| swipe.goes_on(at, now));
         let from = last.map_or(at, |swipe| swipe.from);
-        self.touch.swipe = (self.scrolled_at(from).is_some()).then_some(Swipe {
+        let scrolled = self.scrolled_at(from);
+        self.touch.swipe = scrolled.map(|_| Swipe {
             from,
             last: at,
-            at: now,
+            when: now,
         });
 
-        from
+        scrolled
     }
 
     /// Has a tap on the tree or a row's menu wait for a second, which opens the menu, or closes it,
@@ -415,7 +417,8 @@ pub(crate) mod tests {
     }
 
     /// Swipes a thumb from `from` to the row `to`, as Rex's iPhone app reports it: one turn of the
-    /// wheel for each row it crosses, up as the thumb goes down.
+    /// wheel for each row it crosses, up as the thumb goes down. All come at the fixture's
+    /// now, so a second call goes on with the first swipe: use `swipe_after` for another.
     pub(crate) fn swipe(app: &mut App, from: (u16, u16), to: u16) {
         swipe_after(app, from, to, 0);
     }
@@ -490,6 +493,7 @@ pub(crate) mod tests {
             ((42, 2), 1_700, false),
             ((42, 2), 5_000, true),
             ((60, 2), 300, true),
+            ((42, 1), 300, true),
             // Only a fast thumb gets this far between two turns.
             ((45, 1), 30, false),
             ((45, 1), 300, true),
