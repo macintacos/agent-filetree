@@ -25,6 +25,10 @@ const MAX_OPENING_WEIGHT: usize = 16;
 /// The most `(` a word is parsed with. The parser recurses into each, as in `$((((1))))`.
 const MAX_WORD_PARENS: usize = 256;
 
+/// The most array elements, such as `a[1]`, a word is parsed with. The parser recurses into each,
+/// and takes time exponential in those nested in one another.
+const MAX_WORD_ELEMENTS: usize = 4;
+
 /// One step of running a line.
 #[derive(Debug)]
 pub(super) enum Step {
@@ -154,8 +158,8 @@ fn parse(line: &str) -> Option<ast::Program> {
         .flatten()
 }
 
-/// Whether `tokens` are few enough, and open few enough constructs, to parse. No word counts as
-/// closing one: `}` or `done` may be an argument, and a `)` may end a `case` pattern.
+/// Whether `tokens` are few enough, and open and nest few enough constructs, to parse. No word
+/// counts as closing one: `}` or `done` may be an argument, and a `)` may end a `case` pattern.
 fn is_safe_to_parse(tokens: &[Token]) -> bool {
     let opening_weight: usize = tokens
         .iter()
@@ -167,7 +171,35 @@ fn is_safe_to_parse(tokens: &[Token]) -> bool {
         })
         .sum();
 
-    tokens.len() <= MAX_TOKENS && opening_weight <= MAX_OPENING_WEIGHT
+    tokens.len() <= MAX_TOKENS
+        && opening_weight <= MAX_OPENING_WEIGHT
+        && tokens
+            .iter()
+            .map(Token::to_str)
+            .all(|word| !starts_with_element(word) || is_safe_word(word))
+}
+
+/// Whether `word` nests little enough to parse. The parser looks for array elements only at a
+/// word's start and in what a `$` expands.
+fn is_safe_word(word: &str) -> bool {
+    let may_name_elements = word.contains('$') || starts_with_element(word);
+    let elements = word
+        .as_bytes()
+        .windows(2)
+        .filter(|pair| is_name_byte(pair[0]) && pair[1] == b'[')
+        .count();
+
+    word.matches('(').count() <= MAX_WORD_PARENS
+        && (!may_name_elements || elements <= MAX_WORD_ELEMENTS)
+}
+
+fn starts_with_element(word: &str) -> bool {
+    word.split_once('[')
+        .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_name_byte))
+}
+
+fn is_name_byte(byte: u8) -> bool {
+    byte == b'_' || byte.is_ascii_alphanumeric()
 }
 
 #[derive(Debug)]
@@ -574,7 +606,7 @@ impl Word {
     fn read(word: &ast::Word) -> Self {
         let raw = word.value.as_str();
         let mut read = Self::literal("");
-        if raw.matches('(').count() <= MAX_WORD_PARENS
+        if is_safe_word(raw)
             && let Ok(pieces) = word::parse(raw, &ParserOptions::default())
         {
             read.extend(raw, &pieces);

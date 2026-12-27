@@ -899,6 +899,8 @@ fn leaves_a_line_it_cannot_parse_unread() {
         "( case x in a) ".repeat(24),
         format!("[[ {}a ]]", "! ".repeat(5_000)),
         format!("[[ {}a ]]", "a && ".repeat(50_000)),
+        format!("rm {}", nested("a[", "a", "]")),
+        format!("rm {}", r"a[\\".repeat(24)),
     ];
     for command in rows {
         let unread = SubCommand {
@@ -934,9 +936,22 @@ fn reads_a_line_with_many_brackets() {
 
 #[test]
 fn claims_nothing_of_a_word_with_many_brackets() {
-    let word = format!("$({}1{})", "(".repeat(5_000), ")".repeat(5_000));
-    let subs = run(&format!("rm a {word}"));
-    assert_eq!(effects(&subs), [write(Some(WriteKind::Deleted), &["/w/a"])]);
+    let words = [
+        format!("$({}1{})", "(".repeat(5_000), ")".repeat(5_000)),
+        format!("$(({}a{}))", "a[".repeat(5_000), "]".repeat(5_000)),
+        format!(r#""${{a[{}]}}""#, r"a[\\".repeat(24)),
+        format!("${{x:{}1{}}}", "a[(".repeat(40), ")".repeat(40)),
+    ];
+    for word in words {
+        let subs = run(&format!("rm a {word}"));
+        assert_eq!(effects(&subs), [write(Some(WriteKind::Deleted), &["/w/a"])]);
+    }
+}
+
+#[test]
+fn reads_a_line_that_names_array_elements() {
+    let subs = run(r#"rm "${files[0]}" a[1] b"#);
+    assert_eq!(effects(&subs), [write(Some(WriteKind::Deleted), &["/w/b"])]);
 }
 
 #[test]
