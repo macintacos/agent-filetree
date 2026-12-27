@@ -372,7 +372,7 @@ fn splits_and_classifies_each_form() {
 
 #[test]
 fn proves_by_exit_only_what_the_exit_status_covers() {
-    let rows: [(&str, &[&str]); 26] = [
+    let rows: [(&str, &[&str]); 28] = [
         ("a && b && c", &["a", "b", "c"]),
         ("a; b", &["b"]),
         ("a | b", &["b"]),
@@ -396,6 +396,8 @@ fn proves_by_exit_only_what_the_exit_status_covers() {
         ("a || exit 1; b", &["b"]),
         ("(exit); b", &["b"]),
         ("f() { exit; }; f; b", &[]),
+        ("rm() { :; }; rm a", &[]),
+        ("exec ls; rm a", &[]),
         (
             "git add -A && git commit -m x && git push",
             &["git add -A", "git commit -m x", "git push"],
@@ -471,6 +473,10 @@ fn claims_only_what_it_can_follow() {
         ("rm {a,b}", None, vec![]),
         ("rm a{1..3}", None, vec![]),
         ("rm $'a'", None, vec![]),
+        ("rm !(keep)", None, vec![]),
+        ("rm @(a|b).rs", None, vec![]),
+        ("rm +(x)y", None, vec![]),
+        ("until cd /x; do rm a; done; rm b", None, vec![]),
     ];
     check_effects(rows);
 }
@@ -507,9 +513,9 @@ fn follows_the_parts_of_a_compound_command() {
             vec![deleted("/w/a")],
         ),
         (
-            "if cd x; then rm a; else rm b; fi; rm c",
-            Some(vec!["cd x", "rm a", "rm b", "rm c"]),
-            vec![deleted("/w/x/a"), deleted("/w/x/b"), deleted("/w/x/c")],
+            "if cd x; then rm a; else rm /b; fi; rm c",
+            Some(vec!["cd x", "rm a", "rm /b", "rm c"]),
+            vec![deleted("/b")],
         ),
         (
             "until a; do rm b; done; rm c",
@@ -815,7 +821,11 @@ fn line_rows() -> Vec<NamesRow> {
             vec![read(&["/w/a"]), other(&[]), None],
         ),
         ("$TOOL a", vec![None]),
+        ("cat() { :; }; cat a", vec![None, None]),
+        ("exec > log; cat a", vec![other(&[]), read(&["/w/a"])]),
         ("FOO=1 cat a", vec![read(&["/w/a"])]),
+        ("x+=1 cat b", vec![read(&["/w/b"])]),
+        ("arr[0]=x; cat b", vec![None, read(&["/w/b"])]),
         (
             "test -f gone || echo hi | cat - src/feed.rs",
             vec![other(&["/w/gone"]), None, None],
@@ -881,11 +891,19 @@ fn leaves_a_line_it_cannot_parse_unread() {
         nested("while ", "rm a", "; do b; done"),
         nested("rm $(", "a", ")"),
         nested("coproc ", "rm a", ""),
+        nested("{ echo }; ", "rm a; ", "}; "),
+        nested("if a; then echo fi; ", "rm a; ", "fi; "),
+        nested("while echo done; do ", "", ""),
+        nested("( case x in a) ", "", ""),
+        nested("case x in a) ", "", ""),
+        "( case x in a) ".repeat(24),
+        format!("[[ {}a ]]", "! ".repeat(5_000)),
+        format!("[[ {}a ]]", "a && ".repeat(50_000)),
     ];
     for command in rows {
         let unread = SubCommand {
             proven_by_exit: false,
-            ..plain(&command)
+            ..plain(command.trim())
         };
         assert_eq!(run(&command), [unread]);
     }
@@ -912,6 +930,30 @@ fn reads_a_line_with_many_brackets() {
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].effects, [write(Some(WriteKind::Deleted), &[path])]);
     }
+}
+
+#[test]
+fn claims_nothing_of_a_word_with_many_brackets() {
+    let word = format!("$({}1{})", "(".repeat(5_000), ")".repeat(5_000));
+    let subs = run(&format!("rm a {word}"));
+    assert_eq!(effects(&subs), [write(Some(WriteKind::Deleted), &["/w/a"])]);
+}
+
+#[test]
+fn keeps_a_heredoc_out_of_the_log() {
+    let log = tempfile::NamedTempFile::new().expect("a log file should open");
+    let writer = log.reopen().expect("the log file should reopen");
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(std::sync::Mutex::new(writer))
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        parse("cat > a <<'EOF'\nhunter2\nEOF", Path::new("/w"))
+    });
+
+    let logged = std::fs::read_to_string(log.path()).expect("the log should be text");
+    assert!(!logged.contains("hunter2"), "{logged}");
 }
 
 fn check_invariants(command: &str) {

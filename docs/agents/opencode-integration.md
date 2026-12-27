@@ -46,10 +46,11 @@ These rules govern the OpenCode adapter in the Rust crates and the reporter plug
   path the command names must exist too, but can lie outside the project. An unknown
   tool's input counts as what it prints does. Report no path from inside a command
   substitution, or for a command that may never have run: the pipeline after `||`, the
-  body of a loop, an `if`, a `case` or a function, and what follows an `exit` that may
-  have ended the line. Resolve no relative path once the line may have changed to a folder
-  you can't name. Trust a commit only through the SHA it printed. A wrong badge misleads
-  the user; a missing one only waits for the rescan.
+  body of a loop, an `if`, a `case` or a function, a call to a function the line defines,
+  and what follows such a call, an `exec` of another program, or an `exit` that may have
+  ended the line with status 0. Resolve no relative path once the line may have changed to
+  a folder you can't name. Trust a commit only through the SHA it printed. A wrong badge
+  misleads the user; a missing one only waits for the rescan.
 - **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of

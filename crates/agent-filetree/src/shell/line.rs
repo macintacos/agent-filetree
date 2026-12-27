@@ -1,5 +1,6 @@
 //! Reads a command line into the steps a shell takes to run it.
 
+use std::mem;
 use std::ops::Range;
 
 use brush_parser::ast::{
@@ -13,17 +14,23 @@ use tracing::{Dispatch, dispatcher};
 
 use super::programs::Input;
 
-/// The deepest nesting a line is read at. The parser recurses into each level, so a deeper line
-/// could overflow the stack.
-const MAX_NESTING: usize = 16;
+/// The most tokens a line is parsed with. The parser recurses once per `&&` inside `[[ ]]`, so a
+/// longer line could overflow the stack.
+const MAX_TOKENS: usize = 4096;
+
+/// The most a line's opening words may weigh together. The parser recurses into each, and takes
+/// time exponential in the `(` and `case` among them.
+const MAX_OPENING_WEIGHT: usize = 16;
+
+/// The most `(` a word is parsed with. The parser recurses into each, as in `$((((1))))`.
+const MAX_WORD_PARENS: usize = 256;
 
 /// One step of running a line.
 #[derive(Debug)]
 pub(super) enum Step {
     Run(Segment),
-    /// What follows, up to its `Leave`, changes folder only for itself.
-    Enter,
-    Leave,
+    /// Steps that change folder only for themselves.
+    Scope(Vec<Step>),
     /// The shell may now be in another folder.
     Lost,
 }
@@ -31,9 +38,14 @@ pub(super) enum Step {
 /// One simple command, or the redirects of a compound one, which have no words.
 #[derive(Debug)]
 pub(super) struct Segment {
-    /// As the agent wrote it, then the body of each heredoc it opens.
-    pub text: String,
-    pub words: Vec<Word>,
+    /// As the agent wrote it.
+    command: String,
+    /// The body of each heredoc it opens, each after a newline.
+    heredocs: String,
+    /// The words that set variables for the program.
+    pub assignments: Vec<Word>,
+    /// The program, then its arguments.
+    words: Vec<Word>,
     pub write_targets: Vec<Word>,
     /// The files its input is redirected from.
     pub read_sources: Vec<Word>,
@@ -43,27 +55,26 @@ pub(super) struct Segment {
 /// What is known of a command from where it stands in the line.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Reach {
-    /// Whether it runs unless a command before it fails.
-    pub is_certain: bool,
-    /// Whether the line exiting 0 proves it ran and succeeded.
-    pub is_proven: bool,
+    pub certainty: Certainty,
     pub input: Input,
 }
 
-impl Reach {
-    /// A command that `is_last` decides the exit status of what holds it.
-    fn deciding(self, is_last: bool) -> Self {
-        Self {
-            is_proven: self.is_proven && is_last,
-            ..self
-        }
-    }
+/// How sure it is that a command runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Certainty {
+    /// It may never run.
+    Maybe,
+    /// It runs unless a command before it fails, an `exit 1` included.
+    Runs,
+    /// The line exiting 0 also proves it succeeded.
+    Proven,
+}
 
-    /// A command that may never run.
-    fn uncertain(self) -> Self {
+impl Reach {
+    /// At most `certainty`.
+    fn capped(self, certainty: Certainty) -> Self {
         Self {
-            is_certain: false,
-            is_proven: false,
+            certainty: self.certainty.min(certainty),
             ..self
         }
     }
@@ -86,56 +97,55 @@ pub(super) enum Form {
     Unknown,
 }
 
-/// The steps of running `line`. A line that can't be parsed is one unread segment.
+/// The steps of running `line`, none when it is blank. A line that can't be parsed, or that runs
+/// nothing, such as a comment, is one unread segment.
 pub(super) fn read(line: &str) -> Vec<Step> {
+    if line.trim().is_empty() {
+        return Vec::new();
+    }
+
     // The parser logs the text it reads, which can hold a file's content.
     dispatcher::with_default(&Dispatch::none(), || {
+        let Some(program) = parse(line) else {
+            return vec![Step::Run(Segment::unread(line.trim())), Step::Lost];
+        };
+
         let mut reader = Reader {
             line,
             steps: Vec::new(),
             functions: Vec::new(),
             has_left: false,
         };
-        if let Some(program) = parse(line) {
-            let reach = Reach {
-                is_certain: true,
-                is_proven: true,
-                input: Input::Inherited,
-            };
-            reader.list(
-                program.complete_commands.iter().flat_map(|list| &list.0),
-                reach,
-            );
+        let reach = Reach {
+            certainty: Certainty::Proven,
+            input: Input::Inherited,
+        };
+        reader.list(
+            program.complete_commands.iter().flat_map(|list| &list.0),
+            reach,
+        );
+
+        // Callers take a call with no sub-command for one that ran no shell.
+        if reader.steps.is_empty() {
+            reader.steps.push(Step::Run(Segment::unread(line.trim())));
         }
 
-        if reader.steps.is_empty() && !line.trim().is_empty() {
-            return vec![Step::Run(Segment::unread(line.trim())), Step::Lost];
-        }
         reader.steps
     })
 }
 
 /// Whether `steps` may leave the shell in another folder.
 pub(super) fn may_change_folder(steps: &[Step]) -> bool {
-    let mut depth = 0;
-    steps.iter().any(|step| {
-        match step {
-            Step::Enter => depth += 1,
-            Step::Leave => depth -= 1,
-            Step::Run(_) | Step::Lost => {}
-        }
-
-        depth == 0
-            && match step {
-                Step::Run(segment) => segment.may_change_folder(),
-                Step::Lost => true,
-                Step::Enter | Step::Leave => false,
-            }
+    steps.iter().any(|step| match step {
+        Step::Run(segment) => segment.may_change_folder(),
+        Step::Scope(_) => false,
+        Step::Lost => true,
     })
 }
 
 fn parse(line: &str) -> Option<ast::Program> {
     let options = ParserOptions::default();
+    // The cached tokenizer would keep whole lines, and any file content in them, in memory.
     let tokens = uncached_tokenize_str(line, &options.tokenizer_options()).ok()?;
 
     is_safe_to_parse(&tokens)
@@ -143,32 +153,20 @@ fn parse(line: &str) -> Option<ast::Program> {
         .flatten()
 }
 
-/// Whether `tokens` nest no deeper than [`MAX_NESTING`] and close every `(`: the parser takes
-/// time exponential in the unclosed ones.
+/// Whether `tokens` are few enough, and open few enough constructs, to parse. No word counts as
+/// closing one: `}` or `done` may be an argument, and a `)` may end a `case` pattern.
 fn is_safe_to_parse(tokens: &[Token]) -> bool {
-    let mut open = Vec::new();
-    for token in tokens {
-        let text = token.to_str();
-        match text {
-            "(" => open.push(")"),
-            "{" => open.push("}"),
-            "if" => open.push("fi"),
-            "case" => open.push("esac"),
-            "for" | "select" | "while" | "until" => open.push("done"),
-            // It holds the command after it, and has no closing word.
-            "coproc" => open.push("coproc"),
-            _ => {
-                if let Some(at) = open.iter().rposition(|&close| close == text) {
-                    open.truncate(at);
-                }
-            }
-        }
-        if open.len() > MAX_NESTING {
-            return false;
-        }
-    }
+    let opening_weight: usize = tokens
+        .iter()
+        .map(|token| match token.to_str() {
+            // The parser reads an arm with no `;;` twice.
+            "case" => 2,
+            "(" | "{" | "!" | "if" | "for" | "select" | "while" | "until" | "coproc" => 1,
+            _ => 0,
+        })
+        .sum();
 
-    !open.contains(&")")
+    tokens.len() <= MAX_TOKENS && opening_weight <= MAX_OPENING_WEIGHT
 }
 
 #[derive(Debug)]
@@ -187,9 +185,12 @@ impl Reader<'_> {
         while let Some(CompoundListItem(and_or, separator)) = items.next() {
             let is_last = items.peek().is_none();
             match separator {
-                SeparatorOperator::Sequence => self.and_or(and_or, reach.deciding(is_last)),
+                SeparatorOperator::Sequence if is_last => self.and_or(and_or, reach),
+                SeparatorOperator::Sequence => {
+                    self.and_or(and_or, reach.capped(Certainty::Runs));
+                }
                 SeparatorOperator::Async => {
-                    self.subshell(|reader| reader.and_or(and_or, reach.deciding(false)));
+                    self.subshell(|reader| reader.and_or(and_or, reach.capped(Certainty::Runs)));
                 }
             }
         }
@@ -204,8 +205,9 @@ impl Reader<'_> {
             .map(|at| at + 1);
         for (i, (operator, pipeline)) in list.iter().enumerate() {
             let reach = match operator {
-                PipelineOperator::And => reach.deciding(last_fallback.is_none_or(|at| i > at)),
-                PipelineOperator::Or => reach.uncertain(),
+                PipelineOperator::And if last_fallback.is_none_or(|at| i > at) => reach,
+                PipelineOperator::And => reach.capped(Certainty::Runs),
+                PipelineOperator::Or => reach.capped(Certainty::Maybe),
             };
             let start = self.steps.len();
             self.pipeline(pipeline, reach);
@@ -218,7 +220,8 @@ impl Reader<'_> {
 
     /// Without `pipefail`, a pipeline's status is its last command's.
     fn pipeline(&mut self, pipeline: &Pipeline, reach: Reach) {
-        let reach = reach.deciding(!pipeline.bang);
+        let runs = reach.capped(Certainty::Runs);
+        let reach = if pipeline.bang { runs } else { reach };
         if let [command] = pipeline.seq.as_slice() {
             self.command(command, reach);
             return;
@@ -229,7 +232,7 @@ impl Reader<'_> {
             let input = if i == 0 { reach.input } else { Input::Piped };
             let reach = Reach {
                 input,
-                ..reach.deciding(i == last)
+                ..if i == last { reach } else { runs }
             };
             // zsh runs the last command in the shell itself, and bash in a subshell.
             if self.subshell(|reader| reader.command(command, reach)) {
@@ -248,7 +251,7 @@ impl Reader<'_> {
                     redirected.redirect(redirect);
                 }
                 let spans = redirects.0.iter().filter_map(|it| self.redirect_span(it));
-                redirected.set_text(self.line, spans);
+                redirected.command = written(self.line, spans);
 
                 let start = self.steps.len();
                 self.compound(command, redirected.reach);
@@ -266,14 +269,15 @@ impl Reader<'_> {
     }
 
     fn compound(&mut self, command: &CompoundCommand, reach: Reach) {
-        let maybe = reach.uncertain();
+        let runs = reach.capped(Certainty::Runs);
+        let maybe = reach.capped(Certainty::Maybe);
         match command {
             CompoundCommand::BraceGroup(group) => self.list(&group.list.0, reach),
             CompoundCommand::Subshell(group) => {
                 self.subshell(|reader| reader.list(&group.list.0, reach));
             }
             CompoundCommand::IfClause(clause) => {
-                self.list(&clause.condition.0, reach.deciding(false));
+                self.condition(&clause.condition, runs);
                 self.branch(None, &clause.then, maybe);
                 for other in clause.elses.iter().flatten() {
                     self.branch(other.condition.as_ref(), &other.body, maybe);
@@ -292,18 +296,18 @@ impl Reader<'_> {
             }
             CompoundCommand::WhileClause(clause) | CompoundCommand::UntilClause(clause) => {
                 self.repeat(|reader| {
-                    reader.list(&clause.0.0, reach.deciding(false));
+                    reader.condition(&clause.0, runs);
                     reader.list(&clause.1.list.0, maybe);
                 });
             }
             CompoundCommand::Coprocess(coprocess) => {
-                self.subshell(|reader| reader.command(&coprocess.body, reach.deciding(false)));
+                self.subshell(|reader| reader.command(&coprocess.body, runs));
             }
             CompoundCommand::ExtendedTest(test) => {
                 let mut segment = Segment::new(reach);
                 segment.words.push(Word::literal("[["));
                 segment.words.extend(tested(&test.expr));
-                segment.set_text(self.line, [bytes(&test.loc)]);
+                segment.command = written(self.line, [bytes(&test.loc)]);
                 self.run(segment);
             }
             CompoundCommand::Arithmetic(command) => self.unread(Some(&command.loc), reach),
@@ -316,7 +320,12 @@ impl Reader<'_> {
         let mut segment = Segment::new(reach);
         let mut spans = Vec::new();
         for item in prefix {
-            spans.extend(self.item(item, &mut segment));
+            if let Item::AssignmentWord(_, word) = item {
+                segment.assignments.push(Word::read(word));
+                spans.extend(word.loc.as_ref().map(bytes));
+            } else {
+                spans.extend(self.item(item, &mut segment));
+            }
         }
         if let Some(program) = &command.word_or_name {
             segment.words.push(Word::read(program));
@@ -325,7 +334,7 @@ impl Reader<'_> {
         for item in suffix {
             spans.extend(self.item(item, &mut segment));
         }
-        segment.set_text(self.line, spans);
+        segment.command = written(self.line, spans);
 
         self.run(segment);
     }
@@ -379,18 +388,18 @@ impl Reader<'_> {
     /// Adds a command at `span` whose words are left unread.
     fn unread(&mut self, span: Option<&SourceSpan>, reach: Reach) {
         let mut segment = Segment::new(reach);
-        segment.set_text(self.line, span.map(bytes));
+        segment.command = written(self.line, span.map(bytes));
         self.run(segment);
     }
 
     fn run(&mut self, mut segment: Segment) {
-        if self.has_left {
-            segment.reach = segment.reach.uncertain();
-        }
-        // What a function does is not followed, so it may do either.
+        // What a function does is not followed, so it may leave the line or change folder.
         let calls_function = segment
             .program()
             .is_some_and(|(program, _)| self.functions.contains(&program.text));
+        if self.has_left || calls_function {
+            segment.reach = segment.reach.capped(Certainty::Maybe);
+        }
         self.has_left |= calls_function || segment.may_leave();
         self.steps.push(Step::Run(segment));
         if calls_function {
@@ -410,7 +419,9 @@ impl Reader<'_> {
     /// Reads a body that may never run, after the condition that only it follows.
     fn branch(&mut self, condition: Option<&CompoundList>, body: &CompoundList, reach: Reach) {
         let moves = self.scope(|reader| {
-            reader.list(condition.iter().flat_map(|list| &list.0), reach);
+            if let Some(condition) = condition {
+                reader.condition(condition, reach);
+            }
             reader.list(&body.0, reach);
         });
         if moves {
@@ -418,31 +429,52 @@ impl Reader<'_> {
         }
     }
 
+    /// Reads what an `if` or a loop tests. What follows may run because a `cd` in it failed.
+    fn condition(&mut self, condition: &CompoundList, reach: Reach) {
+        let start = self.steps.len();
+        self.list(&condition.0, reach);
+        if may_change_folder(&self.steps[start..]) {
+            self.steps.push(Step::Lost);
+        }
+    }
+
     /// Reads a loop, each round of which starts where the one before it ended.
     fn repeat(&mut self, read: impl FnOnce(&mut Self)) {
-        let start = self.steps.len();
-        if self.scope(read) {
-            self.steps.insert(start + 1, Step::Lost);
+        let mut round = self.collect(read);
+        let moves = may_change_folder(&round);
+        if moves {
+            round.insert(0, Step::Lost);
+        }
+        self.steps.push(Step::Scope(round));
+        if moves {
             self.steps.push(Step::Lost);
         }
     }
 
     /// Reads steps whose folder ends with them, and returns whether they may change it.
     fn scope(&mut self, read: impl FnOnce(&mut Self)) -> bool {
-        self.steps.push(Step::Enter);
-        let start = self.steps.len();
-        read(self);
-        let moves = may_change_folder(&self.steps[start..]);
-        self.steps.push(Step::Leave);
+        let steps = self.collect(read);
+        let moves = may_change_folder(&steps);
+        self.steps.push(Step::Scope(steps));
 
         moves
+    }
+
+    /// The steps `read` adds, kept apart from the ones before them.
+    fn collect(&mut self, read: impl FnOnce(&mut Self)) -> Vec<Step> {
+        let before = mem::take(&mut self.steps);
+        read(self);
+
+        mem::replace(&mut self.steps, before)
     }
 }
 
 impl Segment {
     fn new(reach: Reach) -> Self {
         Self {
-            text: String::new(),
+            command: String::new(),
+            heredocs: String::new(),
+            assignments: Vec::new(),
             words: Vec::new(),
             write_targets: Vec::new(),
             read_sources: Vec::new(),
@@ -450,15 +482,14 @@ impl Segment {
         }
     }
 
-    fn unread(text: &str) -> Self {
+    fn unread(command: &str) -> Self {
         let reach = Reach {
-            is_certain: false,
-            is_proven: false,
+            certainty: Certainty::Maybe,
             input: Input::Inherited,
         };
 
         Self {
-            text: text.to_owned(),
+            command: command.to_owned(),
             ..Self::new(reach)
         }
     }
@@ -481,39 +512,24 @@ impl Segment {
             IoRedirect::HereString(..) => self.reach.input = Input::Given,
             IoRedirect::HereDocument(_, document) => {
                 self.reach.input = Input::Given;
-                self.text.push('\n');
-                self.text.push_str(document.doc.value.trim_end());
+                self.heredocs.push('\n');
+                self.heredocs.push_str(document.doc.value.trim_end());
             }
         }
     }
 
-    /// Puts what `line` holds from the first of `spans` to the last before the heredocs' bodies.
-    fn set_text(&mut self, line: &str, spans: impl IntoIterator<Item = Range<usize>>) {
-        let whole = spans
-            .into_iter()
-            .reduce(|whole, span| whole.start.min(span.start)..whole.end.max(span.end));
-        let written = whole.map_or("", |whole| slice(line, whole).trim());
-        self.text.insert_str(0, written);
+    /// As the agent wrote it, then the body of each heredoc it opens.
+    pub fn text(&self) -> String {
+        format!("{}{}", self.command, self.heredocs)
     }
 
     fn names_files(&self) -> bool {
         !(self.write_targets.is_empty() && self.read_sources.is_empty())
     }
 
-    /// The words that set variables for the program.
-    pub fn assignments(&self) -> &[Word] {
-        let count = self
-            .words
-            .iter()
-            .take_while(|word| is_assignment(&word.text))
-            .count();
-
-        &self.words[..count]
-    }
-
     /// The program, then its arguments.
     pub fn program(&self) -> Option<(&Word, &[Word])> {
-        self.words[self.assignments().len()..].split_first()
+        self.words.split_first()
     }
 
     /// Whether running it can leave the shell in another folder.
@@ -521,7 +537,9 @@ impl Segment {
         self.program().is_some_and(|(program, args)| {
             !program.is_known_program()
                 || match program.text.as_str() {
-                    "cd" | "pushd" | "popd" | "source" | "." | "eval" | "exec" => true,
+                    "cd" | "pushd" | "popd" | "source" | "." | "eval" => true,
+                    // Without a program, it only redirects the shell.
+                    "exec" => !args.is_empty(),
                     "builtin" | "command" => args
                         .first()
                         .is_some_and(|arg| matches!(arg.text.as_str(), "cd" | "pushd" | "popd")),
@@ -530,25 +548,18 @@ impl Segment {
         })
     }
 
-    /// Whether it can end the shell with a status of 0, so that nothing after it runs.
+    /// Whether it can end or replace the shell and the line still exit 0, so that nothing after
+    /// it runs.
     fn may_leave(&self) -> bool {
         self.program().is_some_and(|(program, args)| {
             let fails = |status: &Word| status.text.parse::<u8>().is_ok_and(|status| status != 0);
-            matches!(program.text.as_str(), "exit" | "return") && !args.first().is_some_and(fails)
+            match program.text.as_str() {
+                "exit" | "return" => !args.first().is_some_and(fails),
+                "exec" => !args.is_empty(),
+                _ => false,
+            }
         })
     }
-}
-
-fn is_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
-    let mut chars = name.chars();
-
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 impl Word {
@@ -562,7 +573,9 @@ impl Word {
     fn read(word: &ast::Word) -> Self {
         let raw = word.value.as_str();
         let mut read = Self::literal("");
-        if let Ok(pieces) = word::parse(raw, &ParserOptions::default()) {
+        if raw.matches('(').count() <= MAX_WORD_PARENS
+            && let Ok(pieces) = word::parse(raw, &ParserOptions::default())
+        {
             read.extend(raw, &pieces);
             if has_braces(&pieces) {
                 read.form = Form::Unknown;
@@ -580,7 +593,8 @@ impl Word {
             match &piece.piece {
                 WordPiece::Text(text) => {
                     if self.form == Form::Literal
-                        && let Some(at) = text.find(['*', '?', '['])
+                        // An unquoted `(` in a word is an extended glob's, as in `!(a)`.
+                        && let Some(at) = text.find(['*', '?', '[', '('])
                     {
                         self.form = Form::Glob(self.text.len() + at);
                     }
@@ -657,6 +671,15 @@ fn tested(test: &ExtendedTestExpr) -> Vec<Word> {
     }
 
     words
+}
+
+/// What `line` holds from the first of `spans` to the last, trimmed.
+fn written(line: &str, spans: impl IntoIterator<Item = Range<usize>>) -> String {
+    spans
+        .into_iter()
+        .reduce(|whole, span| whole.start.min(span.start)..whole.end.max(span.end))
+        .map_or("", |whole| slice(line, whole).trim())
+        .to_owned()
 }
 
 fn bytes(span: &SourceSpan) -> Range<usize> {

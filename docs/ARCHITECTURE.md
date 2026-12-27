@@ -1433,10 +1433,10 @@ root, and Grep falls back to the `file:line:` prefixes of `tool_response.content
 goes through `shell::parse` with the folder the call started in and shares
 `tool_paths::shell_success` with the OpenCode adapter. An ended call's `cwd` is the folder
 it ended in, so when `shell::may_change_folder` says its command holds a program such as
-`cd`, `pushd` or `source`, or a part it can't read, `handle` takes the starting folder
-from the call's start record through `claude::started_in`, which reads the session file.
-Without that record it uses `cwd`. A Bash `PostToolUse` counts as a clean exit only when
-it was not interrupted, not run in the background, and carries no
+`cd`, `pushd` or `source` outside a subshell, or can't be parsed, `handle` takes the
+starting folder from the call's start record through `claude::started_in`, which reads the
+session file. Without that record it uses `cwd`. A Bash `PostToolUse` counts as a clean
+exit only when it was not interrupted, not run in the background, and carries no
 `returnCodeInterpretation`; otherwise only a commit that printed its SHA counts. A failed
 call keeps its whole error only for the file and search tools. Any other tool's error can
 hold output, so only its first line is recorded. A subagent's calls keep its `agent_id`
@@ -1543,13 +1543,18 @@ and the project's folders, so tests replace all three. `resolve_on_disk` is the 
 The Claude Code hook calls it before it writes the session file. The OpenCode follower
 calls it in `spawn_blocking`, for live events and for the Backfill.
 
-`src/shell/line.rs` parses a command line with the `brush-parser` crate and flattens it
-into the steps a shell takes: each simple command, where a subshell or a pipeline's
-command starts and ends, and where the folder stops being known. Each command carries
-whether it surely runs and whether the line exiting 0 proves it. The parser recurses into
-nested commands and takes exponential time on an unclosed `(`, so a line nested more than
-16 deep, or with an unclosed `(`, is not parsed. Such a line, and any other the parser
-rejects, is one sub-command of which nothing is known.
+`src/shell/line.rs` parses a command line with the `brush-parser` crate and turns it into
+the steps a shell takes: each simple command, a nested list for each part that changes
+folder only for itself, such as a subshell or a pipeline's command, and where the folder
+stops being known. Each command carries whether it surely runs and whether the line
+exiting 0 proves it. The parser recurses into nested commands and takes exponential time
+on nested `case`s and unclosed `(`s, so `line.rs` first counts the line's tokens and the
+words that open a construct, such as `(`, `{`, `if` or `!`, with `case` counting twice. A
+line with more than 4,096 tokens, or whose opening words add up to more than 16, is not
+parsed. No closing word lowers the count, because `}` or `done` may be a plain argument
+and a `)` may end a `case` pattern. Such a line, and any other the parser rejects, is one
+sub-command of which nothing is known. A word with more than 256 `(` is an argument of
+which nothing is known.
 
 `shell::parse` follows those steps and says what each sub-command names:
 `SubCommand::names` holds the paths, whether the program reads, edits, searches or runs

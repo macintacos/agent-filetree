@@ -235,8 +235,11 @@ The companion reads a command without running it, so it misses:
 
 - a file named through a variable or a wildcard, or inside `$(…)` or `<(…)`
 - what may never have run: the whole pipeline after `||`, the body of a loop, an `if`, a
-  `case` or a function, and anything after an `exit` that may have ended the command
-- a relative path after a change of folder it can't follow, such as `cd "$dir"`
+  `case` or a function, a call to a function the command defines, and anything after such
+  a call, after an `exec` of another program, or after an `exit` that may have ended the
+  command with status 0
+- a relative path after a change of folder it can't follow, such as `cd "$dir"`, or a `cd`
+  that an `if` or a loop tests
 - everything in a command it can't parse, such as one with an unclosed quote
 
 What a search or `codegraph` prints in the shell, and what an unknown tool's input or

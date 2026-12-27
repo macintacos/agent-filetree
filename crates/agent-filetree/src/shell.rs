@@ -9,7 +9,7 @@ use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
 mod line;
 mod programs;
 
-use line::{Form, Segment, Step, Word};
+use line::{Certainty, Form, Segment, Step, Word};
 use programs::Call;
 
 /// One sub-command of a command line.
@@ -80,23 +80,25 @@ pub enum Effect {
 /// `workdir` must be absolute.
 #[must_use]
 pub fn parse(command: &str, workdir: &Path) -> Vec<SubCommand> {
-    let mut dir = Some(normalize(workdir));
-    let mut outer_dirs = Vec::new();
     let mut subs = Vec::new();
-    for step in line::read(command) {
+    follow(&line::read(command), Some(normalize(workdir)), &mut subs);
+
+    subs
+}
+
+/// Adds to `subs` each sub-command `steps` run, the first of them in `dir`.
+fn follow(steps: &[Step], mut dir: Option<PathBuf>, subs: &mut Vec<SubCommand>) {
+    for step in steps {
         match step {
             Step::Run(segment) => {
-                let (sub, next) = classify(&segment, dir.as_deref());
+                let (sub, next) = classify(segment, dir.as_deref());
                 subs.push(sub);
                 dir = next;
             }
-            Step::Enter => outer_dirs.push(dir.clone()),
-            Step::Leave => dir = outer_dirs.pop().flatten(),
+            Step::Scope(steps) => follow(steps, dir.clone(), subs),
             Step::Lost => dir = None,
         }
     }
-
-    subs
 }
 
 /// Whether `command` holds a program that may leave the shell in another folder, or can't be
@@ -232,9 +234,9 @@ pub fn join_normalized(dir: &Path, path: &str) -> PathBuf {
 /// What `segment` does when run in `dir`, and the directory the next sub-command runs in.
 fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBuf>) {
     let mut sub = SubCommand {
-        text: segment.text.clone(),
+        text: segment.text(),
         runs_git: false,
-        proven_by_exit: segment.reach.is_proven,
+        proven_by_exit: segment.reach.certainty == Certainty::Proven,
         effects: Vec::new(),
         names: None,
     };
@@ -248,7 +250,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     }
 
     let git_env = segment
-        .assignments()
+        .assignments
         .iter()
         .any(|word| word.text.starts_with("GIT_DIR=") || word.text.starts_with("GIT_WORK_TREE="));
     sub.runs_git = matches!(program.text.as_str(), "git" | "gh");
@@ -261,7 +263,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
         .extend(git.map(|(action, dir)| Effect::Git { action, dir }));
     sub.effects.extend(writes(&program.text, args, dir));
     sub.effects.extend(redirected_writes(segment, dir));
-    if segment.reach.is_certain {
+    if segment.reach.certainty >= Certainty::Runs {
         sub.names = names(segment, program, args, dir);
     }
 
@@ -291,7 +293,7 @@ fn redirected_writes(segment: &Segment, dir: Option<&Path>) -> impl Iterator<Ite
 
 /// The files `segment`, which runs no program, redirects input from.
 fn redirected_reads(segment: &Segment, dir: Option<&Path>) -> Option<Names> {
-    let is_read = segment.reach.is_certain && !segment.read_sources.is_empty();
+    let is_read = segment.reach.certainty >= Certainty::Runs && !segment.read_sources.is_empty();
 
     is_read.then(|| Names {
         access: Access::Read,
@@ -512,5 +514,24 @@ fn transfers(
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_which_lines_may_change_folder() {
+        let rows = [
+            ("# only a comment", false),
+            ("ls", false),
+            ("(cd x)", false),
+            ("cd x", true),
+            ("echo 'unclosed", true),
+        ];
+        for (command, expected) in rows {
+            assert_eq!(may_change_folder(command), expected, "{command}");
+        }
     }
 }
