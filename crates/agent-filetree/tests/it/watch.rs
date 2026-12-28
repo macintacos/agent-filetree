@@ -55,6 +55,11 @@ fn wait_until_delivering(changes: &Receiver<Changes>, folder: &Path) {
     while changes.recv_timeout(WINDOW * 2).is_ok() {}
 }
 
+/// Drains batches until none comes for a while, which leaves every folder watched that will be.
+fn settle(changes: &Receiver<Changes>) {
+    while changes.recv_timeout(WINDOW * 3).is_ok() {}
+}
+
 /// Waits up to `within` for a batch that is `wanted`.
 fn batch_where(
     changes: &Receiver<Changes>,
@@ -367,7 +372,7 @@ fn a_native_watcher_asks_for_a_rescan_with_no_file_changed() {
 }
 
 #[test]
-fn a_whole_work_tree_is_seen_only_from_its_top_and_on_fsevents() {
+fn a_whole_work_tree_is_seen_only_from_its_top_and_without_polling() {
     let (_dir, holder) = canonical_tempdir();
     let repo = holder.join("repo");
     fs::create_dir_all(repo.join("src")).unwrap();
@@ -376,21 +381,211 @@ fn a_whole_work_tree_is_seen_only_from_its_top_and_on_fsevents() {
     let plain = holder.join("plain");
     fs::create_dir(&plain).unwrap();
 
-    let sees = |backend, root: &Path| {
-        let (mut watcher, _changes) = Watcher::spawn(backend, Instant::now);
-        watcher.set_folders(root, BTreeSet::new());
-        watcher.sees_work_tree()
-    };
     for (root, is_whole) in [
         (&repo, true),
         (&worktree, true),
-        (&plain, true),
         (&repo.join("src"), false),
+        // Outside git, inotify watches only the folders that show.
+        (&plain, cfg!(target_os = "macos")),
     ] {
-        let expected = is_whole && cfg!(target_os = "macos");
-        assert_eq!(sees(Backend::Native, root), expected, "{}", root.display());
-        assert!(!sees(Backend::Polling, root), "{}", root.display());
+        let (mut watcher, changes) = Watcher::spawn(Backend::Native, Instant::now);
+        watcher.set_folders(root, BTreeSet::new());
+        settle(&changes);
+        assert_eq!(watcher.sees_work_tree(), is_whole, "{}", root.display());
+
+        let (mut watcher, _changes) = Watcher::spawn(Backend::Polling, Instant::now);
+        watcher.set_folders(root, BTreeSet::new());
+        assert!(!watcher.sees_work_tree(), "{}", root.display());
     }
+}
+
+/// A repo at `root` that ignores `build/`, with folders in it and beside it.
+fn repo_with_folders(root: &Path) {
+    fs::create_dir_all(root.join("src/deep")).unwrap();
+    fs::create_dir_all(root.join("build/out")).unwrap();
+    fs::write(root.join(".gitignore"), "build/\n").unwrap();
+    two_commits(root);
+}
+
+/// Whether writing files into `folder` names it.
+fn writing_names(changes: &Receiver<Changes>, folder: &Path) -> bool {
+    repeat_until(
+        changes,
+        |attempt| fs::write(folder.join(format!("written-{attempt}")), "x").unwrap(),
+        |batch| batch.folders().contains(folder),
+    )
+}
+
+#[test]
+fn a_change_in_a_folder_that_does_not_show_names_it() {
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+
+    assert!(writing_names(&changes, &root.join("src/deep")));
+}
+
+#[test]
+fn a_folder_that_comes_later_is_watched_with_those_in_it() {
+    let (_dir, holder) = canonical_tempdir();
+    let root = holder.join("root");
+    repo_with_folders(&root);
+    let elsewhere = holder.join("elsewhere");
+    fs::create_dir_all(elsewhere.join("inner")).unwrap();
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+    settle(&changes);
+
+    fs::create_dir_all(root.join("src/made/inner")).unwrap();
+    fs::rename(&elsewhere, root.join("src/moved")).unwrap();
+    settle(&changes);
+
+    for folder in ["src/made/inner", "src/moved/inner"] {
+        assert!(writing_names(&changes, &root.join(folder)), "{folder}");
+    }
+}
+
+#[test]
+fn a_renamed_folder_is_named_by_its_new_path_alone() {
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+    settle(&changes);
+
+    fs::rename(root.join("src"), root.join("lib")).unwrap();
+    settle(&changes);
+
+    let mut named = BTreeSet::new();
+    let deep = root.join("lib/deep");
+    let arrived = repeat_until(
+        &changes,
+        |attempt| fs::write(deep.join(format!("written-{attempt}")), "x").unwrap(),
+        |batch| {
+            named.extend(batch.folders());
+            batch.folders().contains(&deep)
+        },
+    );
+    assert!(arrived, "{named:?}");
+    assert!(!named.contains(&root.join("src/deep")), "{named:?}");
+}
+
+#[test]
+fn a_folder_that_git_stops_ignoring_is_watched() {
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+    settle(&changes);
+
+    fs::write(root.join(".gitignore"), "").unwrap();
+    settle(&changes);
+
+    assert!(writing_names(&changes, &root.join("build/out")));
+}
+
+/// What changed in the work tree while its folders were not all watched yet had no event.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_root_is_named_once_its_whole_work_tree_is_watched() {
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let (mut watcher, changes) = Watcher::spawn(Backend::Native, Instant::now);
+
+    watcher.set_folders(&root, BTreeSet::new());
+
+    assert!(batch_where(&changes, ARRIVAL, |batch| {
+        batch.paths.contains(&root)
+    }));
+    assert!(watcher.sees_work_tree());
+}
+
+/// `FSEvents` reports every folder below the root, and costs the same for any number of them.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_git_ignores_takes_no_watch() {
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+    settle(&changes);
+
+    fs::write(root.join("build/out/a.o"), "x").unwrap();
+    fs::create_dir(root.join("build/more")).unwrap();
+
+    assert!(!batch_where(&changes, WINDOW * 3, |_| true));
+}
+
+/// `FSEvents` holds one watch however many folders git ignores.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_git_comes_to_ignore_gives_its_watch_back() {
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+    settle(&changes);
+    let held = watches_held();
+
+    fs::write(root.join(".gitignore"), "build/\ndeep/\n").unwrap();
+    settle(&changes);
+
+    assert_eq!(watches_held(), held - 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_shows_takes_a_watch_back_from_those_that_do_not() {
+    if !is_in_own_namespace("watch::a_folder_that_shows_takes_a_watch_back_from_those_that_do_not")
+    {
+        return;
+    }
+    let (_dir, root) = canonical_tempdir();
+    repo_with_folders(&root);
+    let src = root.join("src");
+    let (mut watcher, changes) = watching(Backend::Native, &root, &[]);
+    settle(&changes);
+    let held = watches_held();
+    fs::write("/proc/sys/user/max_inotify_watches", held.to_string()).unwrap();
+
+    watcher.set_folders(&root, set(&[&src]));
+
+    assert!((1..held).contains(&watches_held()), "polls, or kept all");
+    assert!(!watcher.sees_work_tree());
+    assert!(writing_names(&changes, &src));
+}
+
+/// How many inotify watches this process holds.
+#[cfg(target_os = "linux")]
+fn watches_held() -> usize {
+    let open_files = fs::read_dir("/proc/self/fdinfo").unwrap();
+    open_files
+        .filter_map(|file| fs::read_to_string(file.unwrap().path()).ok())
+        .map(|info| info.matches("inotify wd:").count())
+        .sum()
+}
+
+/// Runs the test called `name` again as the root of a user namespace, whose limit on watches it
+/// may set, and returns whether this is that run. Skips the test where the kernel refuses one.
+#[cfg(target_os = "linux")]
+fn is_in_own_namespace(name: &str) -> bool {
+    const MARK: &str = "AGENT_FILETREE_OWN_NAMESPACE";
+    if std::env::var_os(MARK).is_some() {
+        return true;
+    }
+
+    let in_namespace = |program: &Path, args: &[&str]| {
+        std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user"])
+            .arg(program)
+            .args(args)
+            .env(MARK, "1")
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !in_namespace(Path::new("true"), &[]) {
+        eprintln!("skipped {name}: the kernel refuses a user namespace");
+        return false;
+    }
+    let tests = std::env::current_exe().unwrap();
+    assert!(in_namespace(&tests, &[name, "--exact", "--nocapture"]));
+
+    false
 }
 
 #[test]

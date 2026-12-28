@@ -1002,6 +1002,14 @@ checkout's, and it stays the same when the tree moves to a folder inside the pro
 narrow pane shortens `5 changed` to `±5`, then leaves out what is left at the right, then
 cuts the branch.
 
+The counts follow any program's change to a file that git doesn't ignore, in a closed
+folder too. On Linux that takes one inotify watch for each folder git doesn't ignore, from
+a limit that all your programs share. When too few are left, the companion watches only
+the open folders. It then finds other changes by asking git every 5 seconds while its pane
+has the focus, and less and less often without it, down to every 5 minutes. It tries to
+watch every folder again every 5 minutes. To raise the limit, see
+[Troubleshooting](install.md#troubleshooting).
+
 Rest the pointer on the header to see [five toggles](reference.md#the-headers-toggles) in
 the branch's place. The blank cell on either side of a toggle counts as part of it.
 

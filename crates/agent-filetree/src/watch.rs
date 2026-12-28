@@ -13,6 +13,10 @@ use notify::{EventKind, RecursiveMode, Watcher as _};
 
 use crate::tree::{Fs, RealFs};
 
+use self::work_tree::{RETRY_INTERVAL, WorkTree};
+
+mod work_tree;
+
 /// How long a batch collects events after its first.
 pub const WINDOW: Duration = Duration::from_millis(200);
 /// How often the polling fallback looks.
@@ -112,7 +116,7 @@ pub enum Backend {
     Polling,
 }
 
-/// inotify has run out of watches.
+/// inotify has run out of watches, or of instances to hold them.
 #[derive(Debug)]
 struct Exhausted;
 
@@ -159,6 +163,11 @@ impl Source {
         matches!(self, Source::Native(_))
             && notify::RecommendedWatcher::kind() == notify::WatcherKind::Fsevent
     }
+
+    fn is_inotify(&self) -> bool {
+        matches!(self, Source::Native(_))
+            && notify::RecommendedWatcher::kind() == notify::WatcherKind::Inotify
+    }
 }
 
 #[derive(Debug)]
@@ -178,6 +187,8 @@ pub struct Watcher {
     is_root_whole: bool,
     root: Option<PathBuf>,
     folders: BTreeSet<PathBuf>,
+    /// What covers the folders that do not show, on inotify in a repo while watches last.
+    work_tree: Option<WorkTree>,
 }
 
 impl Watcher {
@@ -213,17 +224,20 @@ impl Watcher {
             is_root_whole: false,
             root: None,
             folders: BTreeSet::new(),
+            work_tree: None,
         };
 
         (watcher, changes)
     }
 
     /// Watches the folders whose listings show: `root` once, recursively, on `FSEvents`;
-    /// `root` and each of `folders` on its own elsewhere, releasing those no longer given.
+    /// `root` and each of `folders` on its own elsewhere, releasing those no longer given. On
+    /// inotify, a thread then watches the other folders of a new `root` that git does not ignore.
     /// Watches the git dirs of a new `root` too, and none of `folders` at or under them. Does
     /// nothing when `root` and `folders` are unchanged, so it is cheap to call before every draw.
     pub fn set_folders(&mut self, root: &Path, mut folders: BTreeSet<PathBuf>) {
         if self.root.as_deref() != Some(root) {
+            self.work_tree = None;
             self.watch_git_dirs(root);
         }
         folders.insert(root.to_path_buf());
@@ -271,6 +285,21 @@ impl Watcher {
                 return;
             }
         }
+
+        if old_root.as_deref() != Some(root) {
+            self.watch_work_tree(root, Duration::ZERO);
+        }
+    }
+
+    /// Watches the folders of `root` that do not show from `delay` on, on inotify in a repo.
+    /// Outside one, nothing reads them, and a root such as the home folder holds too many.
+    fn watch_work_tree(&mut self, root: &Path, delay: Duration) {
+        let is_in_repo = lock(&self.git_dirs).is_some();
+        self.work_tree = self
+            .running
+            .as_ref()
+            .filter(|running| is_in_repo && running.source.is_inotify())
+            .map(|running| WorkTree::watch(root.to_path_buf(), running.raw.clone(), delay));
     }
 
     /// Moves the watch from the git dirs of the last root to those of `root`.
@@ -304,7 +333,8 @@ impl Watcher {
     /// not only those below a root inside it.
     #[must_use]
     pub fn sees_work_tree(&self) -> bool {
-        self.is_root_whole && self.is_recursive()
+        let work_tree = self.work_tree.as_ref();
+        self.is_root_whole && (self.is_recursive() || work_tree.is_some_and(WorkTree::is_complete))
     }
 
     /// Whether one watch on the root covers every folder below it.
@@ -316,10 +346,8 @@ impl Watcher {
     /// Watches again each stored folder whose parent holds one of `changes`, on inotify only:
     /// inotify drops a folder's watch when it is deleted, so one made again goes unwatched.
     pub fn rewatch(&mut self, changes: &Changes) {
-        let inotify = self.running.as_ref().is_some_and(|running| {
-            matches!(running.source, Source::Native(_)) && !running.source.recursive()
-        });
-        if !inotify {
+        let running = self.running.as_ref();
+        if !running.is_some_and(|running| running.source.is_inotify()) {
             return;
         }
 
@@ -342,26 +370,34 @@ impl Watcher {
         }
     }
 
-    /// Registers `path`; `Err(Exhausted)` when inotify has run out of watches. Any other
-    /// failure is logged and leaves that one path unwatched.
+    /// [`watch_one`] on the source. When watches run out, tries once more with those of the folders
+    /// that do not show given back, which are then left unwatched for [`RETRY_INTERVAL`].
     fn watch(&mut self, path: &Path, mode: RecursiveMode) -> Result<(), Exhausted> {
+        let watched = self.watch_on_source(path, mode);
+        if watched.is_ok() || self.work_tree.is_none() {
+            return watched;
+        }
+
+        if let Some(root) = self.root.clone() {
+            self.watch_work_tree(&root, RETRY_INTERVAL);
+        }
+        self.watch_on_source(path, mode)
+    }
+
+    /// [`watch_one`] on the source; nothing once it has stopped.
+    fn watch_on_source(&mut self, path: &Path, mode: RecursiveMode) -> Result<(), Exhausted> {
         let Some(running) = self.running.as_mut() else {
             return Ok(());
         };
-        match running.source.watcher().watch(path, mode) {
-            Ok(()) => Ok(()),
-            Err(error) if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) => Err(Exhausted),
-            Err(error) => {
-                tracing::debug!(%error, path = %path.display(), "cannot watch");
-                Ok(())
-            }
-        }
+
+        watch_one(running.source.watcher(), path, mode)
     }
 
     /// Swaps the source for polling, registering the git dirs and every stored folder.
     fn fall_back_to_polling(&mut self) {
         tracing::warn!("file watch limit reached; polling instead");
 
+        self.work_tree = None;
         let Some(running) = self.running.as_mut() else {
             return;
         };
@@ -381,8 +417,27 @@ impl Watcher {
     }
 }
 
+/// Registers `path` on `watcher`; `Err(Exhausted)` when inotify has run out of watches. Any other
+/// failure is logged and leaves that one path unwatched.
+fn watch_one<W: notify::Watcher + ?Sized>(
+    watcher: &mut W,
+    path: &Path,
+    mode: RecursiveMode,
+) -> Result<(), Exhausted> {
+    match watcher.watch(path, mode) {
+        Ok(()) => Ok(()),
+        Err(error) if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) => Err(Exhausted),
+        Err(error) => {
+            tracing::debug!(%error, path = %path.display(), "cannot watch");
+            Ok(())
+        }
+    }
+}
+
 impl Drop for Watcher {
     fn drop(&mut self) {
+        // Both send to the batcher, which ends once neither does.
+        self.work_tree.take();
         self.running.take();
         if let Some(batcher) = self.batcher.take() {
             // A batcher panic was already reported by the panic hook.
