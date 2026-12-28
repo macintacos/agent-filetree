@@ -2,28 +2,33 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
-## Unreleased
+## 0.1.0
+
+agent-filetree 0.1.0 shows what the agent did to a file in how its row moves, lights the files the agent works on through any tool, shell commands included, and works by thumb in Rex's iPhone and iPad app. It also removes guards, so if you used them, read the steps under Removed before you upgrade.
 
 ### Added
 
 - Puts an icon of your own in front of the name in the pane's title, which Rex shows. Set `title_icon` under `[pane]` in the config file, such as `title_icon = "🌲"`. Without it, the title is the name alone.
-- Says `no file events` in the bottom row when macOS stops reporting file changes, as it can when a Mac has been on for days. Until macOS reports one again, the count of changed files comes from asking git every 5 seconds while the pane has the focus. The troubleshooting section of `docs/install.md` says how to get the events back.
+- Says `no file events` in the bottom row when macOS stops reporting file changes, as it can when a Mac has been on for days. Until macOS reports one again, the count of changed files comes from asking git every 5 seconds while the pane has the focus. The [troubleshooting section](https://github.com/macintacos/agent-filetree/blob/v0.1.0/docs/install.md#troubleshooting) says how to get the events back.
 
 ### Changed
 
 - Shows what the agent did to a file in how its row moves. A new file's name is written in letter by letter, one after another when several come at once. A deleted one is struck out from its last letter to its first. A moved one flies from its old row to its new one and leaves a trail that fades. An edited one glows stronger the more lines changed, and its line counts run up to their new numbers. Each name is written, struck or moved in under a third of a second. To turn them off with the other lights, set `enabled = false` under `[shimmer]` in the config file.
 - Follows a file the agent moves with a plain `mv` or `git mv`. Its new row gets the created badge and the cursor, and its old row stays, struck through and dim.
 - Shows a file that Claude Code creates with its Write tool as created, with a green plus, not as edited.
-- Lights the files the agent works on through any tool, not only its own file tools. A shell command that reads a file, such as `cat`, or edits it in place, such as `sed -i`, now looks like the agent's own read or edit: the file gets its badge, and the cursor goes to it. Files that a shell search such as `rg` finds, or that an MCP tool or a command such as `sh check.sh` names, light up in cyan and open no folder. With OpenCode, a shell command that fails to read, search or edit a file now shows as failed.
+- Lights the files the agent works on through any tool, not only its own file tools. A shell command that reads a file, such as `cat`, or edits it in place, such as `sed -i`, now looks like the agent's own read or edit: the file gets its badge, and the cursor goes to it. Files that a shell search such as `rg` finds, or that an MCP tool or a command such as `sh check.sh` names, light up in cyan and open no folder. With OpenCode, a shell command that fails to read, search or edit a file now shows as failed, and so does an MCP tool that reports an error.
+- Lights only the folder the agent searched when its own search tool finds more than 200 files, not every file it found.
+- Keeps only the first line of the error, such as `Exit code 1`, when a shell command or an MCP tool fails in Claude Code. The call's page no longer shows what the command printed.
+- Puts out a row's light at once when a call on it is denied in OpenCode. The row no longer flashes red. The feed still marks the call `denied`.
 - Reads the whole of a longer shell command. The files it names after a heredoc, a `$(…)`, a loop, an `if`, a command in parentheses or a background job now light up, and a file written from a heredoc, as with `cat > notes.md <<EOF`, gets its badge.
 - Shows where the tree is in your project. When the agent works in a folder inside it, the top row keeps the project's name, and the row below gives the folder's path, such as `crates/core`. The tree's rows fade in from the top down when it goes to another folder, unless `[shimmer] enabled` is `false`.
 - Glides the tree and the selection to where a jump, such as `G` or a click, takes them, in 0.15 seconds, unless `[shimmer] enabled` is `false`.
-- Works by thumb in Rex's iPhone app. Swipe up or down to move the highlight, which is the cursor's row, one row for each row you cross. A swipe moves only what it started on, so a page or the feed stays still when your thumb crosses onto it. Tap anywhere on the tree to open or close the highlighted row, and tap twice for its menu. In the menu, swipe to an item and tap anywhere to run it, or tap twice to close the menu. A single tap acts after a quarter of a second, once no second tap has come.
+- Works by thumb in Rex's iPhone and iPad app. Swipe up or down to move the highlight, which is the cursor's row, one row for each row you cross. A swipe moves only what it started on, so a page or the feed stays still when your thumb crosses onto it. Tap anywhere on the tree to open or close the highlighted row, and tap twice for its menu. In the menu, swipe to an item and tap anywhere to run it, or tap twice to close the menu. A single tap acts after a quarter of a second, once no second tap has come. On an iPad, a trackpad or a mouse works the same way, so a click on the tree acts on the highlighted row, not on the one under the pointer.
 - Shows its buttons in Rex's iPhone and iPad app, where a finger can't bring them up as a pointer does. The five toggles for sorting, closing or opening every folder, auto-collapse, the peek and the details are now labelled buttons under the top row, always in view. `?`, the icon in the bottom corner, and a page's back arrow and its `⤢`, which shows the file across the window, look like buttons there too. A tap close beside one presses it. On a computer, nothing changes.
 - Scrolls one row for each turn of the wheel that your terminal sends, not three. Rex sends a turn for each row your fingers cross on a trackpad, so the rows now move as far as your fingers do. After a fast scroll, the tree or a page slows to a stop, unless `[shimmer] enabled` is `false`. Your terminal chooses how many turns one click of a mouse's wheel sends, so a click may scroll less than before.
 - Stops drawing and animating in Rex while its pane is off screen, because you are in another tab of the session or another pane is zoomed over it. It keeps following the agent, so everything is there when you come back, and a call that is still running lights up again.
-- Keeps up with a fast scroll or a flick over a slow connection, by drawing once for turns of the wheel that arrive together.
-- Shows a change in a closed folder within half a second on Linux, as it does on a Mac. The count of changed files could take 5 minutes to follow while the pane was out of focus. This takes one inotify watch for each folder that git doesn't ignore. If your system allows too few, only the open folders are watched, and the troubleshooting section of `docs/install.md` says how to raise the limit.
+- Keeps up with a fast scroll or a flick over a slow connection.
+- Shows a change in a closed folder within half a second on Linux, as it does on a Mac. The count of changed files could take 5 minutes to follow while the pane was out of focus. This takes one inotify watch for each folder that git doesn't ignore. If your system allows too few, only the open folders are watched, and the [troubleshooting section](https://github.com/macintacos/agent-filetree/blob/v0.1.0/docs/install.md#troubleshooting) says how to raise the limit.
 - Is tested with OpenCode 2.6.7. Beside any other version, the bottom corner says `untested` until the agent's first call.
 - Gives the background of a marked row, and of the row under the cursor or the pointer, a little more room around the text. The room above and below needs a terminal that shows pictures through the Kitty graphics protocol, such as Rex.
 - Claude Code no longer waits for agent-filetree before each tool call. If the hook can't run, the tree misses the call instead of Claude Code blocking it. To get this, run `agent-filetree setup` after you upgrade, then restart Claude Code.
@@ -40,7 +45,11 @@ If you used guards, do these when you upgrade:
 
 ### Fixed
 
+- Marks the right files when a Claude Code command changes folder first, as in `cd crates && rm a.rs`. The tree used to look for them in `crates/crates`.
+- Follows an OpenCode shell command into the folder its `workdir` names when that path is relative, such as `crates/core`. The tree used to stay in the session's folder.
 - Shows a shell command in the feed as a shell reads it. A redirect written without a space, as in `echo hi>out.txt`, no longer shows, a `\` that continues a line is gone, and a narrow pane no longer cuts a `$(…)` in half. A commit's subject keeps its backslashes, as in `match \d+`, and a call's page shows a heredoc's closing tag.
+
+**Full Changelog**: https://github.com/macintacos/agent-filetree/compare/v0.0.2...v0.1.0
 
 ## 0.0.2
 
