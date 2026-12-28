@@ -237,6 +237,13 @@ Code refused or you interrupted stops reading as running.
   and the next start replaces it. `nc -U` on a socket prints what its pane publishes; a
   refused connection marks it stale.
 
+- **On Linux, a change in a closed folder takes long to show.** If the log says
+  `file watch limit reached`, your programs together use every inotify watch you may have,
+  and the companion needs one for each folder that git doesn't ignore.
+  `sysctl fs.inotify.max_user_watches` prints the limit. To raise it, put a line such as
+  `fs.inotify.max_user_watches=524288` in `/etc/sysctl.d/60-inotify.conf`, run
+  `sudo sysctl --system`, then reopen the companion.
+
 - **The icons show as boxes or blanks.** Your terminal has no Nerd Font. Install one, or
   set [`theme.glyphs`](config.md#config-keys) to `"plain"`.
 

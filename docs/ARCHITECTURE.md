@@ -945,22 +945,27 @@ names: the work tree's `HEAD`, its log and its `index`, and what the worktrees o
 share, which is the remotes' branches, `packed-refs`, `config` and `info/exclude`. Each
 new root brings its own git dirs. On FSEvents it watches the root once, recursively; on
 inotify and polling it watches each folder on its own and releases it when the folder
-collapses. On inotify `Watcher::rewatch`, which `event_loop::run` calls before applying a
-batch, watches a folder again when the batch names its parent, because a folder deleted
-and made again at the same path is a new inode. A `Watcher` polls instead when the native
-backend cannot start or inotify runs out of watches. One thread batches events for 200 ms
-from the first and sends `Changes`, naming each changed path, back through
-`event_loop::forward` as `AppEvent::Changed`. `App::apply_changes` lists the folder of
-each path again with `Tree::relist`, which skips a folder whose listing doesn't show and
-keeps the nodes of entries still there; after lost events it lists every shown folder.
-Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`, and expanding
-a collapsed folder lists it again. On a git change, a changed path or a rescan that
-changes a listing, `App::apply_changes` asks `GitReader` for a fresh read, unless
-`Tree::is_ignored` says that git ignores everything that changed, as during a build or an
-install. FSEvents can lose an event without saying so, so on FSEvents the batching thread
-also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the batch it is
-sending. That rescan leaves `Changes::git` unset, so one that finds nothing new neither
-redraws nor reads git.
+collapses. In a repo on inotify, `WorkTree` (`src/watch/work_tree.rs`) also watches every
+folder that git doesn't ignore, from a thread and a `notify` watcher of its own, and keeps
+up as folders come, go and move and as a `.gitignore` changes. When watches run out it
+gives all of its own back, because the user's other programs share the limit, and tries
+again every 5 minutes (`RETRY_INTERVAL`). A folder that shows and finds no watch left
+makes it do the same. On inotify `Watcher::rewatch`, which `event_loop::run` calls before
+applying a batch, watches a folder again when the batch names its parent, because a folder
+deleted and made again at the same path is a new inode. A `Watcher` polls instead when the
+native backend cannot start or the folders that show find no watch left even then. One
+thread batches events for 200 ms from the first and sends `Changes`, naming each changed
+path, back through `event_loop::forward` as `AppEvent::Changed`. `App::apply_changes`
+lists the folder of each path again with `Tree::relist`, which skips a folder whose
+listing doesn't show and keeps the nodes of entries still there; after lost events it
+lists every shown folder. Before each draw `Workers::submit` hands the watcher
+`Tree::shown_folders`, and expanding a collapsed folder lists it again. On a git change, a
+changed path or a rescan that changes a listing, `App::apply_changes` asks `GitReader` for
+a fresh read, unless `Tree::is_ignored` says that git ignores everything that changed, as
+during a build or an install. FSEvents can lose an event without saying so, so on FSEvents
+the batching thread also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the
+batch it is sending. That rescan leaves `Changes::git` unset, so one that finds nothing
+new neither redraws nor reads git.
 
 Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
 calls through `commits::run_git`, which strips inherited `GIT_*` variables.
@@ -988,23 +993,23 @@ at once. In a burst, reading rests until it has taken no more than a fifth of th
 a twentieth while the pane is out of focus. The poll is for changes no event tells of. It
 starts at 5 s (`GIT_POLL` in `main.rs`) and doubles each time it finds nothing or fails,
 up to 30 s with the focus and 5 minutes without, and getting the focus catches up at once.
-While the focused pane's root is a folder inside its work tree, or the watcher is not
-FSEvents, the poll stays at 5 s, because `Watcher::sees_work_tree` says that a change can
-go unseen. Results come back as `AppEvent::GitRead` tagged with the root they read, and
-`app/git.rs` drops one for another root and ignores one that matches what is already
-shown. Reads are asked for at startup, on a re-root, on outside changes, a `Gap` or a git
-rescan; the event loop submits a raised request at the top of each turn. When a write,
-shell or git Activity ends, it brings the next poll forward to 5 s, in case an event was
-lost, or reads at once when the watcher does not see the whole work tree. In a repo, the
-header shows the branch or detached short commit, `⇡N ⇣N` ahead and behind and
-`N changed`, its hint adds the shown family's newest git or gh call, such as
-`committed 16m ago`, and, when `[tree] columns` lists `git`, the tree view ends a changed
-file's row, and a closed folder's, with its line counts. Outside a repo all of these hide.
-`App::project` is the git worktree that holds the root, or the root outside git, and
-`App::main_checkout` names it by its main checkout's folder when it is a linked worktree.
-`App::note_project` finds both at startup and on every re-root, so the header names the
-project before git answers. It runs again on each read of git that changes what is shown,
-because a repo may have appeared or gone away.
+While the focused pane's root is a folder inside its work tree, or the watcher polls or
+has no `WorkTree` watching all of it on inotify, the poll stays at 5 s, because
+`Watcher::sees_work_tree` says that a change can go unseen. Results come back as
+`AppEvent::GitRead` tagged with the root they read, and `app/git.rs` drops one for another
+root and ignores one that matches what is already shown. Reads are asked for at startup,
+on a re-root, on outside changes, a `Gap` or a git rescan; the event loop submits a raised
+request at the top of each turn. When a write, shell or git Activity ends, it brings the
+next poll forward to 5 s, in case an event was lost, or reads at once when the watcher
+does not see the whole work tree. In a repo, the header shows the branch or detached short
+commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the shown family's newest
+git or gh call, such as `committed 16m ago`, and, when `[tree] columns` lists `git`, the
+tree view ends a changed file's row, and a closed folder's, with its line counts. Outside
+a repo all of these hide. `App::project` is the git worktree that holds the root, or the
+root outside git, and `App::main_checkout` names it by its main checkout's folder when it
+is a linked worktree. `App::note_project` finds both at startup and on every re-root, so
+the header names the project before git answers. It runs again on each read of git that
+changes what is shown, because a repo may have appeared or gone away.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the
@@ -1227,7 +1232,7 @@ The tests count what is done instead of timing it, so a busy machine doesn't fai
 
 | While | The companion may | Tests |
 | --- | --- | --- |
-| it starts | list the folders it shows and read `git` once, and read no file for its size or lines until `I` shows them | `scans_are_queued_only_while_a_column_they_fill_shows`, `a_read_asks_git_for_the_lines_of_the_changed_files_alone` |
+| it starts | list the folders it shows and read `git` once, and once more on Linux when the whole work tree is watched, and read no file for its size or lines until `I` shows them | `scans_are_queued_only_while_a_column_they_fill_shows`, `a_read_asks_git_for_the_lines_of_the_changed_files_alone` |
 | nothing happens | wake about 4 times a second, half of that inside `notify`, draw nothing, and run `git` every 30 s with the focus and every 5 minutes without | `a_quiet_hour_polls_less_and_less`, `a_quiet_hour_wakes_the_pane_a_few_times_a_minute` |
 | other programs change files | spend a fifth of the time in `git`, or a twentieth without the focus | `a_long_burst_leaves_reading_its_share_of_the_time` |
 | a row glows | draw 30 frames a second that look only at the rows on screen, and none while the row is off screen | `a_frame_over_20000_rows_looks_only_at_the_rows_it_shows`, `a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view` |
