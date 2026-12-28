@@ -1186,10 +1186,21 @@ impl App {
         Flow::Redraw
     }
 
+    /// The row that stands for `path`: its own, else the one for what a folder leaves out when it is
+    /// among that, else the nearest folder's.
+    pub(super) fn row_standing_for(&self, path: &Path) -> Option<usize> {
+        self.row_of(path)
+            .or_else(|| {
+                let mut rows = self.rows.iter();
+                rows.position(|row| self.tree.is_in_rest(row, path))
+            })
+            .or_else(|| path.ancestors().find_map(|folder| self.row_of(folder)))
+    }
+
     /// The index of the row showing `path`, if one does.
     pub(super) fn row_of(&self, path: &Path) -> Option<usize> {
         match self.tree.find(path) {
-            Some(id) => self.rows.iter().position(|row| row.id == id),
+            Some(id) => self.row_of_node(id),
             // A deleted file's row stands outside its folder's listing. Names are compared first,
             // because a commit can hold thousands of deleted files, each looked up here.
             None => self.rows.iter().position(|row| {

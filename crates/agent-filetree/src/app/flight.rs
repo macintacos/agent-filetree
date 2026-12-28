@@ -52,7 +52,7 @@ impl App {
             return None;
         }
 
-        let old_row = from.ancestors().find_map(|path| self.row_of(path))?;
+        let old_row = self.row_standing_for(from)?;
         let lines = [old_row, to.row].map(|row| self.tree_lines().line_of(row));
         let first = self.view.offset();
         let last = first + self.view.height().get() - 1;

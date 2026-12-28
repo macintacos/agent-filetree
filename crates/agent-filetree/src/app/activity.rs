@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
-use agent_filetree::tree::{Kind as NodeKind, Node};
+use agent_filetree::tree::{Kind as NodeKind, Row, Tree};
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Outcome, Touch};
 use serde::Deserialize;
 
@@ -65,15 +65,35 @@ pub struct ShownTouches<'a> {
 }
 
 impl ShownTouches<'_> {
-    /// The touches that light the row of `node`, which is at `path`: those on it, or while it is
-    /// a closed folder, those on everything inside it too.
-    pub fn on_row(&self, node: &Node, path: &Path) -> impl Iterator<Item = &Touch> {
+    /// The touches that light `row` of `tree`, whose node is at `path`: those on what it names, and
+    /// while it is a closed folder, those on everything inside it. The row for what a folder leaves
+    /// out has those on everything left out.
+    pub fn on_row(&self, tree: &Tree, row: &Row, path: &Path) -> impl Iterator<Item = &Touch> {
+        let node = tree.node(row.id);
         let is_closed_folder = matches!(node.kind(), NodeKind::Dir) && !node.is_expanded();
-        let own = self.rows.get(path).filter(|_| !is_closed_folder);
-        let inside = is_closed_folder.then(|| in_root(self.rows, path));
+        let is_rest = row.is_rest();
 
-        own.into_iter()
-            .chain(inside.into_iter().flatten().map(|(_, row)| row))
+        // A closed folder's own touches are among those inside it.
+        let named = match row.kind {
+            RowKind::Entry { joined } => joined + 1,
+            RowKind::Ghost => 1,
+            RowKind::Rest(_) => 0,
+        };
+        let own = path
+            .ancestors()
+            .take(named)
+            .skip(usize::from(is_closed_folder))
+            .filter_map(|named| self.rows.get(named));
+        let inside = (is_closed_folder || is_rest)
+            .then(|| in_root(self.rows, path))
+            .into_iter()
+            .flatten()
+            .filter(|(touched, _)| !is_rest || tree.is_in_rest(row, touched))
+            .map(|(_, touches)| touches);
+
+        let touches: Vec<_> = own.chain(inside).collect();
+        touches
+            .into_iter()
             .flatten()
             .filter(|touch| self.shows(touch))
     }

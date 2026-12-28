@@ -264,7 +264,8 @@ impl App {
                 (&CLOSE_NODE, "go back")
             }
             _ if self.active_region() == Region::Page => (&CLOSE_NODE, "close the page"),
-            Kind::Dir if node.is_expanded() => (&CLOSE_NODE, "close"),
+            Kind::Dir if self.tree.shows_whole(row.id) => (&CLOSE_NODE, "close"),
+            Kind::Dir if node.is_expanded() => (&OPEN, "show the rest"),
             Kind::Dir => (&OPEN, "open"),
             Kind::File | Kind::Symlink { .. } => (&OPEN_PAGE, "open the page"),
         };

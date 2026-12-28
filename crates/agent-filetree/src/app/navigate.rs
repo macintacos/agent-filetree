@@ -240,16 +240,23 @@ impl App {
     }
 
     /// Goes back from a page, or folds the peek under the cursor's file, or collapses the expanded
-    /// folder under the cursor, or else moves to its parent folder.
+    /// folder under the cursor with those that share its row, or else moves to its parent folder. From
+    /// the row for what a folder leaves out, it moves to that folder.
     fn close_node(&mut self) {
         if self.leave_page() || (self.is_peek_on_cursor() && self.fold_peek()) {
             return;
         }
-        let Some(id) = self.cursor_node() else { return };
-        if self.tree.node(id).is_expanded() {
-            self.tree.collapse(id);
-            self.claim_fold(id);
-            self.refresh_rows(Some(id));
+        let Some(&row) = self.rows.get(self.cursor()) else {
+            return;
+        };
+        let id = row.id;
+        if row.is_rest() {
+            if let Some(folder) = self.row_of_node(id) {
+                self.view.move_to(folder, self.tree_lines());
+            }
+        } else if self.tree.node(id).is_expanded() || self.tree.nodes_on(&row).nth(1).is_some() {
+            let top = self.collapse_row_of(id);
+            self.refresh_rows(Cause::User(Some(top)));
         } else {
             self.refresh_rows(self.tree.parent(id));
         }
@@ -393,6 +400,13 @@ mod tests {
         app
     }
 
+    /// [`tall_app`] with all of `big` open.
+    fn tall_app_with_big_open(fs: &MemFs) -> App {
+        let mut app = tall_app(fs);
+        feed(&mut app, "gglG", fs);
+        app
+    }
+
     /// Has the agent edit `path`, then draws up to `NOW_MS`.
     fn agent_edits(app: &mut App, fs: &MemFs, path: &str) {
         touch(app, ended_edit_of(path, NOW_MS));
@@ -414,7 +428,8 @@ mod tests {
                 feed(app, "Gw", fs);
             }),
             ("a search", |app, fs, path| {
-                feed(app, "/f", fs);
+                // It goes to a match on screen first, so none can be.
+                feed(app, "zMG/f", fs);
                 let found = Found {
                     generation: app.take_search_job().unwrap().generation,
                     paths: vec![Path::new(ROOT).join(path)],
@@ -448,7 +463,7 @@ mod tests {
             // The file is `big`'s row plus one plus its number; eight rows show.
             for (path, shows_folder) in [("big/f05", true), ("big/f06", true), ("big/f07", false)] {
                 let fs = tall_fs();
-                let mut app = tall_app(&fs);
+                let mut app = tall_app_with_big_open(&fs);
 
                 jump(&mut app, &fs, path);
 
@@ -476,7 +491,8 @@ mod tests {
 
         app.advance(test_fs::now() + Duration::from_secs(60), &fs);
 
-        assert_eq!(app.rows().len(), rows - 10);
+        // `f00`, and the row that counts the other nine.
+        assert_eq!(app.rows().len(), rows - 2);
         assert_eq!(relative_cursor_path(&app), Path::new("next/g02"));
         assert!(app.offset() <= 1, "`next` is above row {}", app.offset());
     }
@@ -484,7 +500,7 @@ mod tests {
     #[test]
     fn a_folder_too_far_above_the_agents_file_to_fit_leaves_the_scroll_alone() {
         let fs = tall_fs();
-        let mut app = tall_app(&fs);
+        let mut app = tall_app_with_big_open(&fs);
 
         agent_edits(&mut app, &fs, "big/f07");
 

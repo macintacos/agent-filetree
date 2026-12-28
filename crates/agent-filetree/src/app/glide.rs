@@ -6,7 +6,7 @@ use std::ops::Add;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::theme::{self, GLIDES};
-use agent_filetree::tree::NodeId;
+use agent_filetree::tree::RowKey;
 
 use super::App;
 use super::frame_clock::FrameClock;
@@ -82,10 +82,10 @@ impl Coast {
 /// The rows a view rests on, by node, because rows can come and go above them.
 #[derive(Debug, Clone, Copy)]
 struct Rest {
-    top: NodeId,
+    top: RowKey,
     /// How many lines of the block under `top` have scrolled off with it.
     past_top: usize,
-    cursor: NodeId,
+    cursor: RowKey,
 }
 
 /// How many lines the view shows below where it rests, or above it when negative.
@@ -295,14 +295,10 @@ impl App {
         let top_row = lines.row_to(self.offset());
 
         Some(Rest {
-            top: self.rows.get(top_row)?.id,
+            top: self.rows.get(top_row)?.key(),
             past_top: self.offset().saturating_sub(lines.line_of(top_row)),
-            cursor: self.rows.get(self.shown_cursor())?.id,
+            cursor: self.rows.get(self.shown_cursor())?.key(),
         })
-    }
-
-    fn row_with(&self, id: NodeId) -> Option<usize> {
-        self.rows.iter().position(|row| row.id == id)
     }
 }
 

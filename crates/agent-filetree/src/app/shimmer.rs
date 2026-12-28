@@ -344,9 +344,9 @@ impl App {
         }
 
         self.rows_on_screen().any(|row| {
-            let (node, path) = (self.tree.node(row.id), self.tree.path(row.id));
-            let width = widest_name(node.name());
-            touches.on_row(node, &path).any(|touch| {
+            let path = self.tree.path(row.id);
+            let width = widest_name(&self.tree.row_name(row));
+            touches.on_row(&self.tree, row, &path).any(|touch| {
                 let shimmer = self.cascades.shimmer(touch, &path, now);
                 does(shimmer, width) && touches.is_lighting(touch)
             })
@@ -406,8 +406,8 @@ impl App {
         self.tree.lacks(path) && self.row_of(path).is_none()
     }
 
-    /// Opens the folders above `path`, which a call touched at `at`, keeping the cursor on its
-    /// node, and records them while auto-collapse is on.
+    /// Opens the folders above `path`, which a call touched at `at`, to that file alone, keeping the
+    /// cursor on its node, and records them while auto-collapse is on.
     pub(super) fn reveal_touched(&mut self, path: &Path, at: u64, fs: &impl Fs) {
         if self.open_above(path, at, fs) {
             self.refresh_rows(self.cursor_node());
@@ -418,8 +418,8 @@ impl App {
     /// which walks the whole tree, instead of making it.
     fn open_above(&mut self, path: &Path, at: u64, fs: &impl Fs) -> bool {
         let closed = self.closed_ancestors(path);
-        let opens = !closed.is_empty() && !self.tree.lacks(path);
-        if opens && let Err(error) = self.tree.reveal(path, fs) {
+        let opens = !self.tree.shows(path) && !self.tree.lacks(path);
+        if opens && let Err(error) = self.tree.sift(path, fs) {
             tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
         }
 
@@ -768,6 +768,94 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_touch_opens_a_folder_to_its_own_file_and_the_next_adds_another() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.tree.collapse_all();
+        app.refresh_rows(None);
+        touch(&mut app, read_of("crates/core/lib.rs", NOW_MS));
+
+        app.advance(test_fs::now(), &fs);
+        assert!(row_of(&app, "crates/core/lib.rs").is_some());
+        assert_eq!(row_of(&app, "crates/core/CLAUDE.md"), None);
+        assert_eq!(row_of(&app, "crates/Cargo.toml"), None);
+
+        hear(&mut app, read_of("crates/core/CLAUDE.md", NOW_MS + 10));
+        app.advance(test_fs::now() + secs(1), &fs);
+        assert!(row_of(&app, "crates/core/lib.rs").is_some());
+        assert!(row_of(&app, "crates/core/CLAUDE.md").is_some());
+    }
+
+    #[test]
+    fn a_click_opens_the_rest_of_a_folder_and_the_next_closes_it() {
+        let fs = test_fs::fixture_fs();
+        for clicked in ["the folder", "the rest"] {
+            let mut app = sifted_to("crates/core/lib.rs", &fs);
+
+            let row = if clicked == "the folder" {
+                row_of(&app, "crates/core").unwrap()
+            } else {
+                rest_row(&app).unwrap()
+            };
+            app.flip_fold(row, &fs);
+            assert!(row_of(&app, "crates/core/CLAUDE.md").is_some(), "{clicked}");
+            assert!(!app.rows().iter().any(Row::is_rest), "{clicked}");
+
+            app.flip_fold(row_of(&app, "crates/core").unwrap(), &fs);
+            assert_eq!(row_of(&app, "crates/core/lib.rs"), None, "{clicked}");
+        }
+    }
+
+    /// Types `keys`, which leave the shared row `crates/core` as `crates`, closed under the cursor.
+    #[track_caller]
+    fn assert_closes_to_crates(app: &mut App, keys: &str, fs: &MemFs) {
+        feed(app, keys, fs);
+        assert_eq!(relative_cursor_path(app), Path::new("crates"), "{keys}");
+        assert_eq!(row_of(app, "crates/core"), None, "{keys}");
+    }
+
+    #[test]
+    fn closing_a_shared_row_closes_every_folder_on_it() {
+        let fs = test_fs::fixture_fs();
+        // From the row as the agent left it, with its deepest folder whole, and with it closed.
+        for keys in ["h", "zc", "lza", "l<CR>", "lh"] {
+            let mut app = sifted_to("crates/core/lib.rs", &fs);
+            app.view
+                .move_to(row_of(&app, "crates/core").unwrap(), app.tree_lines());
+            assert_closes_to_crates(&mut app, keys, &fs);
+
+            feed(&mut app, "l", &fs);
+            assert!(row_of(&app, "crates/Cargo.toml").is_some(), "{keys}");
+            assert_eq!(row_of(&app, "crates/core/lib.rs"), None, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_shared_row_whose_deepest_folder_is_closed_closes_the_rest() {
+        let fs = test_fs::fixture_fs();
+        for keys in ["h", "zc"] {
+            let mut app = sifted_to("crates/core/lib.rs", &fs);
+            let core = app.tree.find(Path::new("crates/core")).unwrap();
+            app.tree.collapse(core);
+            app.refresh_rows(Cause::User(Some(core)));
+
+            assert_closes_to_crates(&mut app, keys, &fs);
+        }
+    }
+
+    #[test]
+    fn the_cursor_stays_on_the_rest_of_a_folder_while_the_agent_adds_to_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = sifted_to("crates/core/lib.rs", &fs);
+        app.view.move_to(rest_row(&app).unwrap(), app.tree_lines());
+
+        app.tree.sift(Path::new("crates/Cargo.toml"), &fs).unwrap();
+        app.refresh_rows(Cause::Agent);
+
+        assert_eq!(Some(app.cursor()), rest_row(&app));
+    }
+
+    #[test]
     fn a_touch_past_follow_for_opens_no_folder_beside_the_newest() {
         let mut app = app();
         touch(&mut app, read_of("docs/config.md", NOW_MS - 3_000));
@@ -824,10 +912,10 @@ pub(super) mod tests {
             assert!(row_of(&app, file).is_some(), "{file}");
         }
 
-        // As a click on the folder's icon does, which leaves the cursor to the agent.
-        app.flip_fold(row_of(&app, "two").unwrap(), &fs);
+        // As a click on the folder's icon does, which leaves the tree to the agent.
+        app.flip_fold(row_of(&app, "two/deep").unwrap(), &fs);
         app.advance(test_fs::now() + secs(61), &fs);
-        assert!(!expanded(&app, "two"));
+        assert!(!expanded(&app, "two/deep"));
     }
 
     #[test]

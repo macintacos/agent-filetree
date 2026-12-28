@@ -1,0 +1,14 @@
+---
+source: crates/agent-filetree/src/ui/tree_view.rs
+expression: "screen(&scene.draw(12, |view| view))"
+---
++ docs      |
+- src/auth  |
+ . sess~n.rs|
+   1 more   |
++ target    |
+. .env      |
+* AGENTS.md |
+. Cargo.lock|
+. LICENSE   |
+@ link ->~md|

@@ -130,8 +130,9 @@ impl Search {
 
         let left_out = rows
             .iter()
-            .filter(|row| matcher.is_match(&tree.node(row.id).name().to_string_lossy()))
-            .map(|row| tree.path(row.id))
+            .filter_map(Row::entry)
+            .filter(|&id| matcher.is_match(&tree.node(id).name().to_string_lossy()))
+            .map(|id| tree.path(id))
             .filter(|path| is_searched(self.folder(), path))
             .filter(|path| !self.walk.matches.contains(path))
             .collect();
@@ -559,6 +560,19 @@ mod tests {
         feed(&mut app, "<Esc>", &fs);
 
         assert_eq!((cursor_path(&app), app.offset(), app.rows().len()), before);
+    }
+
+    #[test]
+    fn the_row_for_what_a_folder_leaves_out_is_no_match_of_its_own() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.tree.collapse_all();
+        app.tree.sift(Path::new("crates/core/lib.rs"), &fs).unwrap();
+        app.refresh_rows(Cause::User(None));
+
+        search_for(&mut app, "/core", &[]);
+
+        assert_eq!(app.search().match_count(), 1);
     }
 
     #[test]

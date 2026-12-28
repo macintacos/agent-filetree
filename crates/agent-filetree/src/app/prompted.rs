@@ -43,9 +43,11 @@ impl App {
 
         let mut first_revealed = None;
         for path in &prompted.paths {
-            match self.tree.reveal(path, fs) {
-                Ok(Some(_)) => first_revealed = first_revealed.or_else(|| self.tree.find(path)),
-                Ok(None) => {}
+            match self.tree.sift(path, fs) {
+                Ok(()) => {
+                    let shown = self.tree.find(path).filter(|_| self.tree.shows(path));
+                    first_revealed = first_revealed.or(shown);
+                }
                 Err(error) => {
                     tracing::warn!(path = %path.display(), %error, "listing a folder failed");
                 }

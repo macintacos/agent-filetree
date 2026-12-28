@@ -82,14 +82,14 @@ impl App {
         self.refresh_rows(Some(fold));
     }
 
-    /// Opens the folder on `row`, or closes it when it is open, leaving the cursor on its node
-    /// unless that hides it.
+    /// Opens the folder on `row`, or closes it and those that share its row when all of it shows,
+    /// leaving the cursor on its node unless that hides it.
     pub(super) fn flip_fold(&mut self, row: usize, fs: &impl Fs) {
         let Some(id) = self.rows.get(row).map(|row| row.id) else {
             return;
         };
-        if self.tree.node(id).is_expanded() {
-            self.tree.collapse(id);
+        if self.tree.shows_whole(id) {
+            self.collapse_row_of(id);
         } else {
             self.expand(id, fs);
         }
@@ -101,7 +101,7 @@ impl App {
     fn toggle_fold(&mut self, fs: &impl Fs) {
         let Some(id) = self.cursor_node() else { return };
         match self.tree.node(id).kind() {
-            Kind::Dir if !self.tree.node(id).is_expanded() => self.open(fs),
+            Kind::Dir if !self.tree.shows_whole(id) => self.open(fs),
             _ => self.close_fold(),
         }
     }

@@ -311,9 +311,9 @@ impl App {
     fn starts_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Start> {
         let lit: Vec<PathBuf> = self
             .rows_on_screen()
-            .map(|row| (self.tree.node(row.id), self.tree.path(row.id)))
-            .filter(|(node, path)| {
-                let mut on_row = touches.on_row(node, path);
+            .map(|row| (row, self.tree.path(row.id)))
+            .filter(|(row, path)| {
+                let mut on_row = touches.on_row(&self.tree, row, path);
                 on_row.any(|touch| touch.call_id == call_id)
             })
             .map(|(_, path)| path)

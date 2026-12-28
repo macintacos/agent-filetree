@@ -106,7 +106,7 @@ use agent_filetree::search::Found;
 use agent_filetree::theme::{
     GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
 };
-use agent_filetree::tree::{Fs, NodeId, Relisted, Row, ScanDone, ScanJob, Tree};
+use agent_filetree::tree::{Fs, NodeId, Relisted, Row, RowKey, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -819,6 +819,18 @@ impl App {
         self.rows.get(self.view.cursor()).map(|row| row.id)
     }
 
+    /// The row that names `id`.
+    fn row_of_node(&self, id: NodeId) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| self.tree.is_on_row(row, id))
+    }
+
+    fn row_with(&self, key: RowKey) -> Option<usize> {
+        self.rows.iter().position(|row| row.key() == key)
+    }
+
+    /// The path `row` names; `None` on the row for what a folder leaves out.
     fn row_path(&self, row: usize) -> Option<PathBuf> {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
@@ -859,9 +871,13 @@ impl App {
         let moves_cursor = keep.is_some() && keep != self.cursor_node();
         let has_jumped = self.has_jumped();
         let lines = self.tree_lines();
-        let pointed = self
-            .row_under_pointer()
-            .map(|row| (self.rows[row].id, lines.line_of(row) - self.drawn_offset()));
+        let pointed = self.row_under_pointer().map(|row| {
+            (
+                self.rows[row].key(),
+                lines.line_of(row) - self.drawn_offset(),
+            )
+        });
+        let on_cursor = self.rows.get(self.view.cursor()).map(Row::key);
 
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
@@ -879,16 +895,21 @@ impl App {
         self.rows = self.tree.rows_with_ghosts(deleted);
         self.search.note_rows(&self.tree, &self.rows);
 
-        let row = std::iter::successors(keep, |&id| self.tree.parent(id))
-            .find_map(|id| self.rows.iter().position(|row| row.id == id))
+        let keep = goes_to.or(selected.map(RowKey::id));
+        let row = selected
+            .and_then(|key| self.row_with(key))
+            .or_else(|| {
+                std::iter::successors(keep, |&id| self.tree.parent(id))
+                    .find_map(|id| self.row_of_node(id))
+            })
             .unwrap_or(self.view.cursor());
         let lines = self.tree_lines();
         if moves_cursor {
             self.view.move_to(row, lines);
         } else {
             self.view.keep(row, lines);
-            if let Some((id, line)) = pointed
-                && let Some(row) = self.rows.iter().position(|row| row.id == id)
+            if let Some((key, line)) = pointed
+                && let Some(row) = self.row_with(key)
             {
                 let is_held = self.hold_row(row, line);
                 self.carry_coast();

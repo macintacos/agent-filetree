@@ -55,7 +55,7 @@ impl TreeView<'_> {
             .filter(|_| self.shimmers)
             .flat_map(|touches| {
                 touches
-                    .on_row(subject.node, &subject.path)
+                    .on_row(self.tree, subject.row, &subject.path)
                     .filter_map(|touch| {
                         let shimmer = self.cascades.shimmer(touch, &subject.path, self.now)?;
                         shimmer.is_lit(width).then_some((shimmer, touch))

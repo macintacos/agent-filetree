@@ -318,7 +318,7 @@ impl App {
             .filter(|(_, touch)| touch.is_running(epoch_millis(now)))
             .max_by_key(|(path, touch)| (touch.at, Reverse(*path)))?;
 
-        let row = path.ancestors().find_map(|path| self.row_of(path))?;
+        let row = self.row_standing_for(path)?;
         let direction = if self.is_page_covering() {
             if self.page_path() == Some(path) {
                 return None;

@@ -241,11 +241,15 @@ impl App {
     }
 
     /// Notes the folders open under the root in place of those noted there before, less the ones
-    /// auto-collapse would close.
+    /// auto-collapse would close and those that show only what the agent touched.
     fn note_folds(&mut self) {
         let root = self.root().to_path_buf();
         let mut open = self.tree.shown_folders();
-        open.retain(|folder| *folder != root && !self.is_collapsing(folder));
+        let is_whole = |folder: &PathBuf| {
+            let id = self.tree.find(folder);
+            id.is_some_and(|id| self.tree.shows_whole(id))
+        };
+        open.retain(|folder| !self.is_collapsing(folder) && is_whole(folder));
 
         if let Some(agent) = &mut self.agent_directory {
             // The root's own fold belongs to a root above it.

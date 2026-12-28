@@ -17,7 +17,7 @@ use agent_filetree::git_status::LineCounts;
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use agent_filetree::tree::{
-    GitStatus, Kind, Node, NodeId, Row, ScanState, SymlinkTarget, Totals, Tree,
+    GitStatus, Kind, Node, NodeId, Row, RowKind, ScanState, SymlinkTarget, Totals, Tree,
 };
 use agent_filetree_core::{Badge, FileBadge, Touch};
 use ratatui::buffer::Buffer;
@@ -27,8 +27,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    Cascades, ColumnChoice, CursorState, LineAt, Marks, MenuButton, RepoView, RowLines,
-    ShownTouches, Tallied, epoch_millis, is_searched,
+    ActivitySection, Cascades, ColumnChoice, CursorState, LineAt, Marks, MenuButton, RepoView,
+    RowLines, ShownTouches, Tallied, epoch_millis, is_searched,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -74,9 +74,11 @@ pub struct TreeView<'a> {
     pub marks: &'a Marks,
     /// The last read of the root; `None` outside a repo.
     pub repo: Option<&'a RepoView>,
-    /// The shown family's badges that `[activity] kinds` shows, by absolute path; `None` while no
+    /// The shown family's badges, by absolute path, those `[activity]` hides too; `None` while no
     /// family shows.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
+    /// Which of `badges` show.
+    pub activity: &'a ActivitySection,
     /// When the shown family's newest turn began, in epoch milliseconds: a file changed since is
     /// lit. `None` counts the whole session as one turn.
     pub turn_start: Option<u64>,
@@ -198,6 +200,8 @@ struct Subject<'a> {
     row: &'a Row,
     node: &'a Node,
     path: PathBuf,
+    /// What the row says: its name, or how many entries it stands for.
+    name: String,
     pointed: Pointed,
     menu_button: Option<MenuButton>,
     is_marked: bool,
@@ -221,12 +225,12 @@ impl Subject<'_> {
     fn badge(&self) -> Option<Badge> {
         self.file
             .map(|file| file.badge)
-            .or(self.row.ghost.then_some(Badge::Deleted))
+            .or(self.row.is_ghost().then_some(Badge::Deleted))
             .filter(|_| !self.has_moved)
     }
 
     fn is_folder(&self) -> bool {
-        matches!(self.node.kind(), Kind::Dir) && !self.row.ghost
+        matches!(self.node.kind(), Kind::Dir) && matches!(self.row.kind, RowKind::Entry { .. })
     }
 
     fn is_closed_folder(&self) -> bool {
@@ -235,12 +239,14 @@ impl Subject<'_> {
 
     /// Whether git ignores it. A ghost shows as deleted or moved instead.
     fn is_ignored(&self) -> bool {
-        self.row.dimmed && !self.row.ghost
+        self.row.dimmed && !self.row.is_ghost()
     }
 
     /// Whether its name and facts are dim, unless a change of this turn colours the name.
     fn recedes(&self) -> bool {
-        (self.is_ignored() || self.row.ghost) && !self.stands_out()
+        let is_entry = matches!(self.row.kind, RowKind::Entry { .. });
+
+        (self.is_ignored() || !is_entry) && !self.stands_out()
     }
 
     /// Whether a row that recedes comes forward: its name to the terminal's text colour, its facts
@@ -290,19 +296,28 @@ impl<'a> TreeView<'a> {
             Pointed::No
         };
 
-        let file = self.badges.and_then(|badges| badges.get(&path));
+        let file = self
+            .badges
+            .filter(|_| !row.is_rest())
+            .and_then(|badges| badges.get(&path))
+            .filter(|file| self.activity.shows_file(self.tree, &path, file));
         let moved_to = file.and_then(|file| file.moved_to.as_deref());
 
         Subject {
             row,
             node,
+            name: match row.kind {
+                RowKind::Entry { .. } | RowKind::Ghost => printable(&self.tree.row_name(row)),
+                RowKind::Rest(count) => format!("{count} more"),
+            },
             pointed,
             menu_button: self
                 .menu_button
                 .and_then(|(row, button)| (row == index).then_some(button)),
-            is_marked: self.marks.contains(&path),
+            is_marked: !row.is_rest() && self.marks.contains(&path),
             file,
-            has_moved: row.ghost && moved_to.is_some_and(|to| to.starts_with(self.tree.root())),
+            has_moved: row.is_ghost()
+                && moved_to.is_some_and(|to| to.starts_with(self.tree.root())),
             path,
         }
     }
@@ -338,21 +353,21 @@ impl<'a> TreeView<'a> {
     }
 
     fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
-        let name = printable(subject.node.name());
+        let name = subject.name.as_str();
         let RowLayout {
             icon_x,
             name_x,
             name_room,
             columns,
             end,
-        } = self.layout(subject, &name, columns);
+        } = self.layout(subject, name, columns);
         let mut put = |x: u16, text: &str, style: Style| {
             if x < area.width {
                 buf.set_stringn(area.x + x, area.y, text, usize::from(area.width - x), style);
             }
         };
 
-        let shown = ShownName::new(&name, name_room, self.glyphs.ellipsis);
+        let shown = ShownName::new(name, name_room, self.glyphs.ellipsis);
         let lights = self.lights(subject, ICON_WIDTH + shown.width());
         let name_style = self.name_style(subject, lights.hue(self.hue(subject)));
         let (icon, icon_color) = self.icon(subject, lights.badge());
@@ -392,9 +407,9 @@ impl<'a> TreeView<'a> {
 
         let matches: Vec<Rect> = self
             .matcher
-            .filter(|_| is_searched(self.searched, &subject.path))
+            .filter(|_| !subject.row.is_rest() && is_searched(self.searched, &subject.path))
             .into_iter()
-            .flat_map(|matcher| matcher.ranges(&name))
+            .flat_map(|matcher| matcher.ranges(name))
             .map(|range| shown.cells(&range))
             .map(|cells| clamped(area, name_x + cells.start..name_x + cells.end))
             .collect();
@@ -465,7 +480,7 @@ impl<'a> TreeView<'a> {
     fn touches_on(&self, subject: &Subject<'_>) -> impl Iterator<Item = &Touch> {
         self.touches
             .iter()
-            .flat_map(|touches| touches.on_row(subject.node, &subject.path))
+            .flat_map(|touches| touches.on_row(self.tree, subject.row, &subject.path))
     }
 
     /// The colour a change of this turn gives the name.
@@ -487,7 +502,7 @@ impl<'a> TreeView<'a> {
         };
 
         let style = Style::new().fg(hue.unwrap_or(resting));
-        if subject.row.ghost {
+        if subject.row.is_ghost() {
             style.add_modifier(Modifier::CROSSED_OUT)
         } else if subject.is_ignored() && hue.is_none() {
             style.add_modifier(Modifier::ITALIC)
@@ -514,6 +529,7 @@ impl<'a> TreeView<'a> {
     /// moved away.
     fn type_icon(&self, subject: &Subject<'_>) -> (&'static str, Color) {
         let (icon, colour) = match subject.node.kind() {
+            _ if subject.row.is_rest() => (" ", Color::Reset),
             Kind::Dir if subject.node.is_expanded() => (self.glyphs.folder_open, theme::FOLDER),
             Kind::Dir => (self.glyphs.folder_closed, theme::FOLDER),
             Kind::Symlink { .. } => (self.glyphs.symlink, theme::SYMLINK),
@@ -533,6 +549,10 @@ impl<'a> TreeView<'a> {
     /// What the row's right end has to say, most important first. A row pointed at that has
     /// nothing says one quiet fact.
     fn facts(&self, subject: &Subject<'_>) -> Vec<Fact> {
+        if subject.row.is_rest() {
+            return Vec::new();
+        }
+
         let mut facts: Vec<Fact> = [
             subject
                 .is_marked
@@ -582,7 +602,14 @@ impl<'a> TreeView<'a> {
 
         subject.badge().or_else(|| {
             let badges = self.badges.filter(|_| subject.is_closed_folder())?;
-            badge_inside(badges, &subject.path)
+            // A folder's descendants sort straight after it.
+            let inside = badges
+                .range::<Path, _>((Bound::Excluded(subject.path.as_path()), Bound::Unbounded))
+                .take_while(|(path, _)| path.starts_with(&subject.path))
+                .filter(|(path, file)| self.activity.shows_file(self.tree, path, file))
+                .map(|(_, file)| file.badge);
+
+            summary(&inside.collect())
         })
     }
 
@@ -697,6 +724,9 @@ impl<'a> TreeView<'a> {
     }
 
     fn detail(&self, detail: ColumnChoice, subject: &Subject<'_>) -> (String, Style) {
+        if subject.row.is_rest() {
+            return <(String, Style)>::default();
+        }
         if detail == ColumnChoice::Modified {
             return self.age(subject).unwrap_or_default();
         }
@@ -711,7 +741,7 @@ impl<'a> TreeView<'a> {
             (ColumnChoice::Git | ColumnChoice::Modified, _) | (_, Kind::Symlink { .. }) => {
                 String::new()
             }
-            (_, _) if subject.row.ghost => String::new(),
+            (_, _) if subject.row.is_ghost() => String::new(),
             (ColumnChoice::Lines, _) => scanned(|totals| format_lines(totals.lines)),
             (ColumnChoice::Size, Kind::File) => format_size(node.size()),
             (ColumnChoice::Size, Kind::Dir) => scanned(|totals| format_size(totals.bytes)),
@@ -734,15 +764,9 @@ impl<'a> TreeView<'a> {
     }
 }
 
-/// What the agent did strictly below `folder`: the one way every changed file there changed, an
-/// edit when they changed in several, else a commit, a push or a read.
-fn badge_inside(badges: &BTreeMap<PathBuf, FileBadge>, folder: &Path) -> Option<Badge> {
-    // A folder's descendants sort straight after it.
-    let inside: HashSet<Badge> = badges
-        .range::<Path, _>((Bound::Excluded(folder), Bound::Unbounded))
-        .take_while(|(path, _)| path.starts_with(folder))
-        .map(|(_, file)| file.badge)
-        .collect();
+/// The badge of a closed folder with the badges `inside` it: the one way every changed file there
+/// changed, an edit when they changed in several, else a commit, a push or a read.
+fn summary(inside: &HashSet<Badge>) -> Option<Badge> {
     let mut changes = [Badge::Edited, Badge::Created, Badge::Deleted]
         .into_iter()
         .filter(|badge| inside.contains(badge));
@@ -962,6 +986,7 @@ mod tests {
         feed: VecDeque<FeedLine>,
         repo: RepoView,
         marks: Marks,
+        activity: ActivitySection,
         cascades: Cascades,
     }
 
@@ -995,6 +1020,7 @@ mod tests {
                 feed: VecDeque::new(),
                 repo: RepoView::new(branch, HashMap::new()),
                 marks: Marks::default(),
+                activity: ActivitySection::default(),
                 cascades: Cascades::default(),
                 tree,
             }
@@ -1091,6 +1117,7 @@ mod tests {
                 marks: &self.marks,
                 repo: Some(&self.repo),
                 badges: Some(&self.badges),
+                activity: &self.activity,
                 turn_start: Some(TURN_START),
                 columns: vec![ColumnChoice::Git],
                 says_age: true,
@@ -1454,7 +1481,8 @@ mod tests {
 
     #[test]
     fn an_ignored_file_the_agent_changed_is_lit_like_any_other() {
-        let scene = Scene::new().changed(".env", Badge::Edited, THIS_TURN);
+        let mut scene = Scene::new().changed(".env", Badge::Edited, THIS_TURN);
+        scene.activity.gitignored = true;
 
         let look = scene.draw(34, |view| view).look(".env", ".env");
 
@@ -2599,6 +2627,67 @@ mod tests {
         }
     }
 
+    /// The project with each of `paths` shown by the agent alone.
+    fn sifted(paths: &[&str]) -> Scene {
+        let fs = project_fs();
+        let mut tree = Tree::new(Path::new(ROOT), SortOrder::default(), &fs).unwrap();
+        for path in paths {
+            tree.sift(Path::new(path), &fs).unwrap();
+        }
+
+        Scene::of(tree)
+    }
+
+    #[test]
+    fn folders_that_share_a_row_show_as_one_path_and_a_quiet_row_counts_the_rest() {
+        let scene = sifted(&["src/auth/session.rs"]);
+
+        insta::assert_snapshot!("sifted", screen(&scene.draw(34, |view| view)));
+        insta::assert_snapshot!("sifted_at_12", screen(&scene.draw(12, |view| view)));
+
+        let rest = scene.rows.iter().position(Row::is_rest).unwrap();
+        let under_cursor = scene.draw(34, |view| TreeView {
+            cursor: rest,
+            shades: van_helsing_shades(),
+            ..view
+        });
+        let y = u16::try_from(rest).unwrap();
+        let text: String = (0..34)
+            .map(|x| under_cursor.buffer[(x, y)].symbol())
+            .collect();
+        assert_eq!(text.trim(), "1 more");
+    }
+
+    #[test]
+    fn a_call_on_a_file_that_a_sift_left_out_lights_the_row_that_counts_it() {
+        let scene = sifted(&["src/auth/session.rs"])
+            .after(&[started("src/auth/mod.rs", ActivityKind::Read)]);
+        let drawn = scene.draw(34, |view| TreeView {
+            now: after_ms(400),
+            shades: van_helsing_shades(),
+            ..view
+        });
+        let is_lit = |y: u16| (0..12).any(|x| drawn.buffer[(x, y)].bg != Color::Reset);
+
+        let lit: Vec<usize> = (0..scene.rows.len())
+            .filter(|&row| is_lit(u16::try_from(row).unwrap()))
+            .collect();
+        let rest = scene.rows.iter().position(Row::is_rest);
+        assert_eq!(lit, [rest.unwrap()]);
+    }
+
+    #[test]
+    fn a_call_on_a_folder_lights_the_row_it_shares() {
+        let scene = sifted(&["src/auth/session.rs"]).after(&[started("src", ActivityKind::Search)]);
+
+        let drawn = draw_after(&scene, 2_990);
+
+        for cell in drawn.part("src/auth", "src/auth") {
+            assert_eq!(cell.fg, theme::WORKING);
+        }
+        assert_eq!(drawn.colour("src/auth/session.rs", "session"), Color::Reset);
+    }
+
     #[test]
     fn a_closed_folder_shimmers_for_a_call_inside_it() {
         let scene = Scene::new().after(&[
@@ -2747,6 +2836,23 @@ mod tests {
         assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text}");
         assert!(text.contains("evil[2Jname"), "{text}");
         assert!(text.contains("to2Jthere"), "{text}");
+    }
+
+    #[test]
+    fn a_gitignored_files_badge_shows_only_while_the_activity_on_such_files_does() {
+        for gitignored in [false, true] {
+            let mut scene = Scene::new()
+                .changed(".env", Badge::Edited, THIS_TURN)
+                .changed("target/out.o", Badge::Edited, THIS_TURN);
+            scene.activity.gitignored = gitignored;
+
+            let text = screen(&scene.draw(34, |view| view));
+
+            for path in [".env", "target"] {
+                let line = text.lines().nth(scene.index(path)).unwrap();
+                assert_eq!(line.contains('E'), gitignored, "{path}: {line:?}");
+            }
+        }
     }
 
     #[test]
