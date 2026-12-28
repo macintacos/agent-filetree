@@ -709,12 +709,15 @@ fn tested_operands(test: &ExtendedTestExpr) -> Vec<Word> {
     words
 }
 
-/// What `line` holds from the first of `spans` to the last, trimmed.
+/// What `line` holds from the first of `spans` to the last, trimmed, without the line continuations
+/// it ends in.
 fn written(line: &str, spans: impl IntoIterator<Item = Range<usize>>) -> String {
     spans
         .into_iter()
         .reduce(|whole, span| whole.start.min(span.start)..whole.end.max(span.end))
-        .map_or("", |whole| slice(line, whole).trim())
+        // A word's span takes in a newline only when a backslash continues the line there.
+        .map_or("", |whole| slice(line, whole).trim_end_matches("\\\n"))
+        .trim()
         .to_owned()
 }
 

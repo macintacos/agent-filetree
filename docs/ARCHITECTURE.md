@@ -1599,7 +1599,9 @@ with an array element whose index could nest something, as in `a[$((1))]=x`.
 A sub-command's text ends with each heredoc it opens, down to its closing tag, so it reads
 as a command again. `src/shell/written.rs` splits that text with the same tokenizer for
 the feed and the corner: `written_words` gives the words that name the command, and
-`commit_message` what a `git commit` holds. `line.rs` bounds the text's length for both.
+`commit_message` what a `git commit` holds. A text over 48 KiB, or one that leaves a quote
+or a heredoc open, gives the words of its first line, and a commit's message only from a
+heredoc.
 
 `shell::parse` follows those steps and says what each sub-command names:
 `SubCommand::names` holds the paths, whether the program reads, edits, searches or runs

@@ -1,6 +1,7 @@
 //! Reads an agent's shell command line into sub-commands, with the git actions and writes each
 //! is known to perform and the files and folders it names, and builds the Activities a succeeded
-//! call produced. It never guesses: whatever it cannot follow yields no path.
+//! call produced. It never guesses: whatever it cannot follow yields no path. It also reads a
+//! sub-command's text back for the words that name it and its commit message.
 
 use std::path::{Component, Path, PathBuf};
 

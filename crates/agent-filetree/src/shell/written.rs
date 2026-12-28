@@ -4,28 +4,34 @@ use brush_parser::{Token, unquote_str};
 
 use super::line::{byte_range, opens_heredoc, tokens};
 
-/// The program that `command`, one sub-command, runs and its arguments, each as the agent wrote
-/// it, up to the first redirect. When it can't be split, those of its first line.
+/// The program that `command`, a [`SubCommand::text`](super::SubCommand::text), runs and its
+/// arguments, each as the agent wrote it, up to the first redirect; its assignments when it runs
+/// none.
 // shortcut: the feed calls this for each row it draws. A normal command takes 2 µs, but 40 KB of
 // arguments after a heredoc's tag take 26 ms; keep the words with the call if that ever shows.
 #[must_use]
 pub fn written_words(command: &str) -> Vec<String> {
-    let mut words = if let Some(tokens) = tokens(command) {
-        before_redirect(&tokens)
-    } else {
-        let first_line = command.trim_start().lines().next().unwrap_or_default();
-        first_line.split_whitespace().map(str::to_owned).collect()
-    };
-    let program = words.iter().position(|word| !is_assignment(word));
+    let mut words = tokens(command).map_or_else(Vec::new, |tokens| before_redirect(&tokens));
+    // Only a comment, too long, a quote left open, or a heredoc stored without its closing tag, as
+    // older session files hold.
+    if words.is_empty() {
+        words = first_line_words(command);
+    }
 
-    words.split_off(program.unwrap_or(0))
+    from_program(words)
 }
 
-/// The message that `command`, a `git commit`, holds: in a heredoc, else in its first `-m`, which
-/// may end a cluster such as `-am`, or `--message`.
+/// The message that `command` holds when it is a `git commit`: in a heredoc, else in its first
+/// `-m`, which may end a cluster such as `-am`, or `--message`. `None` when it is another command
+/// or holds no message. One that can't be split gives only a heredoc's, with all that follows it.
 #[must_use]
 pub fn commit_message(command: &str) -> Option<String> {
-    let tokens = tokens(command)?;
+    let Some(tokens) = tokens(command) else {
+        return unsplit_heredoc(command);
+    };
+    if !is_commit(&from_program(before_redirect(&tokens))) {
+        return None;
+    }
 
     heredoc(&tokens).or_else(|| {
         let option = message_option(&tokens)?;
@@ -41,46 +47,104 @@ pub(crate) fn is_assignment(word: &str) -> bool {
     })
 }
 
+/// `words` without the assignments before the program, or all of them when there is no program.
+fn from_program(mut words: Vec<String>) -> Vec<String> {
+    let program = words.iter().position(|word| !is_assignment(word));
+
+    words.split_off(program.unwrap_or(0))
+}
+
+/// Whether `words`, from the program on, run `git commit`.
+fn is_commit(words: &[String]) -> bool {
+    let program = words.first().and_then(|word| word.rsplit('/').next());
+
+    program == Some("git") && words.iter().any(|word| word == "commit")
+}
+
 /// The words of `tokens` before its first redirect. Tokens that touch, as in `f()`, are one.
 fn before_redirect(tokens: &[Token]) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
-    let mut end = None;
-    for token in tokens {
-        let at = byte_range(token.location());
-        let touches = end == Some(at.start);
-        let is_newline = token.to_str() == "\n";
-        end = (!is_newline).then_some(at.end);
-        match token {
-            Token::Operator(operator, _) if operator.contains(['<', '>']) => {
-                // The descriptor of `2>&1` is a word of its own.
-                words.pop_if(|word| touches && word.bytes().all(|byte| byte.is_ascii_digit()));
-                break;
-            }
-            _ if is_newline => {}
-            _ => match words.last_mut() {
-                Some(word) if touches => word.push_str(token.to_str()),
-                _ => words.push(token.to_str().to_owned()),
-            },
-        }
+    let redirect = tokens
+        .iter()
+        .position(is_redirect)
+        .filter(|_| !compares(tokens));
+    let (mut words, rest) = tokens.split_at(redirect.unwrap_or(tokens.len()));
+    // The descriptor of `2>&1` is a word of its own.
+    if let ([before @ .., descriptor], [operator, ..]) = (words, rest)
+        && touch(descriptor, operator)
+        && descriptor
+            .to_str()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+    {
+        words = before;
     }
 
     words
+        .split(|token| token.to_str() == "\n")
+        .flat_map(|line| line.chunk_by(touch))
+        .map(|word| word.iter().map(Token::to_str).collect())
+        .collect()
+}
+
+fn is_redirect(token: &Token) -> bool {
+    matches!(token, Token::Operator(operator, _) if operator.contains(['<', '>']))
+}
+
+/// Whether `tokens` are a `[[ … ]]` or a `((…))`, where `<` and `>` compare.
+fn compares(tokens: &[Token]) -> bool {
+    match tokens {
+        [open, ..] if open.to_str() == "[[" => true,
+        [open, inner, ..] => open.to_str() == "(" && inner.to_str() == "(" && touch(open, inner),
+        _ => false,
+    }
+}
+
+/// Whether nothing stands between `token` and `next`.
+fn touch(token: &Token, next: &Token) -> bool {
+    byte_range(token.location()).end == byte_range(next.location()).start
+}
+
+/// The blank-separated words of `command`'s first line, before its first redirect.
+fn first_line_words(command: &str) -> Vec<String> {
+    let first_line = command.trim_start().lines().next().unwrap_or_default();
+
+    first_line
+        .split_whitespace()
+        .take_while(|word| redirect(word).is_none())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The redirect that `word` starts, without its descriptor: `>&1` for `2>&1`.
+fn redirect(word: &str) -> Option<&str> {
+    let redirect = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+
+    redirect.starts_with(['<', '>']).then_some(redirect)
+}
+
+/// What follows the first line of `command`, when that is a `git commit` that opens a heredoc.
+fn unsplit_heredoc(command: &str) -> Option<String> {
+    let (first_line, rest) = command.trim_start().split_once('\n')?;
+    let opens_heredoc = first_line
+        .split_whitespace()
+        .filter_map(redirect)
+        .any(|redirect| redirect.starts_with("<<") && !redirect.starts_with("<<<"));
+
+    (opens_heredoc && is_commit(&from_program(first_line_words(first_line))))
+        .then(|| rest.to_owned())
 }
 
 /// The body of the first heredoc that `tokens` opens.
 fn heredoc(tokens: &[Token]) -> Option<String> {
-    let opening = tokens.iter().position(opens_heredoc)?;
-    let body = tokens.get(opening + 2)?;
-
-    Some(body.to_str().to_owned())
+    tokens
+        .array_windows()
+        .find_map(|[opening, _, body]| opens_heredoc(opening).then(|| body.to_str().to_owned()))
 }
 
-/// The body of the heredoc in `word`, when it is a `"$(cat <<'EOF' …)"`.
+/// The body of the heredoc in the `$(…)` of `word`, as in `"$(cat <<'EOF' …)"`.
 fn substituted_heredoc(word: &str) -> Option<String> {
-    let command = word
-        .trim_matches('"')
-        .strip_prefix("$(")?
-        .strip_suffix(')')?;
+    let (_, substitution) = word.split_once("$(")?;
+    let (command, _) = substitution.rsplit_once(')')?;
 
     heredoc(&tokens(command)?)
 }

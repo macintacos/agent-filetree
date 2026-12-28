@@ -1,6 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 
-use agent_filetree::shell::{Access, Effect, Names, Prints, SubCommand, commit_sha, parse};
+use agent_filetree::shell::{
+    Access, Effect, Names, Prints, SubCommand, commit_message, commit_sha, parse, written_words,
+};
 use agent_filetree_core::{GitAction, WriteKind};
 use proptest::prelude::*;
 
@@ -420,6 +422,74 @@ fn starts_a_command_at_its_leading_redirect() {
     ];
     for (command, expected) in rows {
         assert_eq!(texts(&run(command)), expected, "{command}");
+    }
+}
+
+#[test]
+fn a_text_ends_before_a_line_continuation_but_keeps_an_escaped_backslash() {
+    let rows = [
+        ("x 2>&1 \\\n && ls", ["x 2>&1", "ls"]),
+        ("x 2>&1 \\\n \\\n && ls", ["x 2>&1", "ls"]),
+        ("x 2>&1\\\n && ls", ["x 2>&1", "ls"]),
+        ("[[ -f a ]] \\\n && ls", ["[[ -f a ]]", "ls"]),
+        ("echo a\\\\\nls", ["echo a\\\\", "ls"]),
+        ("x > a\\\\\nls", ["x > a\\\\", "ls"]),
+        ("x > a\\\\\\\n && ls", ["x > a\\\\", "ls"]),
+        ("x a\\\n\\\n && ls", ["x a", "ls"]),
+    ];
+    for (command, expected) in rows {
+        assert_eq!(texts(&run(command)), expected, "{command}");
+    }
+}
+
+/// The words and the commit message that a sub-command's text gives.
+type Reading<'a> = (&'a str, Option<&'a str>);
+
+#[test]
+fn a_sub_commands_text_reads_as_a_command_again() {
+    let rows: [(&str, &[Reading]); 7] = [
+        (
+            "git commit -F - <<-'EOF'\n\tfix: z\n\tEOF",
+            &[("git commit -F -", Some("fix: z\n"))],
+        ),
+        (
+            "git commit -F - <<\"EOF\"\nfix: $z\nEOF",
+            &[("git commit -F -", Some("fix: $z\n"))],
+        ),
+        (
+            "git commit -F - <<A 3<<B\nfix: z\nA\nb\nB",
+            &[("git commit -F -", Some("fix: z\n"))],
+        ),
+        (
+            "git commit -F - <<EOF && git push\nfix: z\nEOF",
+            &[("git commit -F -", Some("fix: z\n")), ("git push", None)],
+        ),
+        (
+            "git commit -F - <<EOF | tail -1\nfix: z\nEOF",
+            &[("git commit -F -", Some("fix: z\n")), ("tail -1", None)],
+        ),
+        ("cat <<EOF\nfix: z\nEOF", &[("cat", None)]),
+        (
+            "cargo test 2>&1 \\\n && ls",
+            &[("cargo test", None), ("ls", None)],
+        ),
+    ];
+    for (line, expected) in rows {
+        let readings: Vec<(String, Option<String>)> = run(line)
+            .iter()
+            .map(|sub| {
+                (
+                    written_words(&sub.text).join(" "),
+                    commit_message(&sub.text),
+                )
+            })
+            .collect();
+        let readings: Vec<Reading> = readings
+            .iter()
+            .map(|(words, message)| (words.as_str(), message.as_deref()))
+            .collect();
+
+        assert_eq!(readings, expected, "{line}");
     }
 }
 

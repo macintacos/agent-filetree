@@ -85,16 +85,12 @@ impl CommandName {
     }
 }
 
-/// The first line of the message that the first `git commit` among `commands` gives; `None` when
-/// the command does not hold it, as when an editor asks for it.
+/// The first line of the message of the first `git commit` among `commands` that holds one; `None`
+/// when none does, as when an editor asks for it.
 pub(super) fn commit_subject(commands: &[String]) -> Option<String> {
-    let commit = commands.iter().find(|command| {
-        CommandName::of(command).is_some_and(|CommandName(words)| {
-            words[0] == "git" && words.iter().any(|word| word == "commit")
-        })
-    })?;
-
-    commit_message(commit)?
+    commands
+        .iter()
+        .find_map(|command| commit_message(command))?
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -115,6 +111,7 @@ mod tests {
 
     #[test]
     fn a_name_starts_at_its_program_and_ends_before_a_redirect() {
+        let long = "x".repeat(48 * 1024);
         for (command, name) in [
             ("cargo test -p orbit", "cargo test -p orbit"),
             ("RUST_LOG=debug CI=1 cargo test", "cargo test"),
@@ -125,7 +122,14 @@ mod tests {
             ("echo hi>out.txt", "echo hi"),
             ("echo 2 > out.txt", "echo 2"),
             ("cat > out.txt <<'EOF'\nbody\nEOF", "cat"),
+            ("cat > out.txt <<'EOF'\nbody", "cat"),
+            ("python3 - <<'PY' > out.txt\nprint(1)", "python3 -"),
+            (&format!("cat > big.txt <<'EOF'\n{long}\nEOF"), "cat"),
+            ("# just a comment", "# just a comment"),
             ("[[ -f a && -f b ]]", "[[ -f a && -f b ]]"),
+            ("[[ $a<$b ]]", "[[ $a<$b ]]"),
+            ("((i<10))", "((i<10))"),
+            ("(cd a && ls) > out.txt", "(cd a && ls)"),
             ("greet() { ls; }", "greet() { ls; }"),
             ("greet() {\nls\n}", "greet() { ls }"),
             ("cargo test \\\n  -p orbit", "cargo test -p orbit"),
@@ -151,7 +155,7 @@ mod tests {
             ["cargo fmt", "cargo test"]
         );
         assert_eq!(names(&["cd crates/api"]), ["cd crates/api"]);
-        assert_eq!(names(&["", "  "]), Vec::<String>::new());
+        assert_eq!(names(&["", "  ", "> out.txt"]), Vec::<String>::new());
     }
 
     #[test]
@@ -201,6 +205,7 @@ mod tests {
 
     #[test]
     fn a_commits_subject_is_its_messages_first_line() {
+        let long = "x".repeat(48 * 1024);
         for (command, subject) in [
             ("git commit -m wip", Some("wip")),
             (
@@ -218,7 +223,24 @@ mod tests {
                 "git commit -m \"$(cat <<'EOF'\nfeat: \"x\" && y\n\nbody\nEOF\n)\"",
                 Some(r#"feat: "x" && y"#),
             ),
+            (
+                "git commit -m \"feat: $(cat <<'EOF'\nx\nEOF\n)\"",
+                Some("x"),
+            ),
+            (
+                "git commit -m \"bump $(cat VERSION)\"",
+                Some("bump $(cat VERSION)"),
+            ),
             ("git commit -F - <<EOF\n\nfix: z\nEOF", Some("fix: z")),
+            (
+                "git commit -F - <<'EOF'\nfix: hold the lock\n\nbody",
+                Some("fix: hold the lock"),
+            ),
+            (
+                &format!("git commit -F - <<'EOF'\nfix: z\n\n{long}\nEOF"),
+                Some("fix: z"),
+            ),
+            ("cat > commit <<'EOF'\nnever closed", None),
             ("git commit -m \"a << b\"", Some("a << b")),
             ("git commit -m \"fix: a <<b\nbody\"", Some("fix: a <<b")),
             ("git commit", None),
@@ -231,5 +253,17 @@ mod tests {
 
             assert_eq!(commit_subject(&commands).as_deref(), subject, "{command:?}");
         }
+    }
+
+    #[test]
+    fn the_subject_is_that_of_the_first_commit_that_holds_a_message() {
+        let commands = [
+            "git commit --amend --no-edit",
+            "git commit -m one",
+            "git commit -m two",
+        ]
+        .map(str::to_owned);
+
+        assert_eq!(commit_subject(&commands).as_deref(), Some("one"));
     }
 }
