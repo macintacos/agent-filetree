@@ -251,8 +251,8 @@ impl App {
     }
 
     /// The paths and starts of the touches that may take the cursor next, the first choice first. A
-    /// moved file takes it to its new row alone.
-    /// One in a closed folder may turn out to have no row.
+    /// moved file takes it to its new row alone. One in a closed folder may turn out to have no
+    /// row.
     fn next_agent_files(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
         let next = self.hands.next;
         let Some(touches) = self.shown_touches() else {

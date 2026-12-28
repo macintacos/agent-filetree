@@ -1,16 +1,13 @@
 //! A moved file on its way to its new row.
 
-use std::time::Duration;
-
-use agent_filetree::theme::shimmer::{Lighting, Motion, Shimmer};
+use agent_filetree::theme::shimmer::{Lighting, Shimmer};
 use agent_filetree::theme::{self, Ground, ICON_WIDTH, Light, flight};
 use agent_filetree_core::Badge;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
-use super::name::{ShownName, width};
-use super::right_end::RightEnd;
+use super::name::ShownName;
 use super::{Columns, TreeView};
 use crate::app::LineAt;
 use crate::ui::{printable, saturate};
@@ -28,6 +25,9 @@ struct Way {
 impl TreeView<'_> {
     /// Draws the file that moved over the row it passes, and its trail on those it has passed.
     pub(super) fn draw_flight(&self, columns: &Columns, area: Rect, buf: &mut Buffer) {
+        if area.is_empty() {
+            return;
+        }
         let Some((moved, flight)) = self
             .cascades
             .flight()
@@ -35,10 +35,10 @@ impl TreeView<'_> {
         else {
             return;
         };
-        let colour = theme::badge_color(Badge::Created);
+        let carried = Shimmer::carried(theme::badge_color(Badge::Created));
         let (Some(id), Some(light)) = (
             self.tree.find(&moved.to),
-            self.shades.light(Ground::Plain, colour),
+            self.shades.light(Ground::Plain, carried.colour),
         ) else {
             return;
         };
@@ -46,18 +46,18 @@ impl TreeView<'_> {
             return;
         };
 
-        let (line, depth) = moved.from;
         let way = Way {
-            from: self.line_on_screen(line, area),
+            from: self.line_on_screen(moved.from_line, area),
             to: self.line_on_screen(self.lines.line_of(row), area),
         };
         draw_trail(way, flight, &light, area, buf);
 
         if let Some(progress) = flight.progress() {
             let y = between(way.from, way.to, progress);
-            let depth = between(saturate(depth), saturate(self.rows[row].depth), progress);
+            let [from, to] = [moved.from_depth, self.rows[row].depth].map(saturate);
+            let x = columns.indent * between(from, to, progress);
             self.clear_name(y, columns, area, buf);
-            self.draw_flying(row, (columns.indent * depth, y), &light, area, buf);
+            self.draw_flying(row, (x, y), (carried, &light), area, buf);
         }
     }
 
@@ -72,24 +72,21 @@ impl TreeView<'_> {
             return;
         };
         let passed = self.subject(index, &self.rows[index]);
-        let name = printable(passed.node.name());
-        let name_x = columns.indent.saturating_mul(saturate(passed.row.depth)) + ICON_WIDTH;
-        let room = columns.facts_end.saturating_sub(name_x);
-        let facts = RightEnd::fit(self.facts(&passed), width(&name), room);
+        let layout = self.layout(&passed, &printable(passed.node.name()), columns);
 
-        for x in 0..columns.facts_end - facts.width {
+        for x in 0..layout.columns.facts_end - layout.end.width {
             let cell = &mut buf[(area.x + x, area.y + y)];
             cell.set_symbol(" ");
             cell.modifier = Modifier::empty();
         }
     }
 
-    /// Draws the icon and name of `row` at `x` on the `y`th line, lit whole.
+    /// Draws the icon and name of `row` at `x` on the `y`th line, as `carried` lights them.
     fn draw_flying(
         &self,
         row: usize,
         (x, y): (u16, u16),
-        light: &Light,
+        (carried, light): (Shimmer, &Light),
         area: Rect,
         buf: &mut Buffer,
     ) {
@@ -97,7 +94,6 @@ impl TreeView<'_> {
         let room = area.width.saturating_sub(x.saturating_add(ICON_WIDTH));
         let name = printable(subject.node.name());
         let name = ShownName::new(&name, room, self.glyphs.ellipsis);
-        let colour = theme::badge_color(Badge::Created);
         let (icon, _) = self.type_icon(&subject);
         let text = format!(
             "{icon:<width$}{}",
@@ -110,18 +106,11 @@ impl TreeView<'_> {
             area.y + y,
             text,
             usize::from(area.width.saturating_sub(x)),
-            Style::new().fg(colour),
+            Style::new().fg(carried.colour),
         );
 
-        let landing = Shimmer {
-            colour,
-            age: Duration::ZERO,
-            ran: Duration::ZERO,
-            motion: Motion::Land,
-            waits: Duration::ZERO,
-        };
         for cell in x..end.min(area.width) {
-            let look = landing.look(cell - x, end - x);
+            let look = carried.look(cell - x, end - x);
             let cell = &mut buf[(area.x + cell, area.y + y)];
             cell.set_style(light.over(look, cell, cell.bg));
         }
@@ -159,4 +148,105 @@ fn between(from: u16, to: u16, progress: f32) -> u16 {
     let (from, to) = (f32::from(from), f32::from(to));
 
     (from + (to - from) * progress).round() as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::tree::GitStatus;
+    use agent_filetree::watch::Changes;
+    use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use crate::app::git::tests::hear_git;
+    use crate::app::{App, AppEvent, flow_for_event};
+    use crate::test_fs::{self, NOW_MS, ROOT};
+    use crate::ui::tests::{move_to, render_after, row_text, typed, van_helsing_shades};
+
+    const SIZE: (u16, u16) = (34, 24);
+
+    /// An app in the frame where `README.md` leaves for `crates/moved.md`.
+    fn moving() -> App {
+        let mut app = typed("");
+        app.set_viewport(SIZE.1.into());
+        app.set_shades(&van_helsing_shades());
+        let mut fs = test_fs::fixture_fs();
+        let root = Path::new(ROOT);
+        let target = Followed::Target(Target {
+            directory: root.into(),
+            session: Some(SessionIds {
+                id: "ses_a".into(),
+                root: "ses_a".into(),
+            }),
+            at: 0,
+        });
+        let moved = Followed::Activity(vec![Activity {
+            write_kind: Some(WriteKind::Moved),
+            paths: vec![root.join("README.md"), root.join("crates/moved.md")],
+            at: NOW_MS,
+            ..test_fs::activity("call_move", Kind::Write, Phase::Succeeded)
+        }]);
+        for followed in [target, moved] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        app.advance(test_fs::now(), &fs);
+
+        let old = fs.dirs.get_mut(root).unwrap();
+        old.retain(|entry| entry.name != "README.md");
+        let new = fs.dirs.get_mut(&root.join("crates")).unwrap();
+        new.push(test_fs::file("moved.md", 5_300, 0));
+        let changes = Changes {
+            rescan: true,
+            ..Changes::default()
+        };
+        flow_for_event(&mut app, AppEvent::Changed(changes), &fs);
+        app.advance(test_fs::now(), &fs);
+        app
+    }
+
+    fn drawn(app: &mut App, size: (u16, u16), ms: u64) -> Terminal<TestBackend> {
+        render_after(app, size, Duration::from_millis(ms))
+    }
+
+    #[test]
+    fn draws_a_file_half_way_to_its_new_row() {
+        let terminal = drawn(&mut moving(), SIZE, 130);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_file_flying_over_the_row_pointed_at_leaves_its_facts() {
+        let mut app = moving();
+        hear_git(&mut app, &[("AGENTS.md", GitStatus::Modified)], &[]);
+        let resting = drawn(&mut app, SIZE, 5_000);
+        let y = (0..SIZE.1)
+            .find(|&y| row_text(&resting, y).contains("AGENTS.md"))
+            .unwrap();
+        move_to(&mut app, (4, y));
+
+        let passing = (0..300)
+            .map(|ms| row_text(&drawn(&mut app, SIZE, ms), y))
+            .find(|row| row.contains("moved.md"))
+            .expect("it passes the row");
+
+        let at_rest = row_text(&drawn(&mut app, SIZE, 1_000), y);
+        assert!(at_rest.contains(" M "), "{at_rest:?}");
+        let end = |row: &str| row.trim_end().chars().rev().take(3).collect::<String>();
+        assert_eq!(end(&passing), end(&at_rest));
+    }
+
+    #[test]
+    fn a_pane_without_room_for_the_tree_shows_no_flight() {
+        for height in [1, 2] {
+            let flying = drawn(&mut moving(), (34, height), 40);
+
+            let rows: Vec<_> = (0..height).map(|y| row_text(&flying, y)).collect();
+            assert!(rows.iter().all(|row| !row.contains("moved.md")), "{rows:?}");
+        }
+    }
 }

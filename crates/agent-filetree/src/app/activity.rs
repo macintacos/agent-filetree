@@ -95,13 +95,8 @@ impl ShownTouches<'_> {
         !self.is_denied(touch) && self.destination(touch).is_none()
     }
 
-    /// Where in the root the last call on the file at `path` moved it.
-    pub fn moved_to(&self, path: &Path) -> Option<&Path> {
-        let newest = self.rows.get(path)?.iter().max_by_key(|touch| touch.at)?;
-
-        self.destination(newest)
-    }
-
+    /// Where in the root `touch`'s call moved the file; `None` when it moved it elsewhere or not at
+    /// all.
     pub(super) fn destination<'t>(&self, touch: &'t Touch) -> Option<&'t Path> {
         let to = touch.moved_to.as_deref()?;
 
@@ -147,7 +142,7 @@ impl App {
         let shown = badges
             .iter()
             .filter(|(_, file)| is_shown(file))
-            .map(|(path, file)| (path.clone(), *file))
+            .map(|(path, file)| (path.clone(), file.clone()))
             .collect();
 
         Some(Cow::Owned(shown))

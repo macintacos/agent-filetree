@@ -13,8 +13,8 @@ use super::{App, ShownTouches};
 /// A file that a call moved, from its old row to its new one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Flight {
-    /// The line and the depth of the row it left.
-    pub from: (usize, usize),
+    pub from_line: usize,
+    pub from_depth: usize,
     pub to: PathBuf,
     started: SystemTime,
     pub(super) takes: Duration,
@@ -60,7 +60,8 @@ impl App {
         let [left, reaches] = lines.map(|line| line.clamp(first, last));
 
         Some(Flight {
-            from: (lines[0], self.rows[from].depth),
+            from_line: lines[0],
+            from_depth: self.rows[from].depth,
             to: to.path.clone(),
             started: now,
             takes: flight::length(left.abs_diff(reaches)),

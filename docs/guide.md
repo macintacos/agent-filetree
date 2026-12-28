@@ -70,7 +70,8 @@ file. Then the icon becomes what the agent did: a blue eye for read, a yellow pe
 edited, a green plus for created, a red bin for deleted. Once a call ends, a coloured name
 means the agent changed that file in its latest turn. The colours are your terminal
 theme's own, so their shades may differ from the pictures here. A light moving across a
-name means a call is working on that file now.
+name again and again means a call is working on that file now. When a call has changed a
+file, [its row moves once](behaviour.md#how-a-changed-files-row-moves) to show how.
 
 Four other places are worth a look:
 

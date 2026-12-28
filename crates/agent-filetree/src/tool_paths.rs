@@ -205,25 +205,22 @@ impl<'a> Lookup<'a> {
             return Vec::new();
         }
 
-        let location = &record.activity.location;
-        let projects = self
-            .projects
-            .entry((record.home.clone(), location.clone()))
-            .or_insert_with(|| (self.world.projects)(&record.home, location));
-        let projects = projects.clone();
-
         match &record.found {
             Found::Nothing => Vec::new(),
             Found::Move { from, to } => self
                 .landed(from, to)
                 .map_or_default(|landed| vec![from.clone(), landed]),
-            Found::Lines { output, searches } => self.within_limits(
-                printed_files(output.as_str(), searches)
-                    .take_while(|_| !self.is_late())
-                    .filter(|path| self.find(path, &projects) == Some(Entry::File)),
-            ),
+            Found::Lines { output, searches } => {
+                let projects = self.projects_of(record);
+                self.within_limits(
+                    printed_files(output.as_str(), searches)
+                        .take_while(|_| !self.is_late())
+                        .filter(|path| self.find(path, &projects) == Some(Entry::File)),
+                )
+            }
             Found::Text(texts) => {
-                let bases: Vec<&Path> = std::iter::once(location)
+                let projects = self.projects_of(record);
+                let bases: Vec<&Path> = std::iter::once(&record.activity.location)
                     .chain(&projects)
                     .map(PathBuf::as_path)
                     .collect();
@@ -240,6 +237,16 @@ impl<'a> Lookup<'a> {
                 )
             }
         }
+    }
+
+    /// The folders of the project `record` belongs to.
+    fn projects_of(&mut self, record: &Unresolved) -> Vec<PathBuf> {
+        let location = &record.activity.location;
+
+        self.projects
+            .entry((record.home.clone(), location.clone()))
+            .or_insert_with(|| (self.world.projects)(&record.home, location))
+            .clone()
     }
 
     /// The file a move of `from` to `to` left; `None` when what is on disk doesn't show it.
@@ -463,13 +470,11 @@ fn proven<'a>(
 fn unsettled_moves<'a>(
     plain: &'a Unresolved,
     subs: &'a [SubCommand],
-    finish: &Finish,
-) -> impl Iterator<Item = (usize, Unresolved)> + use<'a> {
-    let exited_cleanly = finish.exited_cleanly;
-
+    finish: &'a Finish,
+) -> impl Iterator<Item = (usize, Unresolved)> {
     subs.iter()
         .enumerate()
-        .filter(move |(_, sub)| exited_cleanly && sub.proven_by_exit)
+        .filter(|(_, sub)| sub.is_proven_by(finish))
         .flat_map(|(sub_index, sub)| sub.effects.iter().map(move |effect| (sub_index, effect)))
         .filter_map(|(sub_index, effect)| {
             let Effect::Move { from, to } = effect else {

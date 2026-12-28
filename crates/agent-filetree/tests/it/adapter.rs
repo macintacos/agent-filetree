@@ -418,12 +418,11 @@ fn classifies_shell_sub_commands() {
             vec![git_outcome(Some(GitAction::PrCreate), None, "")],
         ),
         (
-            "rm old.txt && mv -T a.txt docs/a.txt && echo x > out.txt",
+            "rm old.txt && echo x > out.txt",
             "",
             Some(0),
             vec![
                 write_outcome(&["old.txt"], Some(WriteKind::Deleted)),
-                write_outcome(&["a.txt", "docs/a.txt"], Some(WriteKind::Moved)),
                 write_outcome(&["out.txt"], None),
             ],
         ),

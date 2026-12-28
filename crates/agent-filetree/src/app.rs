@@ -13,7 +13,7 @@ mod flight;
 mod folds;
 mod follow;
 mod frame_clock;
-mod git;
+pub(crate) mod git;
 mod glide;
 mod grep;
 pub(crate) mod hands;
@@ -712,13 +712,13 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers or its counts run up, a menu opens or a tree comes up on a new root at `now`, which is
-    /// what arms the frame tick. A glide has a faster one, armed by `App::is_gliding`. Never off
-    /// screen.
+    /// Whether a row shimmers or its counts run up, a moved file flies, a menu opens or a tree
+    /// comes up on a new root at `now`, which is what arms the frame tick. A faster one is armed by
+    /// `App::is_gliding` and `App::is_stroking`. Never off screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.is_shown()
             && (self.any_lit(now)
-                || self.cascades.is_running(now)
+                || self.is_row_moving(now)
                 || self.is_menu_opening(now)
                 || self.is_arriving(now))
     }
@@ -727,10 +727,15 @@ impl App {
     /// them so quick that the glide's faster frames show them. Never off screen.
     pub fn is_stroking(&self, now: SystemTime) -> bool {
         self.is_shown()
-            && (self.cascades.is_running(now)
+            && (self.is_row_moving(now)
                 || self.any_light(now, |light, _| {
                     light.is_some_and(|light| light.is_stroking())
                 }))
+    }
+
+    /// Whether a moved file flies or counts run up at `now` where no page covers them.
+    fn is_row_moving(&self, now: SystemTime) -> bool {
+        !self.is_page_covering() && self.cascades.is_running(now)
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,

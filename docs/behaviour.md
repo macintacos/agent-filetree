@@ -222,9 +222,9 @@ those exist:
   list.
 - **A command that creates, deletes, moves or commits files**, such as `touch`, `rm`,
   `mv`, `git mv` or `git commit`, lights them in their badge's colour once it ends. After
-  an `mv a b`, the companion looks at the disk to see whether `b` is the file's new name
-  or the folder it went into. When the file is in neither place, or `a` is still there,
-  the move lights nothing.
+  an `mv` or a `git mv`, the companion looks at the disk to see whether the last path is
+  the file's new name or the folder it went into. When a file is in neither place, or
+  still at its old path, its move lights nothing.
 - **Any other program** lights the files its command names in cyan, as `sh check.sh` does
   `check.sh`. `codegraph` also lights what its output names.
 - **A tool the companion doesn't know**, such as one from an MCP server, lights in cyan
@@ -292,15 +292,19 @@ A call that changes a file does more to its row than light it:
   instead. A file that moved out of the tree is struck out as a deleted one is.
 - **An edited file's name glows** as the edit's line count arrives, stronger the more
   lines changed and always for the same time.
-- **The line counts** of a created or edited file run up to their new numbers in 0.28
-  seconds, in the call's colour. A count that goes down is right at once.
+- **The line counts** of a created or edited file, or of the closed folder it is in, run
+  up to their new numbers in 0.28 seconds, in the call's colour. They do so only on a row
+  on screen, while the Git column shows. A count that goes down is right at once. After
+  the tree goes to another folder, a change that git first counts there shows at once too.
 
 Rows that are written in or struck out together take turns down the tree. Each starts 60
 ms after the one above, or sooner when that would take the last past 0.6 seconds. A file
-whose row was already there when the call ended keeps its name throughout.
+whose row was there before the companion heard of the call keeps its name throughout.
 
-None of this plays with `[shimmer] enabled = false`, with `NO_COLOR`, or when your
-terminal doesn't report its colours. Every row then shows how it ends up at once.
+None of this plays with `NO_COLOR`, or when your terminal doesn't report its colours. The
+row then gets what any touched row gets there, the bold and the moving underline for the
+call's usual pass. Its name is whole and its count final from the first frame. With
+`[shimmer] enabled = false`, not even the bold and the underline show.
 
 ### Auto-collapse
 

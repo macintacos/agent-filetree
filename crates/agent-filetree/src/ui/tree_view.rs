@@ -91,7 +91,7 @@ pub struct TreeView<'a> {
     pub touches: Option<ShownTouches<'a>>,
     /// Whether a touched row shimmers.
     pub shimmers: bool,
-    /// How long each row of a commit waits for its light.
+    /// When each light starts and what it does, the file in flight, and the counts that run.
     pub cascades: &'a Cascades,
     pub shades: Shades,
     pub cursor_state: CursorState,
@@ -181,6 +181,17 @@ impl Columns {
     }
 }
 
+/// Where one row puts its parts, in cells from its left, and what shows at its right end.
+#[derive(Debug)]
+struct RowLayout {
+    icon_x: u16,
+    name_x: u16,
+    name_room: u16,
+    /// The columns, moved left of the row's menu button.
+    columns: Columns,
+    end: RightEnd,
+}
+
 /// A row and what is known of it, looked up once a frame.
 #[derive(Debug)]
 struct Subject<'a> {
@@ -190,7 +201,7 @@ struct Subject<'a> {
     pointed: Pointed,
     menu_button: Option<MenuButton>,
     is_marked: bool,
-    file: Option<FileBadge>,
+    file: Option<&'a FileBadge>,
     /// Whether it is where a file was before a call moved it within the tree.
     has_moved: bool,
 }
@@ -222,7 +233,7 @@ impl Subject<'_> {
         self.is_folder() && !self.node.is_expanded()
     }
 
-    /// Whether git ignores it. A ghost shows as deleted instead.
+    /// Whether git ignores it. A ghost shows as deleted or moved instead.
     fn is_ignored(&self) -> bool {
         self.row.dimmed && !self.row.ghost
     }
@@ -279,6 +290,9 @@ impl<'a> TreeView<'a> {
             Pointed::No
         };
 
+        let file = self.badges.and_then(|badges| badges.get(&path));
+        let moved_to = file.and_then(|file| file.moved_to.as_deref());
+
         Subject {
             row,
             node,
@@ -287,12 +301,8 @@ impl<'a> TreeView<'a> {
                 .menu_button
                 .and_then(|(row, button)| (row == index).then_some(button)),
             is_marked: self.marks.contains(&path),
-            file: self.badges.and_then(|badges| badges.get(&path)).copied(),
-            has_moved: row.ghost
-                && self
-                    .touches
-                    .as_ref()
-                    .is_some_and(|touches| touches.moved_to(&path).is_some()),
+            file,
+            has_moved: row.ghost && moved_to.is_some_and(|to| to.starts_with(self.tree.root())),
             path,
         }
     }
@@ -305,27 +315,44 @@ impl<'a> TreeView<'a> {
         }
     }
 
-    fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
+    fn layout(&self, subject: &Subject<'_>, name: &str, columns: &Columns) -> RowLayout {
+        let button = subject.menu_button.map_or(0, |_| MENU_BUTTON);
+        let columns = columns.stepped_aside(button);
         let icon_x = columns.indent.saturating_mul(saturate(subject.row.depth));
         let name_x = icon_x.saturating_add(ICON_WIDTH);
-        let name = printable(subject.node.name());
-        let beside_button = subject
-            .menu_button
-            .map(|_| columns.stepped_aside(MENU_BUTTON));
-        let columns = beside_button.as_ref().unwrap_or(columns);
         let room = columns.facts_end.saturating_sub(name_x);
+
+        let mut end = RightEnd::fit(self.facts(subject), width(name), room);
+        // The button takes a fact's cells before the name's.
+        if button > 0 && width(name).saturating_add(end.width) > room {
+            end = RightEnd::default();
+        }
+
+        RowLayout {
+            icon_x,
+            name_x,
+            name_room: room - end.width,
+            columns,
+            end,
+        }
+    }
+
+    fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
+        let name = printable(subject.node.name());
+        let RowLayout {
+            icon_x,
+            name_x,
+            name_room,
+            columns,
+            end,
+        } = self.layout(subject, &name, columns);
         let mut put = |x: u16, text: &str, style: Style| {
             if x < area.width {
                 buf.set_stringn(area.x + x, area.y, text, usize::from(area.width - x), style);
             }
         };
 
-        let mut end = RightEnd::fit(self.facts(subject), width(&name), room);
-        // The button takes a fact's cells before the name's.
-        if beside_button.is_some() && width(&name).saturating_add(end.width) > room {
-            end = RightEnd::default();
-        }
-        let shown = ShownName::new(&name, room - end.width, self.glyphs.ellipsis);
+        let shown = ShownName::new(&name, name_room, self.glyphs.ellipsis);
         let lights = self.lights(subject, ICON_WIDTH + shown.width());
         let name_style = self.name_style(subject, lights.hue(self.hue(subject)));
         let (icon, icon_color) = self.icon(subject, lights.badge());
@@ -379,7 +406,7 @@ impl<'a> TreeView<'a> {
             );
         }
 
-        self.draw_lights(&lights, subject, columns, area, buf);
+        self.draw_lights(&lights, subject, &columns, area, buf);
         if subject.menu_button == Some(MenuButton::Lit) {
             ground::light_button(buf, button, &self.shades);
         }
@@ -578,16 +605,17 @@ impl<'a> TreeView<'a> {
             .get(&self.tree.relative_path(subject.row.id))
             .copied()
             .unwrap_or_default();
-        if let Some(tallied) = self.cascades.tally(&subject.path, counts, self.now) {
+        let text = Some(counts_text(counts, self.glyphs)).filter(|text| !text.is_empty());
+        if text.is_some()
+            && let Some(tallied) = self.cascades.tally(&subject.path, counts, self.now)
+        {
             return Some(tally_span(tallied, counts, self.glyphs).into());
         }
-        let counts = Some(counts_text(counts, self.glyphs)).filter(|counts| !counts.is_empty());
         let letter = status
             .filter(|&status| status != GitStatus::Ignored && !subject.is_folder())
             .map(|status| theme::git_status_glyph(status).0.to_owned());
 
-        counts
-            .or(letter)
+        text.or(letter)
             .map(|text| self.fact_span(subject, text).into())
     }
 
@@ -852,6 +880,7 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 mod tests {
     use std::collections::{HashMap, VecDeque};
 
+    use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::git_status::{Branch, Head};
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::GlyphSet;
@@ -862,10 +891,12 @@ mod tests {
     use ratatui::buffer::Cell;
 
     use super::*;
-    use crate::app::flow_for_input;
+    use crate::app::git::tests::hear_git;
+    use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs::{self, Folders, MemFs, NOW_MS, dir, file, link};
     use crate::ui::tests::{
-        alucard_shades, app_with_config, press, render_sized, row_text, van_helsing_shades,
+        alucard_shades, app_with_config, press, render_after, render_sized, row_text, typed,
+        van_helsing_shades,
     };
 
     const ROOT: &str = "/w";
@@ -994,10 +1025,18 @@ mod tests {
                 badge,
                 at: changed_at,
                 changed_at: Some(changed_at),
+                moved_to: None,
             };
             self.badges.insert(at(path), file);
             self.refresh();
             self
+        }
+
+        /// The scene once the agent has moved the file at `from` to `to`, an absolute path.
+        fn moved(self, from: &str, to: PathBuf) -> Self {
+            let mut scene = self.changed(from, Badge::Deleted, THIS_TURN);
+            scene.badges.get_mut(&at(from)).unwrap().moved_to = Some(to);
+            scene
         }
 
         fn read(mut self, path: &str, read_at: u64) -> Self {
@@ -1005,6 +1044,7 @@ mod tests {
                 badge: Badge::Read,
                 at: read_at,
                 changed_at: None,
+                moved_to: None,
             };
             self.badges.insert(at(path), file);
             self
@@ -1195,6 +1235,7 @@ mod tests {
             .changed("src/auth/session.rs", Badge::Edited, THIS_TURN)
             .changed("src/auth/token.rs", Badge::Deleted, THIS_TURN)
             .changed("docs/guide.md", Badge::Created, THIS_TURN)
+            .moved("src/guide.md", at("docs/guide.md"))
             .changed("LICENSE", Badge::Committed, THIS_TURN)
             .read("AGENTS.md", THIS_TURN)
             .counted("src/auth/session.rs", counts(4, 9))
@@ -1247,6 +1288,31 @@ mod tests {
             format!("{text}|\n")
         });
         rows.collect()
+    }
+
+    #[test]
+    fn a_file_moved_within_the_tree_leaves_a_dim_row_and_one_moved_out_a_deleted_one() {
+        let dim = van_helsing_shades().ink(Ink::Dim);
+        for (to, icon, colour) in [
+            (at("src/new.rs"), ".", dim),
+            (
+                "/elsewhere/old.rs".into(),
+                "D",
+                Color::Rgb(0xff, 0x95, 0x80),
+            ),
+        ] {
+            let scene = Scene::new().moved("src/old.rs", to.clone());
+
+            let drawn = scene.in_colour("LICENSE");
+
+            assert_eq!(
+                drawn.text("src/old.rs"),
+                format!(" {icon} old.rs"),
+                "{to:?}"
+            );
+            let look = (colour, Modifier::CROSSED_OUT);
+            assert_eq!(drawn.look("src/old.rs", "old.rs"), look, "{to:?}");
+        }
     }
 
     #[test]
@@ -2711,6 +2777,44 @@ mod tests {
             }
             .render(area, &mut buffer);
         }
+    }
+
+    #[test]
+    fn a_file_whose_counts_have_just_gone_keeps_gits_letter() {
+        let fs = test_fs::fixture_fs();
+        let mut app = typed("");
+        app.set_viewport(24);
+        app.set_shades(&van_helsing_shades());
+        let modified = [("modified.rs", GitStatus::Modified)];
+        hear_git(&mut app, &modified, &[("modified.rs", counts(10, 2))]);
+        app.advance(test_fs::now(), &fs);
+        let session = SessionIds {
+            id: "ses_a".into(),
+            root: "ses_a".into(),
+        };
+        let target = Followed::Target(Target {
+            directory: test_fs::ROOT.into(),
+            session: Some(session),
+            at: 0,
+        });
+        let edit = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("modified.rs")],
+            at: NOW_MS,
+            ..test_fs::activity("call_edit", ActivityKind::Write, Phase::Succeeded)
+        }]);
+        for followed in [target, edit] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+
+        hear_git(&mut app, &modified, &[]);
+        app.advance(after_ms(100), &fs);
+
+        let terminal = render_after(&mut app, (34, 24), Duration::from_millis(116));
+        let row = (0..24)
+            .map(|y| row_text(&terminal, y))
+            .find(|row| row.contains("modified.rs"))
+            .unwrap();
+        assert!(row.trim_end().ends_with(" M"), "{row:?}");
     }
 
     #[test]

@@ -29,8 +29,10 @@ Add new entries at the top, dated.
 - **Asked of the build:** "not sure why only one creation worked and the others didn't.
   please make sure that the icons are appropriately sized for the text they're next to".
   The recording drew one new file in full and left the rest plain. Every new file is now
-  written in, in turn. The icon that flies is the row's own glyph with the same blank
-  after it, because the terminal sizes an icon by that blank.
+  written in, in turn. The icon that flies is the file type's own, the one its old row
+  shows. It is drawn with the same blank after it as every icon in the tree, because the
+  terminal sizes an icon by that blank. The new row shows the created sign once the file
+  lands.
 - **Costs:** a flying name covers the name of each row it passes for one frame. A plain
   `mv a b` doesn't say whether `b` is a folder, so the companion looks at the disk for it.
 - **Left alone:** a deleted file's row still goes to the end of its folder's files, and a

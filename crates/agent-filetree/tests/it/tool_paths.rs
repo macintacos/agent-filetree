@@ -111,30 +111,50 @@ fn moves_of(command: &str) -> Vec<[PathBuf; 2]> {
 
 #[test]
 fn a_move_lands_where_the_disk_says_it_did() {
-    let rows = [
-        ("mv a.rs b.rs", "b.rs"),
-        ("mv a.rs c.rs", "c.rs"),
-        ("mv a.rs docs", "docs/a.rs"),
-        ("mv a.rs docs/", "docs/a.rs"),
-        ("mv a.rs docs/b.rs", "docs/b.rs"),
-        ("git mv a.rs docs", "docs/a.rs"),
+    let both = [["a.rs", "docs/a.rs"], ["c.rs", "docs/c.rs"]];
+    let rows: [(&str, &[[&str; 2]]); 8] = [
+        ("mv a.rs b.rs", &[["a.rs", "b.rs"]]),
+        ("mv a.rs c.rs", &[["a.rs", "c.rs"]]),
+        ("mv a.rs docs", &[["a.rs", "docs/a.rs"]]),
+        ("mv a.rs docs/", &[["a.rs", "docs/a.rs"]]),
+        ("mv a.rs docs/b.rs", &[["a.rs", "docs/b.rs"]]),
+        ("git mv a.rs docs", &[["a.rs", "docs/a.rs"]]),
+        ("mv a.rs c.rs docs", &both),
+        ("git mv a.rs c.rs docs", &both),
     ];
-    for (command, landed) in rows {
-        assert_eq!(
-            moves_of(command),
-            [["a.rs", landed].map(PathBuf::from)],
-            "{command}"
-        );
-    }
+    assert_moves(&rows);
 }
 
 #[test]
 fn a_move_the_disk_cannot_settle_is_not_claimed() {
-    for command in [
-        "mv -n a.rs c.rs",
-        "mv a.rs b.rs; mv b.rs elsewhere.rs; touch a.rs",
-        "mv docs pages",
-    ] {
-        assert_eq!(moves_of(command), [] as [[PathBuf; 2]; 0], "{command}");
+    let rows: [(&str, &[[&str; 2]]); 6] = [
+        ("mv -n a.rs c.rs", &[]),
+        ("mv a.rs b.rs; mv b.rs elsewhere.rs; touch a.rs", &[]),
+        ("mv docs pages", &[]),
+        (
+            "touch docs/a.rs && git mv -k a.rs c.rs docs",
+            &[["c.rs", "docs/c.rs"]],
+        ),
+        (
+            "git mv a.rs c.rs docs && echo stub > a.rs",
+            &[["c.rs", "docs/c.rs"]],
+        ),
+        (
+            "mkdir elsewhere && mv docs a.rs elsewhere",
+            &[["a.rs", "elsewhere/a.rs"]],
+        ),
+    ];
+    assert_moves(&rows);
+}
+
+/// Checks that [`moves_of`] each command gives exactly the moves beside it.
+#[track_caller]
+fn assert_moves(rows: &[(&str, &[[&str; 2]])]) {
+    for (command, expected) in rows {
+        let expected: Vec<[PathBuf; 2]> = expected
+            .iter()
+            .map(|pair| pair.map(PathBuf::from))
+            .collect();
+        assert_eq!(moves_of(command), expected, "{command}");
     }
 }

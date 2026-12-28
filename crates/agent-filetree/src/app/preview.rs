@@ -464,9 +464,9 @@ impl App {
 
     /// The badge that the commit of the page's file or its push left; `None` while git sees changes
     /// in it.
-    pub fn committed(&self) -> Option<FileBadge> {
+    pub fn committed(&self) -> Option<&FileBadge> {
         let path = self.shown_path()?;
-        let file = *self.store.shown()?.badges.get(path)?;
+        let file = self.store.shown()?.badges.get(path)?;
         let is_clean = self
             .tree
             .find(path)

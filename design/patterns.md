@@ -30,7 +30,8 @@ is two narrower, because the pane's first and last column hold no text.
    badge's colour. The icon of what git ignores is `Ink::Dim`.
 3. **Name**, in the text colour unless the agent changed the file this turn. A name git
    ignores is slanted and `Ink::Dim`. A deleted file's name is struck through, and
-   `Ink::Dim` once the turn that deleted it is over.
+   `Ink::Dim` once the turn that deleted it is over. A moved file's old name is struck
+   through and `Ink::Dim` from the start.
 4. **Right end.** Each row fills its own, with no columns. In order: the line counts
    (`+4 −9`), or a word in their place, such as `conflict` or the letter of git's status,
    then on a closed folder the badge of what changed inside, then a mark's check. Beside a
@@ -118,11 +119,12 @@ row, for as long as it flies.
   it has yet to reach aren't there. The glow stays for a moment and fades.
 - **A deleted file** is struck out by the same light, from the last letter back to the
   first. Its row shows no strike ahead of the light.
-- **A moved file** flies. `ui/tree_view/flight.rs` draws its icon and name, whole and lit,
-  over the row it passes, and lights the first two columns of the rows behind it as they
-  cool. Its name waits in the new row, faint, and is lit whole as the file lands. The old
-  row is struck and dim at once, with the type's icon, because the file isn't gone. The
-  created colour carries it, because its new row rests in that colour.
+- **A moved file** flies. `ui/tree_view/flight.rs` draws its type's icon and its name,
+  whole and lit, over the row it passes, and lights the first two columns of the rows
+  behind it as they cool. Its name waits in the new row, faint, and is lit whole as the
+  file lands. The old row is struck and dim at once, with the type's icon, because the
+  file isn't gone. The created colour carries it, because its new row rests in that
+  colour.
 - **An edited file** is pressed: the whole name glows at once when git's count arrives.
   The glow is stronger for a bigger edit, never longer, so a run of edits keeps one
   rhythm.
@@ -144,8 +146,9 @@ row, for as long as it flies.
 - **A denied call** loses its light at once, first pass included, so a refusal never looks
   like work.
 - **Without the terminal's colours, or with `NO_COLOR`,** the name is bold and an
-  underline three letters wide moves along it. No name is written, struck, flown or
-  counted up, and each row shows its final state at once.
+  underline three letters wide moves along it, for the call's usual pass. A changed file's
+  row gets the same and no more: its name is whole and its count final from the first
+  frame. With `[shimmer] enabled = false`, not even the bold and the underline show.
 
 ## A tree on a new root
 
@@ -196,9 +199,9 @@ turn, fast and then slower.
 - **The feed, a list and a finger's swipe** show each row at once.
 - **With `[shimmer] enabled = false`,** every scroll shows each row at once.
 
-The light on a row the agent touches, a menu opening, a tree on a new root, a jump's glide
-and a fast scroll's slowing are the only animations. Nothing else moves unless the user
-moves it, apart from counts of seconds.
+The light on a row the agent touches, what it does to a changed file's row, a menu
+opening, a tree on a new root, a jump's glide and a fast scroll's slowing are the only
+animations. Nothing else moves unless the user moves it, apart from counts of seconds.
 
 ## Header
 

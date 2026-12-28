@@ -1,7 +1,7 @@
 //! Line counts that run up on the row of a file the agent changed, and the light that presses as
 //! hard as the change was big.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -9,12 +9,12 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::theme;
 use agent_filetree::theme::shimmer::{COUNT, counted, weight};
-use agent_filetree_core::Badge;
+use agent_filetree_core::{Badge, Touch};
 use ratatui::style::Color;
 
-use super::App;
-use super::git::RepoView;
+use super::hands::file_touches;
 use super::shimmer::is_followed;
+use super::{App, ColumnChoice, RepoView, ShownTouches};
 
 /// From how heavy a press on a count runs up in bold.
 const HEAVY: f32 = 0.8;
@@ -22,7 +22,7 @@ const HEAVY: f32 = 0.8;
 /// The counts that changed, and those that run up.
 #[derive(Debug, Default)]
 pub(super) struct Tallies {
-    /// What each root-relative path counted before git's newest read, until a frame shows its row.
+    /// What each absolute path counted before git's newest read, until a frame shows its row.
     recounted: HashMap<PathBuf, LineCounts>,
     /// By absolute path.
     running: HashMap<PathBuf, Tally>,
@@ -37,6 +37,15 @@ struct Tally {
     waits: Duration,
     colour: Color,
     is_heavy: bool,
+}
+
+/// A row whose counts a call has just changed.
+#[derive(Debug)]
+struct Change {
+    path: PathBuf,
+    from: LineCounts,
+    touch: Touch,
+    is_count_shown: bool,
 }
 
 /// What a row counts while its counts run up.
@@ -86,6 +95,12 @@ impl App {
         let (Some(before), Some(after)) = (&self.repo, repo) else {
             return;
         };
+        let Some(root) = &before.counted_root else {
+            return;
+        };
+        if after.counted_root.as_ref() != Some(root) {
+            return;
+        }
         let (before, after) = (&before.line_counts, &after.line_counts);
         let count =
             |counts: &HashMap<_, LineCounts>, path| counts.get(path).copied().unwrap_or_default();
@@ -94,7 +109,7 @@ impl App {
             let from = count(before, path);
             if from != count(after, path) {
                 let recounted = &mut self.cascades.tallies.recounted;
-                recounted.entry(path.clone()).or_insert(from);
+                recounted.entry(root.join(path)).or_insert(from);
             }
         }
     }
@@ -102,44 +117,80 @@ impl App {
     /// Runs up the counts that changed since the last frame on each row whose file a call has just
     /// changed, and presses its light as hard as the change was big.
     pub(super) fn note_tallies(&mut self, now: SystemTime) {
+        // What the counts run up to comes with git's first read of a new root.
+        if let Some(repo) = &self.repo
+            && repo.counted_root.is_none()
+        {
+            return;
+        }
+
         let recounted = mem::take(&mut self.cascades.tallies.recounted);
         let running = &mut self.cascades.tallies.running;
         running.retain(|_, tally| tally.age(now).is_some());
-        if !self.can_fade() {
+        if !self.can_fade() || recounted.is_empty() {
             return;
         }
 
-        for (path, from) in recounted {
-            let file = self.root().join(&path);
-            if self.row_of(&file).is_some() {
-                self.start_tally(&path, file, from, now);
-            } else if self.cascades.is_awaited(&file) {
-                self.cascades.tallies.recounted.insert(path, from);
-            }
+        let (awaited, recounted) = recounted
+            .into_iter()
+            .partition(|(path, _)| self.cascades.is_awaited(path));
+        self.cascades.tallies.recounted = awaited;
+        for change in self.changes_among(recounted, now) {
+            self.start_tally(change, now);
         }
     }
 
-    /// Runs the counts of the row at `file`, `path` from the root, up from `from`.
-    fn start_tally(&mut self, path: &Path, file: PathBuf, from: LineCounts, now: SystemTime) {
-        let (Some(touches), Some(id)) = (self.shown_touches(), self.tree.find(&file)) else {
-            return;
+    /// Those of `recounted` that a call has just changed and that have a row.
+    fn changes_among(
+        &self,
+        recounted: HashMap<PathBuf, LineCounts>,
+        now: SystemTime,
+    ) -> Vec<Change> {
+        let Some(touches) = self.shown_touches() else {
+            return Vec::new();
         };
-        let newest = touches
-            .on_row(self.tree.node(id), &file)
-            .filter(|touch| matches!(touch.badge, Some(Badge::Edited | Badge::Created)))
-            .filter(|touch| is_followed(touch, now))
-            .max_by_key(|touch| touch.at);
-        let Some(touch) = newest.cloned() else {
-            return;
-        };
+        let newest = newest_changes(&touches, self.root(), now);
+        let on_screen: HashSet<usize> = self.row_indexes_on_screen().collect();
+        let shows_counts = self.columns().contains(&ColumnChoice::Git);
 
-        let counts = self.repo().and_then(|repo| repo.line_counts.get(path));
+        recounted
+            .into_iter()
+            .filter_map(|(path, from)| {
+                let &touch = newest.get(path.as_path())?;
+                let row = self.row_of(&path)?;
+                // An open folder leaves its counts to its rows.
+                if self.tree.node(self.rows[row].id).is_expanded() {
+                    return None;
+                }
+
+                Some(Change {
+                    touch: touch.clone(),
+                    path,
+                    from,
+                    is_count_shown: shows_counts && on_screen.contains(&row),
+                })
+            })
+            .collect()
+    }
+
+    /// Presses the light on the row of `change`, and runs its counts up where they show.
+    fn start_tally(&mut self, change: Change, now: SystemTime) {
+        let Change {
+            path, from, touch, ..
+        } = change;
+        let counts = self.repo().and_then(|repo| {
+            let relative = path.strip_prefix(self.root()).ok()?;
+            repo.line_counts.get(relative)
+        });
         let to = counts.copied().unwrap_or_default();
         let lines = to.added.abs_diff(from.added) + to.deleted.abs_diff(from.deleted);
         let weight = weight(lines);
-        self.cascades.press(&touch, &file, weight, now);
+        self.cascades.press(&touch, &path, weight, now);
+        if !change.is_count_shown {
+            return;
+        }
 
-        let begins = self.cascades.begins(&touch, &file);
+        let begins = self.cascades.begins(&touch, &path);
         let tally = Tally {
             from,
             noted: now,
@@ -147,22 +198,44 @@ impl App {
             colour: theme::call_color(touch.badge),
             is_heavy: weight >= HEAVY,
         };
-        self.cascades.tallies.running.insert(file, tally);
+        self.cascades.tallies.running.insert(path, tally);
     }
+}
+
+/// The newest call that has just changed each file under `root`, and each folder above one.
+fn newest_changes<'a>(
+    touches: &'a ShownTouches<'_>,
+    root: &'a Path,
+    now: SystemTime,
+) -> HashMap<&'a Path, &'a Touch> {
+    let mut newest: HashMap<&Path, &Touch> = HashMap::new();
+    let changes = file_touches(touches, root)
+        .filter(|(_, touch)| matches!(touch.badge, Some(Badge::Edited | Badge::Created)))
+        .filter(|(_, touch)| is_followed(touch, now));
+
+    for (file, touch) in changes {
+        for path in file.ancestors().take_while(|path| *path != root) {
+            let last = newest.entry(path).or_insert(touch);
+            if touch.at >= last.at {
+                *last = touch;
+            }
+        }
+    }
+
+    newest
 }
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::git_status::{Branch, GitRead, Head, Repo};
-    use agent_filetree_core::Phase;
+    use agent_filetree_core::{Activity, Kind, Phase};
     use ratatui::buffer::{Buffer, Cell};
     use ratatui::style::Modifier;
 
     use super::*;
-    use crate::app::hands::tests::{creation_of, fs_with, rescan};
-    use crate::app::shimmer::tests::{ended_edit_of, touch};
-    use crate::app::tests::{app, app_with_config};
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::git::tests::hear_git;
+    use crate::app::hands::tests::{blur, creation_of, fs_with, rescan};
+    use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
+    use crate::app::tests::{app, app_with_config, feed};
     use crate::test_fs::{self, NOW_MS, ROOT};
     use crate::ui::tests::{render_after, van_helsing_shades};
 
@@ -172,27 +245,39 @@ mod tests {
         LineCounts { added, deleted }
     }
 
-    /// Reads git `ms` after the fixture's now, which counts `counts`.
+    fn at(ms: u64) -> SystemTime {
+        test_fs::now() + Duration::from_millis(ms)
+    }
+
+    /// Reads git `ms` after the fixture's now, which counts `counts`, and draws a frame.
     fn read_git(app: &mut App, counts: &[(&str, LineCounts)], ms: u64) {
-        let read = GitRead {
-            root: PathBuf::from(ROOT),
-            repo: Some(Repo {
-                branch: Branch {
-                    head: Head::Branch("main".into()),
-                    upstream: None,
-                    ahead_behind: None,
-                    dirty: counts.len(),
-                },
-                statuses: HashMap::new(),
-                line_counts: counts
-                    .iter()
-                    .map(|&(path, counts)| (path.into(), counts))
-                    .collect(),
-            }),
-        };
+        hear_git(app, &[], counts);
+        app.advance(at(ms), &test_fs::fixture_fs());
+    }
+
+    /// Has the agent start a shell call in `crates`, and takes the tree there.
+    fn move_to_crates(app: &mut App) {
         let fs = test_fs::fixture_fs();
-        flow_for_event(app, AppEvent::GitRead(read), &fs);
-        app.advance(test_fs::now() + Duration::from_millis(ms), &fs);
+        blur(app);
+        let call = Activity {
+            commands: vec!["cargo test".into()],
+            location: Path::new(ROOT).join("crates"),
+            at: NOW_MS + 200,
+            ..test_fs::activity("call_test", Kind::Shell, Phase::Started)
+        };
+        hear(app, call);
+
+        assert!(app.make_agent_move(at(200), &fs));
+    }
+
+    /// An app whose agent edited `crates/Cargo.toml`, where git had counted 500 added lines.
+    fn edited_in_crates() -> App {
+        let mut app = app();
+        app.set_viewport(24);
+        app.set_shades(&van_helsing_shades());
+        read_git(&mut app, &[("crates/Cargo.toml", lines(500, 0))], 0);
+        touch(&mut app, ended_edit_of("crates/Cargo.toml", NOW_MS));
+        app
     }
 
     /// `app` 300 ms after its agent edited `modified.rs`, as git counts `to` where it counted `from`.
@@ -355,10 +440,89 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_folders_counts_run_up_with_those_inside_it() {
+        let mut app = app();
+        app.set_viewport(24);
+        app.set_shades(&van_helsing_shades());
+        read_git(&mut app, &[], 0);
+        touch(&mut app, ended_edit_of("crates/Cargo.toml", NOW_MS));
+        app.advance(at(0), &test_fs::fixture_fs());
+        let folder = Path::new(ROOT).join("crates");
+        let id = app.tree.find(&folder).unwrap();
+        app.tree.collapse(id);
+        app.refresh_rows(None);
+
+        read_git(&mut app, &[("crates", lines(180, 42))], 300);
+
+        assert!(numbers(&row(&mut app, "crates", 316))[0] < 180);
+        assert_eq!(numbers(&row(&mut app, "crates", 700)), [180, 42]);
+    }
+
+    #[test]
+    fn the_first_counts_after_a_move_of_the_root_are_right_at_once() {
+        let mut app = edited_in_crates();
+        move_to_crates(&mut app);
+        app.advance(at(200), &test_fs::fixture_fs());
+
+        read_git(&mut app, &[("Cargo.toml", lines(501, 0))], 300);
+
+        assert_eq!(numbers(&row(&mut app, "Cargo.toml", 300)), [501]);
+    }
+
+    #[test]
+    fn counts_read_just_before_a_move_of_the_root_run_up_after_it() {
+        let mut app = edited_in_crates();
+        hear_git(&mut app, &[], &[("crates/Cargo.toml", lines(700, 0))]);
+        move_to_crates(&mut app);
+        app.advance(at(200), &test_fs::fixture_fs());
+
+        read_git(&mut app, &[("Cargo.toml", lines(700, 0))], 300);
+
+        let first = numbers(&row(&mut app, "Cargo.toml", 316))[0];
+        assert!((500..700).contains(&first), "{first}");
+        assert_eq!(numbers(&row(&mut app, "Cargo.toml", 700)), [700]);
+    }
+
+    #[test]
     fn the_frames_go_on_until_the_counts_are_at_rest() {
         let app = edited(app(), lines(0, 0), lines(180, 42));
-        let ms = |ms| test_fs::now() + Duration::from_millis(ms);
 
-        assert!(app.is_animating(ms(570)));
+        assert!(app.is_animating(at(570)));
+    }
+
+    #[test]
+    fn counts_take_the_faster_frames_only_while_they_show() {
+        let shown = edited(app(), lines(0, 0), lines(180, 42));
+        // Past the light's own stroke, so only the counts can ask.
+        assert!(shown.is_stroking(at(500)));
+
+        let mut covered = shown;
+        let id = covered.tree.find(&Path::new(ROOT).join("modified.rs"));
+        covered.refresh_rows(id);
+        feed(&mut covered, "<CR>", &test_fs::fixture_fs());
+        assert!(covered.is_page_covering());
+        assert!(!covered.is_stroking(at(500)), "under a page");
+        assert!(!covered.is_animating(at(500)), "under a page");
+
+        let hidden = app_with_config("[tree]\ncolumns = []\n");
+        let hidden = edited(hidden, lines(0, 0), lines(180, 42));
+        assert!(!hidden.is_stroking(at(500)), "without the Git column");
+    }
+
+    #[test]
+    fn counts_off_screen_ask_for_no_frames() {
+        let mut app = app();
+        app.set_viewport(3);
+        app.set_shades(&van_helsing_shades());
+        read_git(&mut app, &[], 0);
+        touch(&mut app, read_of("README.md", NOW_MS - 600_000));
+        // Moving the cursor makes it the user's, so the tree does not scroll to the agent's file.
+        feed(&mut app, "gg", &test_fs::fixture_fs());
+        hear(&mut app, ended_edit_of("modified.rs", NOW_MS));
+
+        read_git(&mut app, &[("modified.rs", lines(180, 42))], 300);
+
+        assert!(!app.is_stroking(at(300)));
+        assert!(!app.is_animating(at(300)));
     }
 }

@@ -46,7 +46,8 @@ impl Lights<'_> {
 
 impl TreeView<'_> {
     /// What lights a row whose icon and name are `width` cells wide: every call on it, or inside it
-    /// while it is a closed folder, that lights it and whose light is not out.
+    /// while it is a closed folder, whose light is not out, less those denied, and those that moved
+    /// the file away.
     pub(super) fn lights(&self, subject: &Subject<'_>, width: u16) -> Lights<'_> {
         let mut shimmers: Vec<(Shimmer, &Touch)> = self
             .touches

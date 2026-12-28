@@ -101,6 +101,18 @@ pub struct Lighting {
 }
 
 impl Shimmer {
+    /// The light on a moved file's name on its way, which is lit whole.
+    #[must_use]
+    pub fn carried(colour: Color) -> Self {
+        Self {
+            colour,
+            age: Duration::ZERO,
+            ran: Duration::ZERO,
+            motion: Motion::Land,
+            waits: Duration::ZERO,
+        }
+    }
+
     /// The shimmer on a row its light reaches `delay` after the call's touch; `None` until then.
     #[must_use]
     pub fn after(self, delay: Duration) -> Option<Self> {
@@ -364,7 +376,7 @@ pub fn counted(from: u64, to: u64, since: Duration) -> u64 {
         return to;
     }
 
-    let part = eased(since.as_secs_f32() / COUNT.as_secs_f32());
+    let part = eased(since.div_duration_f32(COUNT));
     from + ((to - from) as f32 * part) as u64
 }
 

@@ -271,7 +271,6 @@ fn write_rows() -> Vec<Row> {
 }
 
 fn move_rows() -> Vec<Row> {
-    use WriteKind::Moved;
     vec![
         (
             "mv a.txt docs/",
@@ -295,8 +294,8 @@ fn move_rows() -> Vec<Row> {
                 "git mv a b dir",
                 true,
                 vec![
-                    write(Some(Moved), &["/w/a", "/w/dir/a"]),
-                    write(Some(Moved), &["/w/b", "/w/dir/b"]),
+                    unsettled_move("/w/a", "/w/dir"),
+                    unsettled_move("/w/b", "/w/dir"),
                 ],
             )],
         ),
@@ -305,7 +304,7 @@ fn move_rows() -> Vec<Row> {
             vec![sub(
                 "mv -T a b",
                 false,
-                vec![write(Some(Moved), &["/w/a", "/w/b"])],
+                vec![unsettled_move("/w/a", "/w/b")],
             )],
         ),
         (
@@ -314,8 +313,8 @@ fn move_rows() -> Vec<Row> {
                 "mv a b dir",
                 false,
                 vec![
-                    write(Some(Moved), &["/w/a", "/w/dir/a"]),
-                    write(Some(Moved), &["/w/b", "/w/dir/b"]),
+                    unsettled_move("/w/a", "/w/dir"),
+                    unsettled_move("/w/b", "/w/dir"),
                 ],
             )],
         ),

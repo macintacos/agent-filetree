@@ -203,9 +203,10 @@ lights are mixed from the colours of the calls they stand for.
   its 256-colour ones (indexes 16–255).
 - You can't override the default text and background colours. The companion's greys are
   steps between the two: counts, ages, ignored files, files deleted in an earlier turn,
-  and the header's and footer's quiet text. The text colour itself is for any other name,
-  unless the agent changed the file in its latest turn. It is also for the committed and
-  pushed badges, and for the icon of a file type the table doesn't name.
+  the old rows of moved files, and the header's and footer's quiet text. The text colour
+  itself is for any other name, unless the agent changed the file in its latest turn. It
+  is also for the committed and pushed badges, and for the icon of a file type the table
+  doesn't name.
 - The companion adjusts a colour's contrast only in the tree, on the cursor row and on the
   control under the pointer, and only when your terminal reports its colours. Elsewhere,
   pick a colour that reads on your terminal's background.
@@ -285,7 +286,7 @@ kinds = ["write"]
   fails shows under `read` or `write` only while it runs, and then only under `shell` or
   `git`.
 - An unlisted call has no feed line, badge, ghost row or shimmer, and doesn't open folders
-  or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
+  or scroll the tree. A ghost row is the row a deleted or moved file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.
 - The header, the footer's `N outside`, `go` and following the agent's directory ignore
   this setting.

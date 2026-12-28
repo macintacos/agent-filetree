@@ -84,6 +84,8 @@ impl Cascades {
         self.tallies.is_counting(now) || flight.is_some_and(|flight| flight.at(now).is_some())
     }
 
+    /// The last file that moved alone. It can be over by the frame being drawn, so check
+    /// [`Flight::at`].
     pub fn flight(&self) -> Option<&Flight> {
         self.flight.as_ref()
     }
@@ -205,7 +207,9 @@ impl App {
             .filter(|(_, touch)| is_followed(touch, now))
             .flat_map(|(file, touch)| {
                 let motion = match touch.badge {
-                    Some(Badge::Edited | Badge::Created) => Motion::Write,
+                    // An edit whose row has yet to come made the file: OpenCode's write tool does
+                    // not say so.
+                    Some(Badge::Edited | Badge::Created) if self.can_fade() => Motion::Write,
                     _ => Motion::Cross,
                 };
                 let is_new = touch.badge == Some(Badge::Created);
@@ -238,6 +242,7 @@ impl App {
             .map(|((call_id, path), awaited)| (call_id, path, awaited.at, awaited.motion));
         let struck = followed
             .iter()
+            .filter(|_| self.can_fade())
             .filter(|(_, touch)| touch.badge == Some(Badge::Deleted))
             .filter(|(_, touch)| touches.is_lighting(touch))
             .filter(|(path, touch)| {
@@ -314,6 +319,7 @@ mod tests {
     use agent_filetree::rex::Visibility;
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
+    use ratatui::style::Modifier;
 
     use super::*;
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
@@ -322,6 +328,7 @@ mod tests {
     use crate::app::tests::{app, app_with_tree, feed};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, Folders, MemFs, NOW_MS, ROOT};
+    use crate::ui::tests::{render_after, van_helsing_shades};
 
     const CALL: &str = "call_commit";
 
@@ -448,7 +455,7 @@ mod tests {
     /// An app whose agent creates `file` in a call that starts at the fixture's now and ends
     /// `end` ms later, before the watcher has said so.
     fn created(file: &str, end: u64) -> App {
-        let mut app = app();
+        let mut app = coloured_app();
         app.set_viewport(20);
         touch(&mut app, creation_of(&[file], Phase::Started, NOW_MS));
         app.advance(at(0), &test_fs::fixture_fs());
@@ -458,6 +465,56 @@ mod tests {
         );
         app.advance(at(end), &test_fs::fixture_fs());
         app
+    }
+
+    /// An app that knows the terminal's colours.
+    fn coloured_app() -> App {
+        let mut app = app();
+        app.set_shades(&van_helsing_shades());
+        app
+    }
+
+    /// An app 200 ms after one call created `files`, as their rows come, and that call.
+    fn created_together(files: &[&str]) -> (App, Activity) {
+        let mut app = coloured_app();
+        app.set_viewport(40);
+        let call = creation_of(files, Phase::Succeeded, NOW_MS);
+        touch(&mut app, call.clone());
+        app.advance(at(0), &test_fs::fixture_fs());
+
+        rescan(&mut app, &fs_with(files), 200);
+
+        (app, call)
+    }
+
+    /// The columns underlined on the row that names `file`, `ms` after the fixture's now.
+    fn underlined(app: &mut App, file: &str, ms: u64) -> Vec<u16> {
+        let drawn = render_after(app, (34, 24), Duration::from_millis(ms));
+        let buffer = drawn.backend().buffer();
+        let text = |y| -> String { (0..34).map(|x| buffer[(x, y)].symbol()).collect() };
+        let row = (0..24).find(|&y| text(y).contains(&format!(" {file} ")));
+        let row = row.unwrap_or_else(|| panic!("no row {file}"));
+
+        (0..34)
+            .filter(|&x| buffer[(x, row)].modifier.contains(Modifier::UNDERLINED))
+            .collect()
+    }
+
+    /// Checks that an underline moves along `file`, whose row changed 200 ms after the fixture's
+    /// now, and asks for no more than the shimmer's own frames.
+    #[track_caller]
+    fn assert_underline_crosses(app: &mut App, file: &str) {
+        let middles: Vec<u16> = (200..1_200)
+            .step_by(33)
+            .filter_map(|ms| {
+                assert!(!app.is_stroking(at(ms)), "at {ms} ms");
+                let columns = underlined(app, file, ms);
+                columns.get(columns.len() / 2).copied()
+            })
+            .collect();
+
+        assert!(middles.is_sorted(), "{middles:?}");
+        assert!(middles.first() < middles.last(), "{middles:?}");
     }
 
     /// What the light of `call`, once its row shows, does on `file` in the frame `ms` after the
@@ -516,13 +573,8 @@ mod tests {
     #[test]
     fn each_of_several_new_files_is_written_after_the_one_above() {
         let files = ["a.rs", "b.rs", "c.rs"];
-        let mut app = app();
-        app.set_viewport(20);
-        let call = creation_of(&files, Phase::Succeeded, NOW_MS);
-        touch(&mut app, call.clone());
-        app.advance(at(0), &test_fs::fixture_fs());
 
-        rescan(&mut app, &fs_with(&files), 200);
+        let (app, call) = created_together(&files);
 
         let motions = files.map(|file| motion_of(&app, &call, file, 200));
         assert_eq!(
@@ -534,6 +586,30 @@ mod tests {
             ]
         );
         assert!(app.is_animating(at(1_100)), "the last is still lit");
+    }
+
+    #[test]
+    fn without_colours_an_underline_crosses_a_new_files_name() {
+        let mut app = app();
+        app.set_viewport(24);
+        touch(&mut app, creation_of(&["new.rs"], Phase::Succeeded, NOW_MS));
+        app.advance(at(0), &test_fs::fixture_fs());
+
+        rescan(&mut app, &fs_with(&["new.rs"]), 200);
+
+        assert_underline_crosses(&mut app, "new.rs");
+    }
+
+    #[test]
+    fn without_colours_an_underline_crosses_a_deleted_files_name() {
+        let mut app = app();
+        app.set_viewport(24);
+        touch(&mut app, deletion_of("AGENTS.md", NOW_MS));
+        app.advance(at(0), &test_fs::fixture_fs());
+
+        rescan(&mut app, &fs_without(&["AGENTS.md"]), 200);
+
+        assert_underline_crosses(&mut app, "AGENTS.md");
     }
 
     #[test]
@@ -557,13 +633,8 @@ mod tests {
     fn many_new_files_are_all_under_way_within_600_ms() {
         let files: Vec<String> = (0..18).map(|index| format!("a{index:02}.rs")).collect();
         let files: Vec<&str> = files.iter().map(String::as_str).collect();
-        let mut app = app();
-        app.set_viewport(40);
-        let call = creation_of(&files, Phase::Succeeded, NOW_MS);
-        touch(&mut app, call.clone());
-        app.advance(at(0), &test_fs::fixture_fs());
 
-        rescan(&mut app, &fs_with(&files), 200);
+        let (app, call) = created_together(&files);
 
         let (_, _, last) = motion_of(&app, &call, "a17.rs", 200);
         assert!((590..=600).contains(&last), "{last}");
@@ -572,7 +643,7 @@ mod tests {
     #[test]
     fn a_file_whose_call_and_row_come_together_is_written() {
         let fs = fs_with(&["new.rs"]);
-        let mut app = app();
+        let mut app = coloured_app();
         app.set_viewport(20);
         touch(&mut app, read_of("README.md", NOW_MS - 60_000));
         app.advance(at(0), &test_fs::fixture_fs());
@@ -596,7 +667,7 @@ mod tests {
     #[test]
     fn a_new_file_in_a_closed_folder_is_written_as_the_folder_opens() {
         let fs = fs_with(&["docs/new.md"]);
-        let mut app = app();
+        let mut app = coloured_app();
         app.set_viewport(30);
         let call = creation_of(&["docs/new.md"], Phase::Succeeded, NOW_MS);
         touch(&mut app, call.clone());
@@ -611,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_new_file_that_showed_before_its_call_ended_keeps_its_name() {
-        let mut app = app();
+        let mut app = coloured_app();
         app.set_viewport(20);
         touch(&mut app, read_of("README.md", NOW_MS - 60_000));
         rescan(&mut app, &fs_with(&["new.rs"]), 0);
@@ -626,7 +697,7 @@ mod tests {
 
     #[test]
     fn a_row_an_old_call_made_comes_without_a_light() {
-        let mut app = app();
+        let mut app = coloured_app();
         app.set_viewport(20);
         let call = creation_of(&["new.rs"], Phase::Succeeded, NOW_MS - 60_000);
         touch(&mut app, call);
@@ -638,7 +709,7 @@ mod tests {
 
     #[test]
     fn a_deleted_file_is_struck_once_when_its_row_says_so() {
-        let mut app = app();
+        let mut app = coloured_app();
         app.set_viewport(20);
         let call = deletion_of("README.md", NOW_MS);
         touch(&mut app, call.clone());
