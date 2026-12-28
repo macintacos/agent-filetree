@@ -263,12 +263,13 @@ the `⤢` wins over the way back.
 
 `ui/footer.rs` draws the help key, `?`, then the counts joined by middle dots, such as
 `2 marked · 1 outside`. Over a page, the line the cursor is on comes before them, as in
-`?  line 8`. Whole facts drop from the right when they don't fit. Over the tree the
-corner's words shorten before a fact drops, and over a page the facts go first. A notice
-takes the place of both: `Ink::Quiet` for news and red for a key that could not act. Keep
-a notice within 23 cells, so that it shows whole at 28 columns. While the user types a
-search, the prompt has the whole row. A search kept with `<CR>` shrinks to its text and
-count, such as `/ses 4`, in the help key's place.
+`?  line 8`. `no file events` in `WARNING` comes before the counts while the file watcher
+is silent. Whole facts drop from the right when they don't fit. Over the tree the corner's
+words shorten before a fact drops, and over a page the facts go first. A notice takes the
+place of both: `Ink::Quiet` for news and red for a key that could not act. Keep a notice
+within 23 cells, so that it shows whole at 28 columns. While the user types a search, the
+prompt has the whole row. A search kept with `<CR>` shrinks to its text and count, such as
+`/ses 4`, in the help key's place.
 
 ## Corner
 

@@ -1,5 +1,5 @@
-//! The footer: the help key or the kept search, what a page over the pane says of itself, and the
-//! counts, or a notice or a hint in their place, and the corner.
+//! The footer: the help key or the kept search, what a page over the pane says of itself, whether
+//! file events stopped, and the counts, or a notice or a hint in their place, and the corner.
 
 use std::time::SystemTime;
 
@@ -98,6 +98,9 @@ fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime) ->
         Vec::new()
     } else {
         let mut facts = place(app, quiet);
+        if app.is_watcher_silent() {
+            facts.push(Span::styled("no file events", theme::WARNING));
+        }
         facts.extend(counts(app, quiet));
         facts
     };
@@ -281,6 +284,7 @@ mod tests {
 
     use super::{Said, say};
     use crate::app::touch::tests::{double_tap_at, touch_at};
+    use crate::app::watcher_health::tests::silence;
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
@@ -314,6 +318,20 @@ mod tests {
         // Any key clears the first outside edit's notice.
         press(&mut app, "<F12>");
         app
+    }
+
+    #[test]
+    fn a_silent_watcher_is_told_before_the_counts() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = counting();
+        silence(&mut app, &mut fs);
+
+        for (width, expected) in [
+            (41, "?  no file events - 2 marked            ^"),
+            (28, "?  no file events          ^"),
+        ] {
+            assert_eq!(footer(&mut app, width).trim_end(), expected, "{width}");
+        }
     }
 
     #[test]

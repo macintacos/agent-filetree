@@ -7,6 +7,7 @@ Each release has a section here, which becomes its GitHub release notes.
 ### Added
 
 - Puts an icon of your own in front of the name in the pane's title, which Rex shows. Set `title_icon` under `[pane]` in the config file, such as `title_icon = "🌲"`. Without it, the title is the name alone.
+- Says `no file events` in the bottom row when macOS stops reporting file changes, as it can when a Mac has been on for days. Until macOS reports one again, the count of changed files comes from asking git every 5 seconds while the pane has the focus. The troubleshooting section of `docs/install.md` says how to get the events back.
 
 ### Changed
 

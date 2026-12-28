@@ -244,6 +244,13 @@ Code refused or you interrupted stops reading as running.
   `fs.inotify.max_user_watches=524288` in `/etc/sysctl.d/60-inotify.conf`, run
   `sudo sysctl --system`, then reopen the companion.
 
+- **The footer says `no file events` on a Mac.** Files change, but macOS reports none of
+  it, so what changes in the tree shows up to 10 seconds late. Its `fseventsd` process is
+  probably stuck, which affects every program that watches files. Restart the Mac, or run
+  `sudo killall fseventsd`, which macOS starts again by itself. If the words stay after
+  the next change to a file, reopen the companion. On a network drive, macOS doesn't
+  report what other computers change, so the words can show there with nothing wrong.
+
 - **The icons show as boxes or blanks.** Your terminal has no Nerd Font. Install one, or
   set [`theme.glyphs`](config.md#config-keys) to `"plain"`.
 

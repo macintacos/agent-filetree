@@ -52,14 +52,17 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 },
                 fs,
             )
+            .into()
         }
-        Followed::GitRescan => app.apply_changes(
-            &Changes {
-                git: true,
-                ..Default::default()
-            },
-            fs,
-        ),
+        Followed::GitRescan => app
+            .apply_changes(
+                &Changes {
+                    git: true,
+                    ..Default::default()
+                },
+                fs,
+            )
+            .into(),
         Followed::TurnEnds { root, ats } => {
             for at in ats {
                 app.store.turn_ended(&root, at);

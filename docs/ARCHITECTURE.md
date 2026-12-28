@@ -991,7 +991,12 @@ a fresh read, unless `Tree::is_ignored` says that git ignores everything that ch
 during a build or an install. FSEvents can lose an event without saying so, so on FSEvents
 the batching thread also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the
 batch it is sending. That rescan leaves `Changes::git` unset, so one that finds nothing
-new neither redraws nor reads git.
+new neither redraws nor reads git. It also shows when `fseventsd` stops reporting:
+`Changes::quiet` says that no raw event of any kind came since the last periodic rescan.
+When a quiet rescan finds that an entry came or went (`Relisted::Entries`) and the next
+one is quiet too, `WatcherHealth` (`src/app/watcher_health.rs`) is `Silent` until an event
+comes, and the footer says so. A size or a time that changed is no evidence, because
+FSEvents reports a write only once the file is closed.
 
 Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
 calls through `commits::run_git`, which strips inherited `GIT_*` variables.
@@ -1021,21 +1026,22 @@ starts at 5 s (`GIT_POLL` in `main.rs`) and doubles each time it finds nothing o
 up to 30 s with the focus and 5 minutes without, and getting the focus catches up at once.
 While the focused pane's root is a folder inside its work tree, or the watcher polls or
 has no `WorkTree` watching all of it on inotify, the poll stays at 5 s, because
-`Watcher::sees_work_tree` says that a change can go unseen. Results come back as
-`AppEvent::GitRead` tagged with the root they read, and `app/git.rs` drops one for another
-root and ignores one that matches what is already shown. Reads are asked for at startup,
-on a re-root, on outside changes, a `Gap` or a git rescan; the event loop submits a raised
-request at the top of each turn. When a write, shell or git Activity ends, it brings the
-next poll forward to 5 s, in case an event was lost, or reads at once when the watcher
-does not see the whole work tree. In a repo, the header shows the branch or detached short
-commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the shown family's newest
-git or gh call, such as `committed 16m ago`, and, when `[tree] columns` lists `git`, the
-tree view ends a changed file's row, and a closed folder's, with its line counts. Outside
-a repo all of these hide. `App::project` is the git worktree that holds the root, or the
-root outside git, and `App::main_checkout` names it by its main checkout's folder when it
-is a linked worktree. `App::note_project` finds both at startup and on every re-root, so
-the header names the project before git answers. It runs again on each read of git that
-changes what is shown, because a repo may have appeared or gone away.
+`Watcher::sees_work_tree` says that a change can go unseen. So it does while
+`App::is_watcher_silent`. Results come back as `AppEvent::GitRead` tagged with the root
+they read, and `app/git.rs` drops one for another root and ignores one that matches what
+is already shown. Reads are asked for at startup, on a re-root, on outside changes, a
+`Gap` or a git rescan; the event loop submits a raised request at the top of each turn.
+When a write, shell or git Activity ends, it brings the next poll forward to 5 s, in case
+an event was lost, or reads at once when the watcher does not see the whole work tree. In
+a repo, the header shows the branch or detached short commit, `⇡N ⇣N` ahead and behind and
+`N changed`, its hint adds the shown family's newest git or gh call, such as
+`committed 16m ago`, and, when `[tree] columns` lists `git`, the tree view ends a changed
+file's row, and a closed folder's, with its line counts. Outside a repo all of these hide.
+`App::project` is the git worktree that holds the root, or the root outside git, and
+`App::main_checkout` names it by its main checkout's folder when it is a linked worktree.
+`App::note_project` finds both at startup and on every re-root, so the header names the
+project before git answers. It runs again on each read of git that changes what is shown,
+because a repo may have appeared or gone away.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the

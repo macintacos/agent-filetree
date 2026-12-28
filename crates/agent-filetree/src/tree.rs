@@ -135,6 +135,17 @@ impl Node {
     }
 }
 
+/// What changed in a folder listed again. A later variant outranks an earlier one, so `max` merges
+/// two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Relisted {
+    Unchanged,
+    /// Only what its entries say of themselves, such as a size or a time.
+    Details,
+    /// An entry came or went.
+    Entries,
+}
+
 /// A folder's tree, loaded one folder at a time as folders expand. Dropping it cancels
 /// its outstanding scans.
 #[derive(Debug)]
@@ -504,24 +515,24 @@ impl Tree {
     }
 
     /// Lists the folder again when its listing shows — the root, or an expanded folder
-    /// below expanded ones — keeping the nodes of entries still there. Returns whether
-    /// the listing changed; `Ok(false)` without listing when the folder is outside the
-    /// root, missing, or under a collapsed folder. `folder` takes the forms
-    /// [`Tree::find`] takes, or the root itself.
+    /// below expanded ones — keeping the nodes of entries still there. Returns what changed
+    /// in it; `Unchanged` without listing when the folder is outside the root, missing, or
+    /// under a collapsed folder. `folder` takes the forms [`Tree::find`] takes, or the root
+    /// itself.
     ///
     /// # Errors
     ///
     /// Returns the listing error; the folder keeps its last listing.
-    pub fn relist(&mut self, folder: &Path, fs: &impl Fs) -> io::Result<bool> {
+    pub fn relist(&mut self, folder: &Path, fs: &impl Fs) -> io::Result<Relisted> {
         let Some(names) = self.relative_components(folder) else {
-            return Ok(false);
+            return Ok(Relisted::Unchanged);
         };
 
         let mut id = ROOT;
         for name in names {
             match self.child(id, name) {
                 Some(child) if self.node(child).expanded => id = child,
-                _ => return Ok(false),
+                _ => return Ok(Relisted::Unchanged),
             }
         }
 
@@ -752,10 +763,10 @@ impl Tree {
         }
     }
 
-    /// Lists `dir` and merges the listing into its children by name, returning whether
-    /// it changed; a first listing always changes. Kept nodes whose entry changed, the
-    /// subtrees of entries that went, and a re-listed `dir` that changed lose their scans.
-    fn load(&mut self, dir: NodeId, fs: &impl Fs) -> io::Result<bool> {
+    /// Lists `dir` and merges the listing into its children by name, returning what changed;
+    /// to a first listing, every entry is new. Kept nodes whose entry changed, the subtrees
+    /// of entries that went, and a re-listed `dir` that changed lose their scans.
+    fn load(&mut self, dir: NodeId, fs: &impl Fs) -> io::Result<Relisted> {
         let dir_relative = self.relative_path(dir);
         let dir_path = self.root.join(&dir_relative);
         let entries = fs.read_dir(&dir_path)?;
@@ -766,7 +777,11 @@ impl Tree {
             .iter()
             .map(|&id| (self.node(id).name.clone(), id))
             .collect();
-        let mut changed = !relisting;
+        let mut found = if relisting {
+            Relisted::Unchanged
+        } else {
+            Relisted::Entries
+        };
 
         let mut children = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -790,13 +805,13 @@ impl Tree {
                     node.modified = entry.modified;
                     node.scan.cancel();
                     node.scan = ScanState::Unscanned;
-                    changed = true;
+                    found = found.max(Relisted::Details);
                 }
                 children.push(id);
                 continue;
             }
 
-            changed = true;
+            found = Relisted::Entries;
             children.push(NodeId(self.nodes.len()));
             self.nodes.push(Node {
                 parent: Some(dir),
@@ -814,10 +829,12 @@ impl Tree {
         // ponytail: gone nodes stay in the arena until the tree is replaced; compact if
         // long-lived trees grow.
         let gone: Vec<NodeId> = old_children.into_values().collect();
-        changed |= !gone.is_empty();
+        if !gone.is_empty() {
+            found = Relisted::Entries;
+        }
         self.cancel_scans(gone);
 
-        if relisting && changed {
+        if relisting && found != Relisted::Unchanged {
             // ponytail: folders above a re-listed one keep their last totals; reset their
             // scans if that shows.
             let scan = &mut self.nodes[dir.0].scan;
@@ -828,7 +845,7 @@ impl Tree {
         self.nodes[dir.0].children = Some(children);
         self.sort_children(dir);
 
-        Ok(changed)
+        Ok(found)
     }
 
     /// Lists again every expanded folder below `id` that its expansion shows. A folder
