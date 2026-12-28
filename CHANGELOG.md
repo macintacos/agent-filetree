@@ -45,6 +45,7 @@ If you used guards, do these when you upgrade:
 
 ### Fixed
 
+- Marks the right files when a Claude Code command changes folder first, as in `cd crates && rm a.rs`. The tree used to look for them in `crates/crates`.
 - Follows an OpenCode shell command into the folder its `workdir` names when that path is relative, such as `crates/core`. The tree used to stay in the session's folder.
 - Shows a shell command in the feed as a shell reads it. A redirect written without a space, as in `echo hi>out.txt`, no longer shows, a `\` that continues a line is gone, and a narrow pane no longer cuts a `$(…)` in half. A commit's subject keeps its backslashes, as in `match \d+`, and a call's page shows a heredoc's closing tag.
 
