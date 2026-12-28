@@ -137,7 +137,7 @@ impl ShownTouches<'_> {
     }
 
     /// The line of the call behind `touch`, while the feed holds it.
-    fn line(&self, touch: &Touch) -> Option<&FeedLine> {
+    pub fn line(&self, touch: &Touch) -> Option<&FeedLine> {
         self.feed.iter().rfind(|line| line.call_id == touch.call_id)
     }
 

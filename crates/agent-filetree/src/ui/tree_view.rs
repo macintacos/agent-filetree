@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::search::Matcher;
-use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
+use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades, signs::Signs};
 use agent_filetree::tree::{
     GitStatus, Kind, Node, NodeId, Row, RowKind, ScanState, SymlinkTarget, Totals, Tree,
 };
@@ -65,6 +65,7 @@ pub struct TreeView<'a> {
     /// The row that ends with the button for its menu, and whether that is lit.
     pub menu_button: Option<(usize, MenuButton)>,
     pub glyphs: &'static Glyphs,
+    pub signs: Signs<'a>,
     pub now: SystemTime,
     /// Highlights the matching parts of names.
     pub matcher: Option<&'a Matcher>,
@@ -370,7 +371,7 @@ impl<'a> TreeView<'a> {
         let shown = ShownName::new(name, name_room, self.glyphs.ellipsis);
         let lights = self.lights(subject, ICON_WIDTH + shown.width());
         let name_style = self.name_style(subject, lights.hue(self.hue(subject)));
-        let (icon, icon_color) = self.icon(subject, lights.badge());
+        let (icon, icon_color) = self.icon(subject, lights.on_icon());
         if icon_x < columns.facts_end {
             put(icon_x, icon, Style::new().fg(icon_color));
         }
@@ -511,18 +512,43 @@ impl<'a> TreeView<'a> {
         }
     }
 
-    /// A folder's icon; on a file, `lit`, the badge of the call whose light is on it, else its
-    /// own, else its type.
-    fn icon(&self, subject: &Subject<'_>, lit: Option<Badge>) -> (&'static str, Color) {
+    /// A folder's icon; on a file, the sign of the call behind `lit`, whose light is on it, else its
+    /// own badge, else its type.
+    fn icon(&self, subject: &Subject<'_>, lit: Option<&Touch>) -> (&str, Color) {
         if subject.is_folder() {
             let (icon, resting) = self.type_icon(subject);
             return (icon, subject.badge().map_or(resting, theme::badge_color));
         }
+        if let Some(sign) = lit.and_then(|touch| self.sign(subject, touch)) {
+            return sign;
+        }
 
-        lit.or(subject.badge()).map_or_else(
+        subject.badge().map_or_else(
             || self.type_icon(subject),
             |badge| (self.glyphs.badge(badge), theme::badge_color(badge)),
         )
+    }
+
+    /// What stands for the call behind `touch` on the row: the tool it runs, else the badge it
+    /// leaves, else what kind of call it is. `None` on the row for what a folder leaves out.
+    fn sign(&self, subject: &Subject<'_>, touch: &Touch) -> Option<(&str, Color)> {
+        if subject.row.is_rest() {
+            return None;
+        }
+
+        let tool = self.tool(subject, touch);
+        let kind = || Some(self.glyphs.kind(self.touches.as_ref()?.line(touch)?.kind));
+        let icon = tool
+            .map(|tool| tool.icon)
+            .or_else(|| touch.badge.map(|badge| self.glyphs.badge(badge)))
+            .or_else(kind)?;
+        let colour = touch
+            .badge
+            .map(theme::badge_color)
+            .or_else(|| tool?.colour)
+            .unwrap_or(theme::WORKING);
+
+        Some((icon, colour))
     }
 
     /// The icon of what the row is, in its type's colour, or dim where git ignores it or its file
@@ -908,6 +934,7 @@ mod tests {
     use agent_filetree::git_status::{Branch, Head};
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::GlyphSet;
+    use agent_filetree::theme::signs::ToolSigns;
     use agent_filetree::tree::{ScanDone, SortOrder};
     use agent_filetree_core::{Activity, FeedLine, Kind as ActivityKind, Phase, Store};
     use agent_filetree_core::{GitAction, WriteKind};
@@ -988,6 +1015,7 @@ mod tests {
         marks: Marks,
         activity: ActivitySection,
         cascades: Cascades,
+        tools: ToolSigns,
     }
 
     impl Scene {
@@ -1022,6 +1050,7 @@ mod tests {
                 marks: Marks::default(),
                 activity: ActivitySection::default(),
                 cascades: Cascades::default(),
+                tools: ToolSigns::default(),
                 tree,
             }
         }
@@ -1111,6 +1140,7 @@ mod tests {
                 hovered: None,
                 menu_button: None,
                 glyphs: GlyphSet::Text.glyphs(),
+                signs: Signs::new(&self.tools, GlyphSet::Text.glyphs()),
                 now: test_fs::now(),
                 matcher: None,
                 searched: None,
@@ -2355,8 +2385,8 @@ mod tests {
                 "C",
                 Color::Reset,
             ),
-            (vec![started(ActivityKind::Search)], ".", theme::WORKING),
-            (vec![started(ActivityKind::Other)], ".", theme::WORKING),
+            (vec![started(ActivityKind::Search)], "?", theme::WORKING),
+            (vec![started(ActivityKind::Other)], "*", theme::WORKING),
         ] {
             let scene = Scene::new().after(&records);
 
@@ -2706,6 +2736,55 @@ mod tests {
             (Color::Reset, Modifier::empty())
         );
         assert_eq!(drawn.colour("src/auth/session.rs", "session"), Color::Blue);
+    }
+
+    #[test]
+    fn a_row_shows_what_runs_on_it_until_the_light_is_out() {
+        let mut scene = Scene::new();
+        scene.tools = test_fs::sections(
+            "[theme.tools]\nsed = { icon = \"S\" }\nwrk = { icon = \"W\", colour = \"magenta\" }\n",
+        )
+        .theme
+        .tools;
+        let ran = |path: &str, command: &str, kind| Activity {
+            commands: vec![command.into()],
+            ..started(path, kind)
+        };
+        let scene = scene.after(&[
+            ran(
+                "src/main.rs",
+                "sed -i s/a/b/ src/main.rs",
+                ActivityKind::Write,
+            ),
+            ran(
+                "src/auth/mod.rs",
+                "sed -n 1,9p src/auth/mod.rs",
+                ActivityKind::Read,
+            ),
+            ran(
+                "AGENTS.md",
+                "wrk claim --evidence AGENTS.md",
+                ActivityKind::Shell,
+            ),
+            started("LICENSE", ActivityKind::Search),
+            started("Cargo.lock", ActivityKind::Write),
+            started("docs", ActivityKind::Search),
+        ]);
+
+        let drawn = draw_after(&scene, 2_990);
+
+        for (path, sign, colour) in [
+            ("src/main.rs", "S main", Color::Yellow),
+            ("src/auth/mod.rs", "S mod", Color::Blue),
+            ("AGENTS.md", "W AGENTS", Color::Magenta),
+            ("LICENSE", "? LICENSE", theme::WORKING),
+            ("Cargo.lock", "E Cargo", Color::Yellow),
+            ("docs", "+ docs", theme::WORKING),
+        ] {
+            for cell in drawn.part(path, sign) {
+                assert_eq!(cell.fg, colour, "{path}");
+            }
+        }
     }
 
     #[test]

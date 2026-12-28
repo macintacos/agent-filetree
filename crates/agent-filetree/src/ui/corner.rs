@@ -5,15 +5,17 @@ use std::ffi::OsStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::theme::{self, Glyphs, Ink};
-use agent_filetree_core::{Agent, FeedLine, Outcome};
+use agent_filetree_core::{Agent, FeedLine, Kind, Outcome};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use super::command::CommandName;
 use super::{feed, ground, help, join, pointer, printable, saturate};
-use crate::app::{AgentState, App, GO_TO_AGENT_FILE, NEXT_CHANGED, TOGGLE_FEED, Target};
+use crate::app::{
+    AgentState, App, GO_TO_AGENT_FILE, LONG_CALL, NEXT_CHANGED, TOGGLE_FEED, Target, signs,
+};
 
 /// The blank cells between the words and the icon.
 const GAP: u16 = 2;
@@ -191,13 +193,17 @@ impl Corner {
                 Span::styled(icons.away, quiet),
             ),
             AgentState::Running(line) => (
-                wording.running(line, agents, now),
+                led_by(&recent_signs(app, now), wording.running(line, agents, now)),
                 Span::styled(icons.working, busy),
             ),
-            AgentState::Working => (
-                wording.plain(feed::agent_count(agents)),
-                Span::styled(icons.working, busy),
-            ),
+            AgentState::Working => {
+                let count = wording.plain(feed::agent_count(agents));
+                let forms = count.into_iter().chain([Line::default()]).collect();
+                (
+                    led_by(&recent_signs(app, now), forms),
+                    Span::styled(icons.working, busy),
+                )
+            }
             AgentState::Stopped(line) => (
                 wording.trouble(line),
                 Span::styled(glyphs.failed, theme::ERROR),
@@ -222,7 +228,10 @@ impl Corner {
                 wording.changed(changed, app),
                 Span::styled(icons.closed, quiet),
             ),
-            AgentState::Idle => (Vec::new(), Span::styled(icons.closed, quiet)),
+            AgentState::Idle => (
+                led_by(&recent_signs(app, now), vec![Line::default()]),
+                Span::styled(icons.closed, quiet),
+            ),
         };
         let words_target = match state {
             _ if pointer.is_some() => Some(Target::Key(&GO_TO_AGENT_FILE)),
@@ -239,6 +248,46 @@ impl Corner {
             icon,
         }
     }
+}
+
+/// The signs of the turn's newest calls, oldest first, each older one fainter.
+fn recent_signs(app: &App, now: SystemTime) -> Vec<Span<'static>> {
+    let shades = app.shades();
+    let calls = app.recent_calls(now);
+    let ages = (0..calls.len()).rev();
+
+    calls
+        .iter()
+        .zip(ages)
+        .map(|(call, age)| {
+            let sign = feed::sign(call, app.signs());
+            let colour = sign.style.fg.unwrap_or_default();
+            sign.fg(shades.receded(colour, age))
+        })
+        .collect()
+}
+
+/// Each of `forms` after `signs`, the last beside its words, then each without them for where they
+/// have no room.
+fn led_by(signs: &[Span<'static>], forms: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    let mut led: Vec<Line> = forms
+        .iter()
+        .map(|form| {
+            // An icon can be drawn wider than its cell, so one blank would let two touch.
+            let spaced = signs
+                .iter()
+                .flat_map(|sign| [Span::raw("  "), sign.clone()]);
+            let mut line: Line = spaced.skip(1).collect();
+            if form.width() > 0 && !signs.is_empty() {
+                line.push_span(Span::raw(" "));
+            }
+            line.extend(form.spans.iter().cloned());
+            line
+        })
+        .collect();
+    led.extend(forms);
+
+    led
 }
 
 /// How the corner puts words together.
@@ -266,8 +315,8 @@ impl<'a> Wording<'a> {
             .collect()
     }
 
-    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room. A
-    /// command that has ended keeps the time it took.
+    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room. The
+    /// time shows once it is long, and a call that has ended keeps the time it took.
     fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
         let names = subjects(line, self.room);
         let until = if line.outcome == Outcome::InProgress {
@@ -275,7 +324,11 @@ impl<'a> Wording<'a> {
         } else {
             UNIX_EPOCH + Duration::from_millis(line.at)
         };
-        let time = feed::elapsed(line.started_at, until);
+        let started = UNIX_EPOCH + Duration::from_millis(line.started_at);
+        let is_long = until
+            .duration_since(started)
+            .is_ok_and(|ran| ran >= LONG_CALL);
+        let time = is_long.then(|| feed::elapsed(line.started_at, until));
         let agents = feed::agent_count(agents);
 
         let with_agents = agents
@@ -284,7 +337,7 @@ impl<'a> Wording<'a> {
         with_agents
             .chain(names.iter().map(|name| (name, None)))
             .map(|(name, agents)| {
-                let facts = [Some(name), Some(&time), agents].into_iter().flatten();
+                let facts = [Some(name), time.as_ref(), agents].into_iter().flatten();
                 join(
                     facts.map(|fact| Span::styled(fact.clone(), self.quiet)),
                     self.glyphs,
@@ -329,10 +382,16 @@ impl<'a> Wording<'a> {
 }
 
 /// What `line`'s call was about, from its longest form to its shortest: its command, in those that
-/// fit `room` cells, else its file's name.
+/// fit `room` cells, else its file's name, but for an MCP server's tool the tool's own.
 fn subjects(line: &FeedLine, room: usize) -> Vec<String> {
     if let Some(command) = CommandName::all(&line.commands).first() {
         return command.forms(room);
+    }
+
+    if line.kind == Kind::Other
+        && let Some((_, tool)) = signs::server_and_tool(&line.tool)
+    {
+        return vec![printable(OsStr::new(&tool.replace('_', " ")))];
     }
 
     line.paths
@@ -421,11 +480,12 @@ mod tests {
         call.commands.insert(0, "cd /w".into());
         let mut app = after([call]);
         for (width, expected) in [
-            (55, "cargo nextest run --workspace --all-features - 14s"),
-            (54, "cargo nextest run --workspace - 14s"),
-            (39, "cargo nextest run - 14s"),
-            (28, "cargo nextest run - 14s"),
-            (27, "cargo nextest - 14s"),
+            (57, "$ cargo nextest run --workspace --all-features - 14s"),
+            (56, "$ cargo nextest run --workspace - 14s"),
+            (30, "$ cargo nextest run - 14s"),
+            (29, "$ cargo nextest - 14s"),
+            (18, "$ cargo - 14s"),
+            (17, "cargo - 14s"),
             (16, "cargo - 14s"),
             (15, ""),
             (1, ""),
@@ -434,8 +494,8 @@ mod tests {
 
             assert_eq!(words(&mut app, width, 14), expected, "{width}");
         }
-        assert_eq!(footer(&mut app, 28, 14), "? cargo nextest run - 14s  *");
-        assert_eq!(footer(&mut app, 28, 61), "?  cargo nextest run - 1m  *");
+        assert_eq!(footer(&mut app, 30, 14), "? $ cargo nextest run - 14s  *");
+        assert_eq!(footer(&mut app, 30, 61), "?  $ cargo nextest run - 1m  *");
     }
 
     #[test]
@@ -447,7 +507,7 @@ mod tests {
         ended.at += 2_400;
         follow(&mut app, Followed::Activity(vec![ended]));
 
-        assert_eq!(words(&mut app, 34, 3).0, "cargo test - 2s");
+        assert_eq!(words(&mut app, 34, 3).0, "$ cargo test - 2s");
     }
 
     #[test]
@@ -457,7 +517,7 @@ mod tests {
 
         assert_eq!(
             footer(&mut app, 34, 14),
-            "/ses . 0    cargo nextest - 14s  *"
+            "/ses . 0  $ cargo nextest - 14s  *"
         );
     }
 
@@ -488,10 +548,51 @@ mod tests {
     }
 
     #[test]
-    fn a_working_agent_shows_its_icon_alone() {
-        let mut app = after([command("cargo test", Phase::Started)]);
+    fn the_last_calls_signs_lead_the_words_and_fade_with_age() {
+        let call = |id: &str, kind, phase| Activity {
+            at: NOW_MS,
+            ..test_fs::activity(id, kind, phase)
+        };
+        let mut app = after([
+            call("a", Kind::Search, Phase::Succeeded),
+            call("b", Kind::Read, Phase::Succeeded),
+            call("c", Kind::Search, Phase::Succeeded),
+            command("cargo test", Phase::Started),
+        ]);
+        for (width, expected) in [
+            (34, "?  R  ?  $ cargo test"),
+            (24, "?  R  ?  $ cargo"),
+            (15, "cargo test"),
+        ] {
+            assert_eq!(words(&mut app, width, 1).0, expected, "{width}");
+        }
 
-        assert_eq!(words(&mut app, 34, 1), (String::new(), "*".to_owned()));
+        app.set_shades(&van_helsing_shades());
+        let terminal = drawn(&mut app, 34, 1);
+        let row = row_text(&terminal, 11);
+        let start = u16::try_from(row.find("?  R  ?  $").unwrap()).unwrap();
+        let colour = |x: u16| terminal.backend().buffer()[(start + x, 11)].fg;
+        let shades = van_helsing_shades();
+        assert_eq!(colour(9), Color::Cyan);
+        assert_eq!(colour(6), shades.receded(Color::Reset, 1));
+        assert_eq!(colour(3), shades.receded(Color::Reset, 2));
+        assert_eq!(colour(0), shades.receded(Color::Reset, 3));
+    }
+
+    #[test]
+    fn a_turn_that_waits_keeps_its_last_signs_until_it_ends() {
+        let mut app = after([Activity {
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Read, Phase::Succeeded)
+        }]);
+        assert_eq!(words(&mut app, 34, 60).0, "R");
+
+        let ends = Followed::TurnEnds {
+            root: "ses_a".into(),
+            ats: vec![NOW_MS + 1],
+        };
+        follow(&mut app, ends);
+        assert_eq!(words(&mut app, 34, 60).0, "");
     }
 
     #[test]
@@ -509,12 +610,12 @@ mod tests {
             by("3", "y"),
         ]);
 
-        assert_eq!(words(&mut one, 34, 1).0, "1 subagent");
+        assert_eq!(words(&mut one, 34, 1).0, "R 1 subagent");
         for (width, expected) in [
-            (41, "cargo nextest run - 9s - 2 subagents"),
-            (40, "cargo nextest - 9s - 2 subagents"),
-            (31, "cargo - 9s - 2 subagents"),
-            (28, "cargo nextest run - 9s"),
+            (49, "R  R  $ cargo nextest run - 9s - 2 subagents"),
+            (47, "R  R  $ cargo nextest - 9s - 2 subagents"),
+            (39, "R  R  $ cargo - 9s - 2 subagents"),
+            (34, "R  R  $ cargo nextest - 9s"),
         ] {
             assert_eq!(words(&mut two, width, 9).0, expected, "{width}");
         }

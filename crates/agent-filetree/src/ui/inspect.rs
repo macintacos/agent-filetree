@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::feed::{LineContext, call_title, glyph, glyph_style, subagent_label, time_ago};
+use super::feed::{LineContext, call_title, sign, subagent_label, time_ago};
 use super::{printable, short_id};
 use crate::app::wrap::wrap;
 
@@ -22,14 +22,11 @@ const LABEL_WIDTH: usize = 9;
 /// How many paths are listed before the rest are only counted.
 const MAX_PATHS: usize = 4;
 
-/// `✎ app.rs`, or `✎ editing app.rs` while the call runs: the glyph and the name of its feed line,
+/// `✎ app.rs`, or `✎ editing app.rs` while the call runs: the sign and the name of its feed line,
 /// cut to fit `width` columns.
 pub(super) fn title(line: &FeedLine, context: &LineContext<'_>, width: usize) -> Line<'static> {
     let glyphs = context.glyphs;
-    let mut title = Line::from(vec![
-        Span::styled(glyph(line, glyphs), glyph_style(line)),
-        Span::raw(" "),
-    ]);
+    let mut title = Line::from(vec![sign(line, context.signs), Span::raw(" ")]);
     let room = width.saturating_sub(title.width());
     title.push_span(call_title(line, context.root, room, glyphs.ellipsis));
 
@@ -287,7 +284,7 @@ mod tests {
 
     use super::{LABEL_WIDTH, LineContext, clock, details, duration, title};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::{row_text, van_helsing_shades};
+    use crate::ui::tests::{built_in_signs, row_text, van_helsing_shades};
 
     /// 21:56:40 UTC, 16 minutes before `test_fs::now()`.
     const AT: u64 = 1_699_999_000_000;
@@ -342,6 +339,7 @@ mod tests {
         LineContext {
             root: Path::new(ROOT),
             glyphs: GlyphSet::Text.glyphs(),
+            signs: built_in_signs(GlyphSet::Text),
             shades: van_helsing_shades(),
             now: test_fs::now(),
         }

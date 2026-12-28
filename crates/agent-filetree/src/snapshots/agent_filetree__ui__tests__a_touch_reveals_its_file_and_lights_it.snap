@@ -13,4 +13,4 @@ expression: terminal.backend()
 "  R config.md                                         0s        "
 ". a-file-name-longer-than-thirty-cells.txt                      "
 "* AGENTS.md                                                     "
-"?                                                              *"
+"?                                                           R  *"

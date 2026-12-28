@@ -234,7 +234,7 @@ fn file_rows(app: &App, width: usize, now: SystemTime) -> Vec<Line<'static>> {
         _ => root_name(app.root()),
     };
     let calls: Vec<&FeedLine> = app.calls_on(path).collect();
-    let trail = (!calls.is_empty()).then(|| trail(&calls, width, glyphs, quiet, now));
+    let trail = (!calls.is_empty()).then(|| trail(&calls, width, app.signs(), quiet, now));
     let reason = calls
         .last()
         .and_then(|call| reason(call, width, glyphs))

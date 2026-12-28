@@ -103,7 +103,7 @@ impl PeekView<'_> {
 
         match row {
             PeekRow::Trail => {
-                let line = trail(&self.calls, room, glyphs, quiet, self.now);
+                let line = trail(&self.calls, room, self.app.signs(), quiet, self.now);
                 buf.set_line(text.x, text.y, &line, text.width);
             }
             PeekRow::Trouble => {

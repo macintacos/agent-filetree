@@ -264,6 +264,7 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     LineContext {
         root: app.root(),
         glyphs: app.glyphs(),
+        signs: app.signs(),
         shades: app.shades(),
         now,
     }
@@ -285,6 +286,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             hovered: app.hovered_row(),
             menu_button: app.menu_button(),
             glyphs: app.glyphs(),
+            signs: app.signs(),
             now,
             matcher: app.search().matcher(),
             searched: app.search().folder(),
@@ -472,6 +474,7 @@ pub(crate) mod tests {
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::rex;
+    use agent_filetree::theme::signs::{Signs, ToolSigns};
     use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -482,8 +485,8 @@ pub(crate) mod tests {
     use ratatui::backend::{Backend, TestBackend};
     use ratatui::layout::Rect;
 
-    use std::sync::Arc;
     use std::sync::atomic::Ordering;
+    use std::sync::{Arc, LazyLock};
 
     use agent_filetree::preview::{
         Content, LineKind, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
@@ -587,6 +590,13 @@ pub(crate) mod tests {
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
         App::new(tree, glyphs, test_fs::sections(text))
+    }
+
+    /// The signs `set` has of its own.
+    pub(crate) fn built_in_signs(set: GlyphSet) -> Signs<'static> {
+        static NO_TOOLS: LazyLock<ToolSigns> = LazyLock::new(ToolSigns::default);
+
+        Signs::new(&NO_TOOLS, set.glyphs())
     }
 
     /// The grounds and inks on Van Helsing, a dark theme.

@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
+use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades, signs::Signs};
 use agent_filetree_core::{Badge, Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -18,7 +18,7 @@ use super::command::{CommandName, commit_subject};
 use super::lanes::{Lanes, Rail, most_lanes};
 use super::tree_view::{ShownName, format_age};
 use super::{cut_end, ground, printable, saturate};
-use crate::app::{CursorState, FeedFilter};
+use crate::app::{CursorState, FeedFilter, signs};
 
 /// The widest age, such as `16m`.
 const AGE_WIDTH: usize = 3;
@@ -41,6 +41,7 @@ const UNTYPED: &str = "subagent";
 pub(super) struct LineContext<'a> {
     pub root: &'a Path,
     pub glyphs: &'static Glyphs,
+    pub signs: Signs<'a>,
     pub shades: Shades,
     pub now: SystemTime,
 }
@@ -279,7 +280,7 @@ impl LineView<'_> {
 
         let mut spans = vec![
             Span::styled(self.gutter.clone(), faint),
-            Span::styled(glyph(self.line, glyphs), glyph_style(self.line)),
+            sign(self.line, self.context.signs),
             Span::raw(" "),
             Span::raw(mark),
         ];
@@ -507,25 +508,42 @@ fn command_name(line: &FeedLine) -> Option<String> {
     (!shown.is_empty()).then(|| shown.join(" && "))
 }
 
-/// The glyph for what happened: its trouble, else its git action or write, else its kind.
-pub(super) fn glyph(line: &FeedLine, glyphs: &Glyphs) -> &'static str {
+/// What stands for `line`'s call: its trouble, else a commit or a push, else the tool it runs, else
+/// what it does. In the colour of trouble, of the badge it leaves, or of the tool; while it runs,
+/// in the tool's own or the working one.
+pub(super) fn sign(line: &FeedLine, signs: Signs<'_>) -> Span<'static> {
+    let glyphs = signs.glyphs();
     match &line.outcome {
-        Outcome::Denied { .. } => return glyphs.denied,
-        Outcome::Failed { .. } => return glyphs.failed,
+        Outcome::Denied { .. } => return Span::styled(glyphs.denied, theme::ERROR),
+        Outcome::Failed { .. } => return Span::styled(glyphs.failed, theme::ERROR),
         Outcome::InProgress | Outcome::Succeeded | Outcome::Unknown => {}
     }
 
-    if line.git_actions.contains(&GitAction::Push) {
+    let tool = signs::of_call(line, signs);
+    let own_colour = tool.and_then(|tool| tool.colour);
+    let icon = if line.git_actions.contains(&GitAction::Push) {
         glyphs.badge(Badge::Pushed)
     } else if commits(line) {
         glyphs.badge(Badge::Committed)
     } else {
-        match (line.write_kind, line.kind) {
-            (Some(WriteKind::Created), _) => glyphs.badge(Badge::Created),
-            (Some(WriteKind::Deleted), _) => glyphs.badge(Badge::Deleted),
-            (Some(WriteKind::Modified | WriteKind::Moved), _) => glyphs.badge(Badge::Edited),
-            (None, kind) => glyphs.kind(kind),
-        }
+        tool.map_or_else(|| deed(line, glyphs), |tool| tool.icon)
+    };
+    let colour = if line.outcome == Outcome::InProgress {
+        own_colour.or(Some(theme::WORKING))
+    } else {
+        line.badge.map(theme::badge_color).or(own_colour)
+    };
+
+    Span::styled(icon.to_owned(), colour.map_or(Style::new(), Style::from))
+}
+
+/// The glyph for what `line`'s call does: its write, else its kind.
+fn deed(line: &FeedLine, glyphs: &Glyphs) -> &'static str {
+    match (line.write_kind, line.kind) {
+        (Some(WriteKind::Created), _) => glyphs.badge(Badge::Created),
+        (Some(WriteKind::Deleted), _) => glyphs.badge(Badge::Deleted),
+        (Some(WriteKind::Modified | WriteKind::Moved), _) => glyphs.badge(Badge::Edited),
+        (None, kind) => glyphs.kind(kind),
     }
 }
 
@@ -566,18 +584,6 @@ pub(crate) fn shown_paths<'a>(
     line.paths
         .iter()
         .filter(move |path| !root.starts_with(path))
-}
-
-/// The glyph's style: working while the call runs, error when denied or failed, else
-/// the colour of its line's badge, which a call cut off by a Gap keeps.
-pub(super) fn glyph_style(line: &FeedLine) -> Style {
-    match line.outcome {
-        Outcome::InProgress => Style::new().fg(theme::WORKING),
-        Outcome::Denied { .. } | Outcome::Failed { .. } => theme::ERROR,
-        Outcome::Succeeded | Outcome::Unknown => line.badge.map_or(Style::new(), |badge| {
-            Style::new().fg(theme::badge_color(badge))
-        }),
-    }
 }
 
 /// What went wrong with a call, in at most 16 cells; `None` when nothing did.
@@ -776,7 +782,7 @@ mod tests {
     use super::{CallText, FeedView, LineContext, Rail, Subagent, last_git_call, subagents};
     use crate::app::{ActivitySection, CursorState, FeedFilter};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::{row_text, van_helsing_shades};
+    use crate::ui::tests::{built_in_signs, row_text, van_helsing_shades};
 
     const AT: u64 = 1_699_999_000_000;
 
@@ -860,6 +866,7 @@ mod tests {
             context: LineContext {
                 root: Path::new(ROOT),
                 glyphs: set.glyphs(),
+                signs: built_in_signs(set),
                 shades: Shades::default(),
                 now: test_fs::now(),
             },

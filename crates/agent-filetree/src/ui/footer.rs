@@ -327,8 +327,8 @@ mod tests {
         silence(&mut app, &mut fs);
 
         for (width, expected) in [
-            (41, "?  no file events - 2 marked            ^"),
-            (28, "?  no file events          ^"),
+            (41, "?  no file events - 2 marked         E  ^"),
+            (28, "?  no file events       E  ^"),
         ] {
             assert_eq!(footer(&mut app, width).trim_end(), expected, "{width}");
         }
@@ -339,10 +339,10 @@ mod tests {
         let mut app = counting();
         for (width, expected) in [
             (41, "?  2 marked - 3 in context - 1 outside  ^"),
-            (40, "?  2 marked - 3 in context             ^"),
-            (28, "?  2 marked                ^"),
+            (40, "?  2 marked - 3 in context          E  ^"),
+            (28, "?  2 marked             E  ^"),
             (14, "?  2 marked  ^"),
-            (13, "?           ^"),
+            (13, "?        E  ^"),
             (4, "?  ^"),
             (1, "^"),
         ] {
@@ -558,7 +558,7 @@ mod tests {
         );
 
         press(&mut app, "<CR>");
-        assert_eq!(footer(&mut app, 28), "/docs . 0  2 marked        ^");
+        assert_eq!(footer(&mut app, 28), "/docs . 0  2 marked     E  ^");
     }
 
     #[test]

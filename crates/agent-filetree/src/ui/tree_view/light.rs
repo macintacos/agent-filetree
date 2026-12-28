@@ -1,13 +1,15 @@
 //! What lights a row up: the shimmer of each call that touches it.
 
-use agent_filetree::theme::Light;
 use agent_filetree::theme::shimmer::{self, Lighting, Shimmer};
-use agent_filetree_core::{Badge, Touch};
+use agent_filetree::theme::signs::Sign;
+use agent_filetree::theme::{self, Light};
+use agent_filetree_core::Touch;
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use super::{Columns, Subject, TreeView};
+use crate::app::signs;
 use crate::ui::saturate;
 
 /// The lights on one row, whose icon and name are `width` cells wide.
@@ -26,13 +28,11 @@ impl Lights<'_> {
         hue.filter(|_| !self.is_change_arriving)
     }
 
-    /// The badge the newest call leaves, while its light is on the icon.
-    pub(super) fn badge(&self) -> Option<Badge> {
+    /// The newest call's touch, while its light is on the icon.
+    pub(super) fn on_icon(&self) -> Option<&Touch> {
         let (shimmer, touch) = self.shimmers.last()?;
 
-        touch
-            .badge
-            .filter(|_| shimmer.look(0, self.width).tint >= 0.5)
+        (shimmer.look(0, self.width).tint >= 0.5).then_some(*touch)
     }
 
     /// Each light's colour, and how far it has taken cell `cell`, the newest call's last.
@@ -62,6 +62,10 @@ impl TreeView<'_> {
                     })
                     .filter(|(_, touch)| touches.is_lighting(touch))
             })
+            .map(|(shimmer, touch)| {
+                let colour = self.light_colour(subject, touch);
+                (Shimmer { colour, ..shimmer }, touch)
+            })
             .collect();
         shimmers.sort_by_key(|(_, touch)| touch.at);
 
@@ -72,6 +76,25 @@ impl TreeView<'_> {
             }),
             shimmers,
         }
+    }
+
+    /// The colour of the badge the call behind `touch` leaves, else of the tool it runs, else the
+    /// working one. A tool in the text colour lights in the working one too, which shows on text.
+    fn light_colour(&self, subject: &Subject<'_>, touch: &Touch) -> Color {
+        let own_colour = || self.tool(subject, touch)?.colour;
+
+        touch
+            .badge
+            .map(theme::badge_color)
+            .or_else(|| own_colour().filter(|&colour| colour != Color::Reset))
+            .unwrap_or(theme::WORKING)
+    }
+
+    /// The sign of the tool that the call behind `touch` runs on the row.
+    pub(super) fn tool(&self, subject: &Subject<'_>, touch: &Touch) -> Option<Sign<'_>> {
+        let line = self.touches.as_ref()?.line(touch)?;
+
+        signs::on_file(line, &subject.path, self.signs)
     }
 
     /// Whether the call behind `touch` is the only one of this turn to have changed the row's file.

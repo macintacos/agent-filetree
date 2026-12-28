@@ -67,7 +67,7 @@ mod tests {
             ("README.md", 34, "?              v E README.md  f  *"),
             (long, 28, "? v E a-file-name-lon~  f  *"),
             (long, 18, "? v E a-fil~  f  *"),
-            (long, 17, "?               *"),
+            (long, 17, "?            E  *"),
         ] {
             let mut app = working_below(file, GlyphSet::Text);
 
@@ -79,7 +79,7 @@ mod tests {
     fn over_a_page_the_corner_names_the_agents_file_unless_it_is_the_pages() {
         for (keys, width, expected) in [
             ("7j<CR>", 34, "?                E README.md  f  *"),
-            ("G<CR>", 34, "?                                *"),
+            ("G<CR>", 34, "?                             E  *"),
         ] {
             let mut app = working_below("README.md", GlyphSet::Text);
             press(&mut app, keys);
@@ -116,7 +116,7 @@ mod tests {
 
         click_at(&mut app, words, 0);
         app.advance(test_fs::now(), &test_fs::fixture_fs());
-        assert_eq!(footer(&mut app, 34), "?                                *");
+        assert_eq!(footer(&mut app, 34), "?                             E  *");
         click_at(&mut app, words, 200);
         assert!(!app.is_feed_shown());
 
