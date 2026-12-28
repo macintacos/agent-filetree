@@ -1,13 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use agent_filetree::claude::hook::{Payload, Place, activities};
 use agent_filetree::tool_paths::resolve_on_disk;
 use agent_filetree_core::WriteKind;
 use serde_json::json;
 
-use crate::support::git;
+use crate::support::{git, isolated_command};
 
 #[test]
 fn a_folder_in_another_worktree_counts_as_the_project_and_an_unrelated_one_does_not() {
@@ -77,9 +76,8 @@ fn moves_of(command: &str) -> Vec<[PathBuf; 2]> {
     }
     assert!(git(&dir, &["init", "-q"]).status.success());
     assert!(git(&dir, &["add", "."]).status.success());
-    Command::new("sh")
+    isolated_command("sh", &dir)
         .args(["-c", command])
-        .current_dir(&dir)
         .status()
         .unwrap();
 
