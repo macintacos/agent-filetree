@@ -39,6 +39,8 @@ pub struct Changes {
     pub git: bool,
     /// Any watched folder may have changed: events were lost, or a periodic rescan came due.
     pub rescan: bool,
+    /// Set on a periodic rescan when no event of any kind has come since the one before it.
+    pub quiet: bool,
 }
 
 impl Changes {
@@ -207,6 +209,7 @@ impl Watcher {
             raw: raw_events,
             git_dirs: Arc::clone(&git_dirs),
             rescan_at: source.recursive().then(|| clock() + RESCAN_INTERVAL),
+            heard: false,
             clock,
         };
         let batcher = std::thread::spawn(move || {
@@ -489,6 +492,8 @@ struct Batcher<C> {
     clock: C,
     /// When the next periodic rescan is due; `None` for a source that needs none.
     rescan_at: Option<Instant>,
+    /// An event came since the last periodic rescan.
+    heard: bool,
 }
 
 impl<C: Fn() -> Instant> Batcher<C> {
@@ -499,7 +504,7 @@ impl<C: Fn() -> Instant> Batcher<C> {
         let mut changes = Changes::default();
         while changes.is_empty() && !self.rescan_due() {
             match self.next_event() {
-                Ok(event) => note(&mut changes, event, lock(&self.git_dirs).as_ref()),
+                Ok(event) => self.take_in(&mut changes, event),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return None,
             }
@@ -508,17 +513,23 @@ impl<C: Fn() -> Instant> Batcher<C> {
         let deadline = (self.clock)() + WINDOW;
         while let Some(left) = deadline.checked_duration_since((self.clock)()) {
             match self.raw.recv_timeout(left) {
-                Ok(event) => note(&mut changes, event, lock(&self.git_dirs).as_ref()),
+                Ok(event) => self.take_in(&mut changes, event),
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
             }
         }
 
         if self.rescan_due() {
             changes.rescan = true;
+            changes.quiet = !std::mem::take(&mut self.heard);
             self.rescan_at = Some((self.clock)() + RESCAN_INTERVAL);
         }
 
         Some(changes)
+    }
+
+    fn take_in(&mut self, changes: &mut Changes, event: RawEvent) {
+        self.heard |= event.is_ok();
+        note(changes, event, lock(&self.git_dirs).as_ref());
     }
 
     /// The next raw event, waiting no longer than until the next periodic rescan.
@@ -635,6 +646,7 @@ mod tests {
             git_dirs: Arc::new(Mutex::new(Some(main_checkout()))),
             clock,
             rescan_at,
+            heard: false,
         }
     }
 
@@ -679,7 +691,11 @@ mod tests {
 
         let batch = batcher(events, ticking(&now, WINDOW), Some(due)).next_changes();
 
-        assert_eq!(batch, Some(periodic_rescan()));
+        let quiet = Changes {
+            quiet: true,
+            ..periodic_rescan()
+        };
+        assert_eq!(batch, Some(quiet));
     }
 
     #[test]
@@ -723,6 +739,26 @@ mod tests {
         let batch = batcher(events, clock, Some(start + RESCAN_INTERVAL)).next_changes();
 
         assert_eq!(batch, Some(periodic_rescan()));
+    }
+
+    #[test]
+    fn a_rescan_is_quiet_when_no_event_came_since_the_last_one() {
+        let (raw, events) = mpsc::channel();
+        // Inside the git dir, so the event itself changes nothing.
+        raw.send(Ok(created("/r/.git/objects/ab/cd"))).unwrap();
+        let now = Cell::new(Instant::now());
+        // The second reading after a rescan is past the next one's time, so no read waits.
+        let step = RESCAN_INTERVAL * 9 / 10;
+        let due = now.get() + RESCAN_INTERVAL;
+        let mut batcher = batcher(events, ticking(&now, step), Some(due));
+
+        for quiet in [false, true, true] {
+            let expected = Changes {
+                quiet,
+                ..periodic_rescan()
+            };
+            assert_eq!(batcher.next_changes(), Some(expected));
+        }
     }
 
     #[test]

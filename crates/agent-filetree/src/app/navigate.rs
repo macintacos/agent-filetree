@@ -15,6 +15,7 @@ use super::preview::Region;
 use super::row_lines::RowLines;
 use super::step;
 use super::view::{Direction, View};
+use super::watcher_health::WatcherHealth;
 use super::{App, Flow};
 
 pub(super) const DOWN: Action = Action {
@@ -322,6 +323,7 @@ impl App {
         // Their ids name nodes of the old tree.
         self.rows.clear();
         self.repo = None;
+        self.watcher_health = WatcherHealth::default();
         self.request_git();
 
         self.refresh_rows(keep);

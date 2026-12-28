@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use agent_filetree::tree::{
     DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NameFilter, NodeId, RealFs,
-    Row, ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
+    Relisted, Row, ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
 };
 use nix::time::ClockId;
 
@@ -154,11 +154,14 @@ fn relist_lists_a_new_file_and_drops_a_deleted_one() {
     fs::write(dir.path().join("src/b.rs"), "").unwrap();
     fs::remove_file(dir.path().join("src/a.rs")).unwrap();
 
-    assert!(tree.relist(Path::new("src"), &rec).unwrap());
+    assert_eq!(
+        tree.relist(Path::new("src"), &rec).unwrap(),
+        Relisted::Entries
+    );
     assert_eq!(names(&tree), ["src", "b.rs", "top.txt"]);
 
     fs::write(dir.path().join("new.txt"), "").unwrap();
-    assert!(tree.relist(dir.path(), &rec).unwrap());
+    assert_eq!(tree.relist(dir.path(), &rec).unwrap(), Relisted::Entries);
     assert!(names(&tree).contains(&"new.txt".to_owned()));
 }
 
@@ -175,14 +178,26 @@ fn relist_keeps_a_folders_node_and_its_expansion() {
 }
 
 #[test]
-fn relist_says_whether_the_listing_changed() {
+fn relist_says_what_changed_in_the_listing() {
     let (dir, mut tree, rec) = src_tree();
     tree.expand(id(&tree, "src"), &rec).unwrap();
 
-    assert!(!tree.relist(Path::new("src"), &rec).unwrap());
+    assert_eq!(
+        tree.relist(Path::new("src"), &rec).unwrap(),
+        Relisted::Unchanged
+    );
+
+    fs::write(dir.path().join("src/a.rs"), "longer than it was").unwrap();
+    assert_eq!(
+        tree.relist(Path::new("src"), &rec).unwrap(),
+        Relisted::Details
+    );
 
     fs::write(dir.path().join("src/b.rs"), "").unwrap();
-    assert!(tree.relist(Path::new("src"), &rec).unwrap());
+    assert_eq!(
+        tree.relist(Path::new("src"), &rec).unwrap(),
+        Relisted::Entries
+    );
 }
 
 #[test]
@@ -191,8 +206,14 @@ fn relist_skips_a_collapsed_folder_and_one_below_it() {
     tree.collapse(src);
     let listings = rec.calls.borrow().len();
 
-    assert!(!tree.relist(Path::new("src"), &rec).unwrap());
-    assert!(!tree.relist(Path::new("src/inner"), &rec).unwrap());
+    assert_eq!(
+        tree.relist(Path::new("src"), &rec).unwrap(),
+        Relisted::Unchanged
+    );
+    assert_eq!(
+        tree.relist(Path::new("src/inner"), &rec).unwrap(),
+        Relisted::Unchanged
+    );
     assert_eq!(rec.calls.borrow().len(), listings);
 }
 

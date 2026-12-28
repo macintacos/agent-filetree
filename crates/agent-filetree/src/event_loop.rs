@@ -136,7 +136,7 @@ impl Workers {
     /// when the watcher reports each file the call changed. Outside `submit`, which runs only
     /// before a draw, because a request changes nothing on screen until its read arrives.
     fn submit_git(&mut self, app: &mut App) {
-        let is_watched = self.watcher.sees_work_tree();
+        let is_watched = self.watcher.sees_work_tree() && !app.is_watcher_silent();
         self.git.attend(Attention {
             is_focused: !app.is_focus_elsewhere(),
             is_watched,

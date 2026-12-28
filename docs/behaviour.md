@@ -1049,6 +1049,14 @@ has the focus, and less and less often without it, down to every 5 minutes. It t
 watch every folder again every 5 minutes. To raise the limit, see
 [Troubleshooting](install.md#troubleshooting).
 
+On a Mac, the counts depend on `fseventsd`, the part of macOS that reports file changes,
+which can stop doing so when the Mac has been on for days. The companion also lists the
+open folders again every 10 seconds. When that finds a file or folder that came or went,
+and macOS then reports nothing at all for another 10 seconds, the footer says
+`no file events`. Until the next event, the companion asks git every 5 seconds while its
+pane has the focus, so the counts still follow. An edit alone doesn't bring this on,
+because macOS reports one only when the program closes the file.
+
 Rest the pointer on the header to see [five toggles](reference.md#the-headers-toggles) in
 the branch's place. The blank cell on either side of a toggle counts as part of it.
 
@@ -1098,6 +1106,8 @@ The footer is the companion's last row. From left to right:
   [search you kept](#name-search).
 - Over a page, the line its cursor is on, then what the page is short of, such as
   `first 1 MiB of 1.0M`.
+- `no file events`, in yellow, while [macOS reports no changes](#the-header) though files
+  change.
 - How many files are `marked`, `in context` and written `outside` the project, each only
   when there are any. A narrow pane drops whole counts from the right.
 - The corner, which says the same over a page as over the tree. When its words leave the

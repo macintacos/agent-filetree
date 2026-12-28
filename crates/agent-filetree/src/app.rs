@@ -49,6 +49,7 @@ mod tally;
 mod toggles;
 pub(crate) mod touch;
 mod view;
+pub(crate) mod watcher_health;
 pub(crate) mod wrap;
 mod yank;
 
@@ -105,7 +106,7 @@ use agent_filetree::search::Found;
 use agent_filetree::theme::{
     GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
 };
-use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
+use agent_filetree::tree::{Fs, NodeId, Relisted, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -204,6 +205,7 @@ pub struct App {
     prompted: Option<Prompted>,
     references: references::References,
     git_need: GitNeed,
+    watcher_health: watcher_health::WatcherHealth,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
     /// What `App::project` returns.
@@ -388,6 +390,7 @@ impl App {
             prompted: None,
             references: references::References::default(),
             git_need: GitNeed::Read,
+            watcher_health: watcher_health::WatcherHealth::default(),
             repo: None,
             main_checkout: None,
             arrival: None,
@@ -913,9 +916,9 @@ impl App {
     }
 
     /// Lists again each folder holding a changed path — every shown folder after a rescan — and
-    /// redraws when a listing changed. A git signal, or a path or a listing that changed and that
-    /// git does not ignore, asks for a git read.
-    fn apply_changes(&mut self, changes: &Changes, fs: &impl Fs) -> Flow {
+    /// returns the most that changed in a listing. A git signal, or a path or a listing that
+    /// changed and that git does not ignore, asks for a git read.
+    fn apply_changes(&mut self, changes: &Changes, fs: &impl Fs) -> Relisted {
         let folders = if changes.rescan {
             self.tree.shown_folders()
         } else {
@@ -925,26 +928,31 @@ impl App {
 
         let paths = changes.paths.iter().map(PathBuf::as_path);
         let is_seen_by_git = |path| !self.tree.is_ignored(path);
-        if changes.git || paths.chain(relisted.iter().copied()).any(is_seen_by_git) {
+        let relisted_paths = relisted.iter().map(|&(folder, _)| folder);
+        if changes.git || paths.chain(relisted_paths).any(is_seen_by_git) {
             self.request_git();
         }
 
-        if relisted.is_empty() {
-            Flow::Continue
-        } else {
-            Flow::Redraw
-        }
+        relisted
+            .iter()
+            .map(|&(_, found)| found)
+            .max()
+            .unwrap_or(Relisted::Unchanged)
     }
 
-    /// Lists again each of `folders` whose listing shows and returns those that changed, keeping
-    /// the cursor on its node or, if that went, its nearest visible ancestor.
-    fn relist<'a>(&mut self, folders: &'a BTreeSet<PathBuf>, fs: &impl Fs) -> Vec<&'a Path> {
+    /// Lists again each of `folders` whose listing shows and returns those that changed, with what
+    /// did, keeping the cursor on its node or, if that went, its nearest visible ancestor.
+    fn relist<'a>(
+        &mut self,
+        folders: &'a BTreeSet<PathBuf>,
+        fs: &impl Fs,
+    ) -> Vec<(&'a Path, Relisted)> {
         let keep = self.cursor_node();
         let mut relisted = Vec::new();
         for folder in folders {
             match self.tree.relist(folder, fs) {
-                Ok(true) => relisted.push(folder.as_path()),
-                Ok(false) => {}
+                Ok(Relisted::Unchanged) => {}
+                Ok(found) => relisted.push((folder.as_path(), found)),
                 // A folder deleted with its parent's event still to come.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     tracing::debug!(path = %folder.display(), "a changed folder went");
@@ -1050,6 +1058,15 @@ pub enum Flow {
     Redraw,
     /// Leave the loop.
     Quit,
+}
+
+impl From<Relisted> for Flow {
+    fn from(found: Relisted) -> Self {
+        match found {
+            Relisted::Unchanged => Self::Continue,
+            Relisted::Details | Relisted::Entries => Self::Redraw,
+        }
+    }
 }
 
 /// A key press does what a waiting tap asks, clears the hover and the notice, and goes to
@@ -1217,7 +1234,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
-        AppEvent::Changed(changes) => app.apply_changes(&changes, fs),
+        AppEvent::Changed(changes) => app.hear_watcher(&changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
@@ -2371,16 +2388,16 @@ mod tests {
             .collect()
     }
 
-    fn add(fs: &mut MemFs, dir: &str, entry: agent_filetree::tree::DirEntry) {
+    pub(super) fn add(fs: &mut MemFs, dir: &str, entry: agent_filetree::tree::DirEntry) {
         fs.dirs.get_mut(Path::new(dir)).unwrap().push(entry);
     }
 
-    fn fixture_app(fs: &MemFs) -> App {
+    pub(super) fn fixture_app(fs: &MemFs) -> App {
         app_with_tree(Tree::new(Path::new(ROOT), SortOrder::default(), fs).unwrap())
     }
 
     /// The fixture app with `crates` expanded, and `crates`' absolute path.
-    fn crates_app(fs: &MemFs) -> (App, String) {
+    pub(super) fn crates_app(fs: &MemFs) -> (App, String) {
         let mut app = fixture_app(fs);
         app.expand(app.tree().find(Path::new("crates")).unwrap(), fs);
         (app, format!("{ROOT}/crates"))
