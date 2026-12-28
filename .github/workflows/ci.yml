@@ -29,6 +29,10 @@ jobs:
         with:
           # Only main saves: a PR's cache serves that PR alone and evicts main's.
           cache_save: ${{ github.event_name == 'push' }}
+      - name: Allow user namespaces
+        # The watch-limit test sets a limit of its own in one, and skips itself without.
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: mise run preflight
       - name: Fail if the formatter changed a file
         run: git diff --exit-code
