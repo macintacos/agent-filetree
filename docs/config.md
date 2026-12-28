@@ -44,6 +44,7 @@ default_app = ["gx"]
 quick_look = ["gq"]
 toggle_details = ["I"]
 toggle_dotfiles = ["H"]
+toggle_gitignored = ["zg"]
 go_to_agent = ["ga"]
 fold_close = ["zc"]
 fold_open = ["zo"]
@@ -97,6 +98,7 @@ ignore = [".git"]
 
 [activity]
 kinds = ["read", "write", "search", "shell", "git", "other"]
+gitignored = false
 
 [feed]
 shown = false

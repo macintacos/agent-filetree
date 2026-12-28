@@ -72,6 +72,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
+| `zg` | show or hide activity on gitignored files | `toggle_gitignored` |
 | `ga` | go to the agent's pane | `go_to_agent` |
 
 More: [Moving and folding](behaviour.md#moving-and-folding),

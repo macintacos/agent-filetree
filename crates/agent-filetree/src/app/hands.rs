@@ -225,7 +225,7 @@ impl App {
 
         let mut files: Vec<_> = file_touches(&touches, self.root())
             .filter(|(_, touch)| touches.destination(touch).is_none())
-            .filter(|(path, _)| !self.lacks_row(path))
+            .filter(|(path, _)| !touches.leaves_out(path) && !self.lacks_row(path))
             .collect();
         files.sort_by_key(|&(path, touch)| {
             (
@@ -266,7 +266,9 @@ impl App {
         }
         let touches = self.shown_touches()?;
         let (path, touch) = file_touches(&touches, self.root())
-            .filter(|(_, touch)| touch.is_running(epoch_millis(now)))
+            .filter(|(path, touch)| {
+                touch.is_running(epoch_millis(now)) && !touches.leaves_out(path)
+            })
             .max_by_key(|(path, touch)| (touch.at, Reverse(*path)))?;
 
         let row = self.row_standing_for(path)?;
@@ -502,12 +504,12 @@ pub(crate) mod tests {
     fn f_shows_the_agents_file_with_two_rows_around_it() {
         let mut app = app();
         app.set_viewport(5);
-        touch(&mut app, read_of("ignored.log", NOW_MS));
+        touch(&mut app, read_of("image.png", NOW_MS));
 
         press(&mut app, "f");
         advance(&mut app, 0);
 
-        assert_cursor(&app, "ignored.log");
+        assert_cursor(&app, "image.png");
         assert_eq!(app.cursor() - app.offset(), 2);
     }
 

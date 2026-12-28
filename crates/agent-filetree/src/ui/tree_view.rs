@@ -481,7 +481,8 @@ impl<'a> TreeView<'a> {
     fn touches_on(&self, subject: &Subject<'_>) -> impl Iterator<Item = &Touch> {
         self.touches
             .iter()
-            .flat_map(|touches| touches.on_row(self.tree, subject.row, &subject.path))
+            .flat_map(|touches| touches.on_row(subject.row, &subject.path))
+            .map(|(_, touch)| touch)
     }
 
     /// The colour a change of this turn gives the name.
@@ -1154,6 +1155,8 @@ mod tests {
                 long_file_lines: None,
                 touches: Some(ShownTouches {
                     root: Path::new(ROOT),
+                    tree: &self.tree,
+                    activity: &self.activity,
                     rows: &self.touches,
                     feed: &self.feed,
                     hidden_calls: HashSet::new(),
@@ -2555,7 +2558,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_ends_as_it_rests_once_its_light_is_out() {
+    fn a_row_ends_as_it_rests_once_it_is_cold() {
         for (kind, phase) in [
             (ActivityKind::Search, Phase::Succeeded),
             (ActivityKind::Read, Phase::Succeeded),
@@ -2568,9 +2571,36 @@ mod tests {
                 lit_after(&scene, ms).cells("LICENSE") == lit_after(&resting(), ms).cells("LICENSE")
             };
 
-            assert!(!is_at_rest(1_300), "{kind:?}");
-            assert!(is_at_rest(1_700), "{kind:?}");
+            assert!(!is_at_rest(7_000), "{kind:?}");
+            assert!(is_at_rest(8_600), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn the_files_of_the_last_calls_are_lit_together_in_their_resting_text() {
+        let mut records = Vec::new();
+        for (at, path) in ["LICENSE", "AGENTS.md", "Cargo.lock"]
+            .into_iter()
+            .enumerate()
+        {
+            let start = NOW_MS + 1_000 * u64::try_from(at).unwrap();
+            let read = |at, phase| call(path, path, at, phase, ActivityKind::Read);
+            records.extend([
+                read(start, Phase::Started),
+                read(start + 40, Phase::Succeeded),
+            ]);
+        }
+
+        let drawn = lit_after(&Scene::new().after(&records), 5_000);
+
+        let text = Color::Rgb(0xf8, 0xf8, 0xf2);
+        for path in ["LICENSE", "AGENTS.md", "Cargo.lock"] {
+            for cell in drawn.part(path, path) {
+                assert_ne!(cell.bg, Color::Reset, "{path}");
+                assert_eq!((cell.fg, cell.modifier), (text, Modifier::empty()));
+            }
+        }
+        assert_eq!(drawn.part("docs", "docs")[0].bg, Color::Reset);
     }
 
     #[test]

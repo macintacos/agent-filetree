@@ -255,7 +255,7 @@ impl App {
             .iter()
             .filter(|_| self.can_fade())
             .filter(|(_, touch)| touch.badge == Some(Badge::Deleted))
-            .filter(|(_, touch)| touches.is_lighting(touch))
+            .filter(|(path, touch)| touches.is_lighting(path, touch))
             .filter(|(path, touch)| {
                 self.cascades.start(&touch.call_id, path).motion != Motion::Strike
             })
@@ -265,7 +265,7 @@ impl App {
             .filter_map(|(call_id, path, at, motion)| {
                 let row = self.row_of(path)?;
                 let is_deleted = motion == Motion::Strike;
-                (self.rows[row].ghost == is_deleted).then(|| Starting {
+                (self.rows[row].is_ghost() == is_deleted).then(|| Starting {
                     call_id: call_id.clone(),
                     path: path.clone(),
                     row,
@@ -313,8 +313,8 @@ impl App {
             .rows_on_screen()
             .map(|row| (row, self.tree.path(row.id)))
             .filter(|(row, path)| {
-                let mut on_row = touches.on_row(&self.tree, row, path);
-                on_row.any(|touch| touch.call_id == call_id)
+                let mut on_row = touches.on_row(row, path);
+                on_row.any(|(_, touch)| touch.call_id == call_id)
             })
             .map(|(_, path)| path)
             .collect();
@@ -797,8 +797,6 @@ mod tests {
             ..test_fs::activity(&format!("call_{index}"), Kind::Read, Phase::Started)
         };
         touch(&mut app, read(0, NOW_MS - 600_000));
-        // Moving the cursor makes it the user's, so the tree does not scroll to the agent's file.
-        feed(&mut app, "j", &fs);
 
         hear(&mut app, read(25, NOW_MS));
         app.advance(at(0), &fs);

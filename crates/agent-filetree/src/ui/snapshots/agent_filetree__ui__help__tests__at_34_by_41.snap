@@ -3,11 +3,11 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/ find a key             20 more v"
+"/ find a key             21 more v"
 "                                  "
 "j k     down, up                  "
 "l h     open, back out            "
-"f       follow the agent          "
+"f       the agent's file          "
 "w b     files it changed          "
 "a       give to the agent         "
 "m       menu for this row         "

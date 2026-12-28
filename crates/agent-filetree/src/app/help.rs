@@ -72,7 +72,7 @@ const SHEET: &[Group] = &[
                 "open, back out",
                 &[("open", "open, peek, page"), ("close_node", "back out")],
             ),
-            One("go_to_agent_file", "follow the agent"),
+            One("go_to_agent_file", "the agent's file"),
             Many(
                 "files it changed",
                 &[
@@ -228,6 +228,7 @@ const SHEET: &[Group] = &[
             ),
             One("toggle_details", "size, lines, age"),
             One("toggle_dotfiles", "dotfiles"),
+            One("toggle_gitignored", "gitignored files"),
         ],
     },
     Group {

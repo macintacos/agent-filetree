@@ -384,6 +384,7 @@ pub(super) mod tests {
             };
             let reads = ActivitySection {
                 kinds: vec![Kind::Read],
+                ..ActivitySection::default()
             };
             let listing_reads = FeedFilter {
                 activity: &reads,
@@ -408,7 +409,10 @@ pub(super) mod tests {
         let feed = &app.store.shown().unwrap().feed;
 
         for (kind, count) in [(Kind::Write, 1), (Kind::Read, 0)] {
-            let section = ActivitySection { kinds: vec![kind] };
+            let section = ActivitySection {
+                kinds: vec![kind],
+                ..ActivitySection::default()
+            };
             let filter = FeedFilter {
                 hides_outside: true,
                 activity: &section,

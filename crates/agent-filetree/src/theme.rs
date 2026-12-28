@@ -1263,9 +1263,9 @@ pub fn stroke_step(rows: usize) -> Duration {
     step_down(rows, STROKE_STEP, STROKE_SPREAD)
 }
 
-/// The colour a call shimmers in: its badge's colour, and [`WORKING`] for a call that leaves
-/// none, such as a search, a shell command that only runs the files it names, or an edit that
-/// failed or was denied.
+/// The colour a call takes from its badge, and [`WORKING`] for a call that leaves none, such as
+/// a search, a shell command that only runs the files it names, or an edit that failed or was
+/// denied.
 #[must_use]
 pub fn call_color(badge: Option<Badge>) -> Color {
     badge.map_or(WORKING, badge_color)

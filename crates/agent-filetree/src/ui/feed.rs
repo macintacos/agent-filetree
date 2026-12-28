@@ -2050,7 +2050,10 @@ mod tests {
             ),
             (vec![read], vec![], false, None, "Only other kinds, hidden"),
         ] {
-            let section = ActivitySection { kinds };
+            let section = ActivitySection {
+                kinds,
+                ..ActivitySection::default()
+            };
 
             let terminal = draw_listing(
                 GlyphSet::Text,

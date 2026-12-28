@@ -50,6 +50,16 @@ const COOL: f32 = 0.3;
 /// How far a moved file's name has sunk into its new row while the file flies there.
 const PLACEHOLDER: f32 = 0.7;
 
+/// How long the ground under a name stays warm once its call ends, so that the files of an agent's
+/// last few calls are lit together.
+pub const AFTERGLOW: Duration = Duration::from_secs(8);
+
+/// How strongly that ground glows before it cools, next to the light itself.
+const WARM: f32 = 0.4;
+
+/// How long each frame shows while names only cool, too slowly for one to look like a step.
+pub const COOLING_FRAME: Duration = Duration::from_millis(250);
+
 /// The blank cells past a name that a light fades out over.
 pub const SPILL: u16 = 2;
 
@@ -73,7 +83,7 @@ pub enum Motion {
 /// The shimmer of one call on one row at one moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shimmer {
-    /// [`call_color`](super::call_color) of the badge the call leaves.
+    /// The colour of the badge the call leaves, else of its tool, else [`WORKING`](super::WORKING).
     pub colour: Color,
     /// How long since the call first touched the row.
     pub age: Duration,
@@ -121,11 +131,17 @@ impl Shimmer {
         Some(Self { age, ran, ..self })
     }
 
-    /// Whether it still changes an icon and name `width` cells wide.
+    /// Whether an icon and name `width` cells wide are still lit, or warm from the light.
     #[must_use]
     pub fn is_lit(&self, width: u16) -> bool {
+        self.is_moving(width) || self.age < self.ran + AFTERGLOW
+    }
+
+    /// Whether the light itself still changes an icon and name `width` cells wide.
+    #[must_use]
+    pub fn is_moving(&self, width: u16) -> bool {
         if let Some(crossing) = self.crossing_after() {
-            return crossing.is_lit(width);
+            return crossing.is_moving(width);
         }
 
         self.stroke_length().map_or_else(
@@ -178,6 +194,35 @@ impl Shimmer {
             glow: look.glow * envelope(cell, width),
             ..look
         }
+    }
+
+    /// How far the light has come to cell `cell` of an icon and name `width` cells wide, from 0 to
+    /// 1, where it stays.
+    #[must_use]
+    pub fn reached(&self, cell: u16, width: u16) -> f32 {
+        if self.crossing_after().is_some() {
+            return 1.0;
+        }
+
+        let since = self.since_start();
+        match self.motion {
+            Motion::Cross => self.arrived(cell, width),
+            Motion::Write => 1.0 - self.writing(cell, width).hidden,
+            Motion::Strike if self.striking(cell, width).is_unstruck => 0.0,
+            Motion::Land if since < 0.0 => 0.0,
+            Motion::Strike | Motion::Land => 1.0,
+            Motion::Press(_) => self.arrived(cell, width).max(smooth(since / PRESS)),
+        }
+    }
+
+    /// How strongly the ground of cell `cell` glows where the light has been: steadily while the
+    /// call runs, then less and less for [`AFTERGLOW`].
+    #[must_use]
+    pub fn warmth(&self, cell: u16, width: u16) -> f32 {
+        let since_end = self.age.saturating_sub(self.ran);
+        let left = 1.0 - since_end.div_duration_f32(AFTERGLOW).min(1.0);
+
+        WARM * left * self.reached(cell, width) * envelope(cell, width)
     }
 
     /// The crossing that a call still running once its stroke is over goes on with.
@@ -296,6 +341,16 @@ impl Shimmer {
         }
     }
 
+    /// How far a crossing light's first pass has come to `cell`, from 0 to 1.
+    fn arrived(&self, cell: u16, width: u16) -> f32 {
+        let age = self.age.as_secs_f32();
+        if age >= pass(width) {
+            return 1.0;
+        }
+
+        smooth((SPEED * age - REACH - f32::from(cell) - 0.5) / REACH + 1.0)
+    }
+
     fn crossing(&self, cell: u16, width: u16) -> Lighting {
         let (age, ran) = (self.age.as_secs_f32(), self.ran.as_secs_f32());
         let (pass, out_at) = (pass(width), self.out_at(width));
@@ -311,11 +366,6 @@ impl Shimmer {
         let moved = age.min(ran.max(pass)) + since_end - since_end * since_end / (2.0 * FADE);
         let middle = SPEED * (moved % pass) - REACH;
 
-        let arrived = if is_arriving {
-            smooth((middle - x) / REACH + 1.0)
-        } else {
-            1.0
-        };
         let settled = smooth((age - out_at) / SETTLE);
         let left = if age < out_at {
             1.0 - smooth(since_end / FADE)
@@ -324,7 +374,7 @@ impl Shimmer {
         };
 
         Lighting {
-            tint: arrived * (1.0 - settled),
+            tint: self.arrived(cell, width) * (1.0 - settled),
             glow: falloff(x - middle, REACH) * left,
             is_marked: left > 0.0 && (x - middle).abs() < 1.5 && is_letter(cell, width),
             ..Lighting::default()
@@ -777,7 +827,39 @@ mod tests {
     }
 
     #[test]
-    fn it_is_lit_for_as_long_as_it_changes_a_cell() {
+    fn a_name_stays_warm_behind_its_light_and_cools_once_its_call_ends() {
+        for (motion, ran) in [
+            (Motion::Cross, ms(40)),
+            (Motion::Cross, ms(4_000)),
+            (Motion::Write, ms(40)),
+            (Motion::Strike, ms(40)),
+            (Motion::Land, ms(40)),
+            (Motion::Press(0.5), ms(40)),
+        ] {
+            let warmth = |after| stroke(motion, ran + after, ran).warmth(4, 12);
+            let case = format!("{motion:?} for {ran:?}");
+
+            if motion != Motion::Land {
+                assert_eq!(stroke(motion, ms(0), ran).warmth(11, 12), 0.0, "{case}");
+            }
+            let cooling: Vec<f32> = (1..=8).map(|second| warmth(ms(second * 1_000))).collect();
+            assert!(cooling[0] > 0.2, "{case}: {cooling:?}");
+            assert!(
+                cooling.is_sorted_by(|one, next| one > next),
+                "{case}: {cooling:?}"
+            );
+            assert_eq!(warmth(AFTERGLOW), 0.0, "{case}");
+            assert!(stroke(motion, ran + ms(7_900), ran).is_lit(12), "{case}");
+            assert!(!stroke(motion, ran + AFTERGLOW, ran).is_lit(12), "{case}");
+        }
+        assert!(
+            shimmer(ms(60_000), LONG).warmth(4, 12) > 0.3,
+            "while it runs"
+        );
+    }
+
+    #[test]
+    fn it_moves_for_as_long_as_it_changes_a_cell() {
         for width in WIDTHS {
             for (motion, ran) in [
                 (Motion::Cross, 40),
@@ -794,7 +876,7 @@ mod tests {
                         .any(|cell| shimmer.look(cell, width) != Lighting::default());
 
                     assert_eq!(
-                        shimmer.is_lit(width),
+                        shimmer.is_moving(width),
                         changes,
                         "{motion:?} for {ran} ms on {width} cells at {age:?}"
                     );

@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn the_old_row_of_a_moved_file_is_struck_and_keeps_its_types_icon() {
         let mut app = moved(app(), &[["README.md", "crates/moved.md"]]);
-        let resting = drawn(&mut app, 5_000);
+        let resting = drawn(&mut app, 10_000);
         let is_struck = |cell: &&Cell| cell.modifier.contains(Modifier::CROSSED_OUT);
         let old = (0..24).find(|&y| is_struck(&&resting[(4, y)])).unwrap();
 

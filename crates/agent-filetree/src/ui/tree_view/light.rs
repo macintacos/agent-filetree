@@ -28,26 +28,39 @@ impl Lights<'_> {
         hue.filter(|_| !self.is_change_arriving)
     }
 
-    /// The newest call's touch, while its light is on the icon.
+    /// The newest call's touch, from when its light reaches the icon until the row is cold.
     pub(super) fn on_icon(&self) -> Option<&Touch> {
         let (shimmer, touch) = self.shimmers.last()?;
 
-        (shimmer.look(0, self.width).tint >= 0.5).then_some(*touch)
+        (shimmer.reached(0, self.width) >= 0.5).then_some(*touch)
     }
 
-    /// Each light's colour, and how far it has taken cell `cell`, the newest call's last.
+    /// Each light's colour, and how far it has taken cell `cell`, the newest call's last. The cell
+    /// is warm from the newest light that has reached it alone.
     fn looks(&self, cell: u16) -> Vec<(Color, Lighting)> {
-        self.shimmers
+        let mut uncovered = 1.0;
+        let mut looks: Vec<_> = self
+            .shimmers
             .iter()
-            .map(|(shimmer, _)| (shimmer.colour, shimmer.look(cell, self.width)))
-            .collect()
+            .rev()
+            .map(|(shimmer, _)| {
+                let look = shimmer.look(cell, self.width);
+                let glow = look.glow.max(uncovered * shimmer.warmth(cell, self.width));
+                uncovered *= 1.0 - shimmer.reached(cell, self.width);
+
+                (shimmer.colour, Lighting { glow, ..look })
+            })
+            .collect();
+        looks.reverse();
+
+        looks
     }
 }
 
 impl TreeView<'_> {
     /// What lights a row whose icon and name are `width` cells wide: every call on it, or inside it
-    /// while it is a closed folder, whose light is not out, less those denied, and those that moved
-    /// the file away.
+    /// while it is a closed folder, that leaves it lit or warm, less those denied, and those that
+    /// moved the file away.
     pub(super) fn lights(&self, subject: &Subject<'_>, width: u16) -> Lights<'_> {
         let mut shimmers: Vec<(Shimmer, &Touch)> = self
             .touches
@@ -55,12 +68,12 @@ impl TreeView<'_> {
             .filter(|_| self.shimmers)
             .flat_map(|touches| {
                 touches
-                    .on_row(self.tree, subject.row, &subject.path)
-                    .filter_map(|touch| {
+                    .on_row(subject.row, &subject.path)
+                    .filter_map(|(path, touch)| {
                         let shimmer = self.cascades.shimmer(touch, &subject.path, self.now)?;
-                        shimmer.is_lit(width).then_some((shimmer, touch))
+                        let is_lit = shimmer.is_lit(width) && touches.is_lighting(path, touch);
+                        is_lit.then_some((shimmer, touch))
                     })
-                    .filter(|(_, touch)| touches.is_lighting(touch))
             })
             .map(|(shimmer, touch)| {
                 let colour = self.light_colour(subject, touch);
@@ -127,7 +140,8 @@ impl TreeView<'_> {
 
         for cell in 0..lights.width + shimmer::SPILL {
             let x = icon_x.saturating_add(cell);
-            if x >= area.right() || (cell >= lights.width && buf[(x, area.y)].symbol() != " ") {
+            // The row's last cell keeps its own ground, which its rounded ends are drawn in.
+            if x + 1 >= area.right() || (cell >= lights.width && buf[(x, area.y)].symbol() != " ") {
                 break;
             }
             let looks = lights.looks(cell).into_iter();

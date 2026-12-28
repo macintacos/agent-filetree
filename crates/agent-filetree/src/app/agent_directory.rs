@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(app.next_wake(now), Some(5 * SECOND));
 
         mouse(&mut app, MouseEventKind::Moved, (21, 1), 11_000);
-        assert_eq!(app.next_wake(now + 8 * SECOND), Some(2 * SECOND));
+        assert_eq!(app.next_wake(now + 9 * SECOND), Some(SECOND));
     }
 
     #[test]

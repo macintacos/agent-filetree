@@ -754,7 +754,7 @@ impl App {
     /// `App::is_gliding` and `App::is_stroking`. Never off screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.is_shown()
-            && (self.any_lit(now)
+            && (self.any_moving(now)
                 || self.is_row_moving(now)
                 || self.is_menu_opening(now)
                 || self.is_arriving(now))
@@ -776,10 +776,11 @@ impl App {
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// the tree's due move to the agent's directory, a folder that waits to open, the end of a
-    /// resting pointer's hover, the end of a tap's wait for a second, a change in what the corner or
-    /// a running call's row says, or a page saying that it is loading; `None` while none waits,
-    /// and off screen, where all of them wait for the pane to show again or for an event.
+    /// the tree's due move to the agent's directory, a folder that waits to open, the next frame of
+    /// rows that cool, the end of a resting pointer's hover, the end of a tap's wait for a second, a
+    /// change in what the corner or a running call's row says, or a page saying that it is loading;
+    /// `None` while none waits, and off screen, where all of them wait for the pane to show again or
+    /// for an event.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         if !self.is_shown() {
             return None;
@@ -789,6 +790,7 @@ impl App {
             self.next_collapse(now),
             self.next_agent_move(now),
             self.next_reveal(now),
+            self.next_cooling(now),
             self.next_hover_end(now),
             self.next_tap_end(now),
             self.next_agent_change(now),
@@ -836,6 +838,7 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| toggles::perform(self, action))
             .or_else(|| hidden::perform(self, action))
+            .or_else(|| activity::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
@@ -942,19 +945,20 @@ impl App {
         let held = anchor.and_then(place_on_screen);
         let holds_cursor = anchor == cursor;
 
-        let deleted = self.store.shown().into_iter().flat_map(|family| {
-            family
-                .badges
-                .iter()
-                .filter(|(_, file)| {
-                    use agent_filetree_core::Badge;
-                    matches!(
-                        file.badge,
-                        Badge::Deleted | Badge::Committed | Badge::Pushed
-                    ) && self.sections.activity.shows_badge(file.badge)
-                })
-                .map(|(path, _)| path.as_path())
-        });
+        let deleted: Vec<&Path> = self
+            .store
+            .shown()
+            .into_iter()
+            .flat_map(|family| &family.badges)
+            .filter(|(path, file)| {
+                use agent_filetree_core::Badge;
+                matches!(
+                    file.badge,
+                    Badge::Deleted | Badge::Committed | Badge::Pushed
+                ) && self.sections.activity.shows_file(&self.tree, path, file)
+            })
+            .map(|(path, _)| path.as_path())
+            .collect();
         self.rows = self.tree.rows_with_ghosts(deleted);
         self.search.note_rows(&self.tree, &self.rows);
 
@@ -1081,6 +1085,8 @@ pub enum Notice {
     FollowAgent(bool),
     /// Dotfiles were shown (`true`) or hidden.
     Dotfiles(bool),
+    /// Whether the tree now shows activity on gitignored files.
+    Gitignored(bool),
     /// A key asked for a path the tree hides by its name.
     HiddenName,
     /// The shown family wrote its first file outside its project.
@@ -1246,6 +1252,7 @@ fn shows_in_tree(action: &Action) -> bool {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        activity::ACTIONS,
         marks::ACTIONS,
         &[&navigate::NAVIGATE_UP],
     ]
@@ -1292,6 +1299,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        activity::ACTIONS,
         look::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
@@ -2068,6 +2076,12 @@ mod tests {
             "v",
             "<Esc>",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "toggle_gitignored",
+            "",
+            "zg",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Gitignored(true)",
         ),
         (
             "toggle_auto_collapse",
