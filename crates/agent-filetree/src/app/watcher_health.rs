@@ -36,11 +36,12 @@ impl App {
     /// Applies what the watcher sent, and judges by it whether the watcher still reports changes.
     pub(super) fn hear_watcher(&mut self, changes: &Changes, fs: &impl Fs) -> Flow {
         let was_silent = self.is_watcher_silent();
+        let noted = self.note_on_disk(changes);
         let found = self.apply_changes(changes, fs);
         self.watcher_health = self.watcher_health.after(changes, found);
 
         if self.is_watcher_silent() == was_silent {
-            return found.into();
+            return noted.max(found.into());
         }
         if was_silent {
             tracing::info!("file events are back");

@@ -1,0 +1,349 @@
+//! Lighting the files that change on disk while the agent's command runs, since a script it runs
+//! can write files that its command line doesn't name.
+
+use std::collections::BTreeSet;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use agent_filetree::tool_paths::FOUND_LIMIT;
+use agent_filetree::tree::{EntryKind, Fs};
+use agent_filetree::watch::Changes;
+use agent_filetree_core::{FeedLine, Outcome, RUN_CAP};
+
+use super::shimmer::age_at;
+use super::{App, Flow, epoch_millis};
+
+/// How long after a call a change still counts as its own: the watcher tells of one a moment late.
+const LATE_FOR: Duration = Duration::from_secs(1);
+
+/// What changed on disk for the next frame to light.
+#[derive(Debug, Default)]
+pub(super) struct OnDisk {
+    changed: BTreeSet<PathBuf>,
+    last_frame: Option<SystemTime>,
+}
+
+impl App {
+    /// Keeps what the watcher saw change that a command may light in the next frame.
+    pub(super) fn note_on_disk(&mut self, changes: &Changes) -> Flow {
+        // An event has no time of its own. The last frame's is never later, so it misses no command,
+        // and one it wrongly takes for due costs a single frame, which moves it on.
+        let last_frame = self.on_disk.last_frame.unwrap_or(UNIX_EPOCH);
+        if self.command_at(last_frame).is_none() {
+            return Flow::Continue;
+        }
+
+        let kept: Vec<PathBuf> = changes
+            .paths
+            .iter()
+            .filter(|path| path.starts_with(self.root()) && !self.leaves_out(path))
+            .cloned()
+            .collect();
+        if kept.is_empty() {
+            return Flow::Continue;
+        }
+        self.on_disk.changed.extend(kept);
+
+        Flow::Redraw
+    }
+
+    /// Adds the files that changed since the last frame to the command that runs at `now` or has
+    /// just ended. A file that another call has just touched stays that call's.
+    pub(super) fn light_on_disk(&mut self, now: SystemTime, fs: &impl Fs) {
+        self.on_disk.last_frame = Some(now);
+        let changed = mem::take(&mut self.on_disk.changed);
+        let Some(command) = self.command_at(now) else {
+            return;
+        };
+
+        let call_id = command.call_id.clone();
+        let room = FOUND_LIMIT.saturating_sub(command.paths.len());
+        let news = changed
+            .into_iter()
+            .filter(|path| !self.is_a_calls(path, now))
+            .collect();
+        let files = files_among(&news, room, fs);
+        if files.is_empty() {
+            return;
+        }
+
+        self.store
+            .files_changed(&call_id, &files, epoch_millis(now));
+    }
+
+    /// The shown family's newest shell command, while it runs or a change of its own may still come.
+    fn command_at(&self, now: SystemTime) -> Option<&FeedLine> {
+        let mut newest_first = self.shown_family()?.feed.iter().rev();
+        let command = newest_first.find(|line| !line.commands.is_empty())?;
+        let is_due = if command.outcome == Outcome::InProgress {
+            age_at(command.started_at, now) < RUN_CAP
+        } else {
+            age_at(command.at, now) < LATE_FOR
+        };
+
+        is_due.then_some(command)
+    }
+
+    /// Whether a change to `path` at `now` is that of a call which has touched it.
+    fn is_a_calls(&self, path: &Path, now: SystemTime) -> bool {
+        self.shown_family().is_some_and(|family| {
+            let mut touches = family.touches.get(path).into_iter().flatten();
+            touches.any(|touch| age_at(touch.ended_at(), now) < LATE_FOR)
+        })
+    }
+}
+
+/// Those of `paths` at which `fs` holds a file. None when they are more than `room` or lie in more
+/// than [`FOUND_LIMIT`] folders, which is no edit but a checkout or a build.
+fn files_among(paths: &BTreeSet<PathBuf>, room: usize, fs: &impl Fs) -> Vec<PathBuf> {
+    let folders: BTreeSet<&Path> = paths.iter().filter_map(|path| path.parent()).collect();
+    if folders.len() > FOUND_LIMIT {
+        return Vec::new();
+    }
+
+    // One more than there is room for tells that there are too many, and lists no folder after it.
+    let files: Vec<PathBuf> = folders
+        .into_iter()
+        .filter_map(|folder| Some((folder, fs.read_dir(folder).ok()?)))
+        .flat_map(|(folder, entries)| {
+            entries
+                .into_iter()
+                .filter(|entry| entry.kind == EntryKind::File)
+                .map(|entry| folder.join(entry.name))
+        })
+        .filter(|file| paths.contains(file))
+        .take(room + 1)
+        .collect();
+
+    if files.len() > room {
+        Vec::new()
+    } else {
+        files
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::io;
+
+    use agent_filetree::follow::Followed;
+    use agent_filetree::tree::{DirEntry, GitStatus};
+    use agent_filetree_core::{Activity, Kind, Phase};
+
+    use super::*;
+    use crate::app::tests::app;
+    use crate::app::{AppEvent, flow_for_event};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
+
+    fn under_root(path: &str) -> PathBuf {
+        Path::new(ROOT).join(path)
+    }
+
+    /// A shell call's record at `NOW_MS`.
+    fn command(phase: Phase) -> Activity {
+        Activity {
+            commands: vec!["python3 write.py".into()],
+            at: NOW_MS,
+            ..test_fs::activity("command", Kind::Shell, phase)
+        }
+    }
+
+    /// The badge-less touches on `file` once `calls` came and a frame was drawn `after` `NOW_MS`,
+    /// then a change to the file; and whether the pane draws for the change. `docs` is gitignored
+    /// or not.
+    fn lit_by(
+        calls: Vec<Activity>,
+        file: &str,
+        after: Duration,
+        is_ignored: bool,
+    ) -> (usize, Flow) {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        if is_ignored {
+            let ignored = [(PathBuf::from("docs"), GitStatus::Ignored)];
+            app.tree.set_git_statuses(ignored.into());
+        }
+        for followed in [test_fs::shows("ses_a", ROOT), Followed::Activity(calls)] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+
+        app.advance(test_fs::now() + after, &fs);
+
+        let changes = Changes {
+            paths: [under_root(file)].into(),
+            ..Changes::default()
+        };
+        let flow = flow_for_event(&mut app, AppEvent::Changed(changes), &fs);
+        app.advance(test_fs::now() + after, &fs);
+
+        let touches = &app.store.shown().unwrap().touches;
+        let on_file = touches.get(&under_root(file)).into_iter().flatten();
+        let lit = on_file
+            .filter(|touch| touch.call_id == "command" && touch.badge.is_none())
+            .count();
+
+        (lit, flow)
+    }
+
+    #[test]
+    fn a_file_that_changes_while_a_command_runs_is_lit_as_the_commands() {
+        let edit = Activity {
+            paths: vec![under_root("docs/config.md")],
+            at: NOW_MS,
+            ..test_fs::activity("edit", Kind::Write, Phase::Succeeded)
+        };
+        let [running, ended] = [Phase::Started, Phase::Succeeded].map(command);
+        let soon = Duration::from_millis(300);
+        let later = Duration::from_secs(3);
+
+        for (case, calls, changed, after, is_ignored, expected) in [
+            (
+                "a running command's",
+                vec![running.clone()],
+                "docs/config.md",
+                later,
+                false,
+                (1, Flow::Redraw),
+            ),
+            (
+                "one that just ended",
+                vec![ended.clone()],
+                "docs/config.md",
+                soon,
+                false,
+                (1, Flow::Redraw),
+            ),
+            (
+                "long after it ended",
+                vec![ended],
+                "docs/config.md",
+                later,
+                false,
+                (0, Flow::Continue),
+            ),
+            (
+                "no command's",
+                vec![edit.clone()],
+                "docs/config.md",
+                soon,
+                false,
+                (0, Flow::Continue),
+            ),
+            (
+                "another call's edit",
+                vec![edit, running.clone()],
+                "docs/config.md",
+                soon,
+                false,
+                (0, Flow::Redraw),
+            ),
+            (
+                "gitignored",
+                vec![running.clone()],
+                "docs/config.md",
+                soon,
+                true,
+                (0, Flow::Continue),
+            ),
+            (
+                "outside the root",
+                vec![running.clone()],
+                "/elsewhere/notes.md",
+                soon,
+                false,
+                (0, Flow::Continue),
+            ),
+            (
+                "a folder",
+                vec![running.clone()],
+                "docs",
+                soon,
+                false,
+                (0, Flow::Redraw),
+            ),
+            (
+                "gone by now",
+                vec![running],
+                "docs/gone.md",
+                soon,
+                false,
+                (0, Flow::Redraw),
+            ),
+        ] {
+            assert_eq!(
+                lit_by(calls, changed, after, is_ignored),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    /// A disk that counts the folders it lists.
+    struct CountingFs {
+        disk: MemFs,
+        listed: Cell<usize>,
+    }
+
+    impl Fs for CountingFs {
+        fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+            self.listed.set(self.listed.get() + 1);
+            self.disk.read_dir(dir)
+        }
+
+        fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+            self.disk.canonicalize(path)
+        }
+
+        fn read_to_string(&self, path: &Path) -> io::Result<String> {
+            self.disk.read_to_string(path)
+        }
+    }
+
+    /// How many files a running command lights once `per_folder` files changed in each of `folders`
+    /// folders, and how many folders that lists.
+    fn lit_and_listed(folders: usize, per_folder: usize) -> (usize, usize) {
+        let mut disk = test_fs::fixture_fs();
+        let names: Vec<String> = (0..per_folder).map(|n| format!("{n}.txt")).collect();
+        let mut changes = Changes::default();
+        for folder in (0..folders).map(|n| under_root(&format!("made/{n}"))) {
+            changes
+                .paths
+                .extend(names.iter().map(|name| folder.join(name)));
+            let files = names.iter().map(|name| test_fs::file(name, 1, 1));
+            disk.dirs.insert(folder, files.collect());
+        }
+        let mut app = app();
+        let running = Followed::Activity(vec![command(Phase::Started)]);
+        for followed in [test_fs::shows("ses_a", ROOT), running] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &disk);
+        }
+        flow_for_event(&mut app, AppEvent::Changed(changes), &disk);
+
+        let fs = CountingFs {
+            disk,
+            listed: Cell::new(0),
+        };
+        app.light_on_disk(test_fs::now(), &fs);
+
+        (app.store.shown().unwrap().touches.len(), fs.listed.get())
+    }
+
+    #[test]
+    fn a_checkouts_worth_of_changed_files_lights_none_and_lists_few_folders() {
+        for (folders, per_folder, expected) in [
+            (100, 2, (200, 100)),
+            // Stops at the first file too many.
+            (150, 2, (0, 101)),
+            (200, 1, (200, 200)),
+            (201, 1, (0, 0)),
+        ] {
+            assert_eq!(
+                lit_and_listed(folders, per_folder),
+                expected,
+                "{per_folder} files in each of {folders} folders"
+            );
+        }
+    }
+}

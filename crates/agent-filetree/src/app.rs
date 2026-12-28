@@ -30,6 +30,7 @@ mod marks;
 mod menu;
 pub(crate) mod mouse;
 mod navigate;
+mod on_disk;
 mod outside;
 mod page;
 mod palette;
@@ -205,6 +206,8 @@ pub struct App {
     agent_directory: Option<agent_directory::AgentDirectory>,
     /// The shown session's newest prompt that named files, until the next `App::advance`.
     prompted: Option<Prompted>,
+    /// What changed on disk since the last `App::advance` that a command may light.
+    on_disk: on_disk::OnDisk,
     references: references::References,
     git_need: GitNeed,
     watcher_health: watcher_health::WatcherHealth,
@@ -422,6 +425,7 @@ impl App {
             session: None,
             agent_directory: None,
             prompted: None,
+            on_disk: on_disk::OnDisk::default(),
             references: references::References::default(),
             git_need: GitNeed::Read,
             watcher_health: watcher_health::WatcherHealth::default(),

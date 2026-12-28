@@ -268,6 +268,7 @@ impl App {
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         self.end_hover(now);
         self.reveal_prompted(now, fs);
+        self.light_on_disk(now, fs);
         self.follow_agent(now, fs);
         self.collapse_due(now);
         self.note_cascades(now);

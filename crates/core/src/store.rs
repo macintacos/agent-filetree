@@ -334,6 +334,17 @@ impl Store {
         }
     }
 
+    /// Adds `files`, seen to change at `at` while the shown family's call `call_id` ran or just
+    /// after it, to that call. Each gets a touch with no badge, since something else may have changed
+    /// it, which ends with the call, or at once when that has ended. A closed folder opens to show
+    /// each.
+    pub fn files_changed(&mut self, call_id: &str, files: &[PathBuf], at: u64) {
+        let shown = self.shown.as_ref();
+        if let Some(family) = shown.and_then(|root| self.families.get_mut(root)) {
+            family.files_changed(call_id, files, at);
+        }
+    }
+
     /// Ends the calls in progress in every family of `agent`, whose events may have been lost.
     /// Call it for a Gap from a dropped event stream; a Gap for a commit whose files could not
     /// be read lost no events, so it never comes here.
@@ -596,6 +607,29 @@ impl Family {
             if let Some(row) = self.touches.get_mut(path) {
                 drop_ended(row);
             }
+        }
+    }
+
+    /// See [`Store::files_changed`].
+    fn files_changed(&mut self, call_id: &str, files: &[PathBuf], at: u64) {
+        let mut newest_first = self.feed.iter_mut().rev();
+        let Some(line) = newest_first.find(|line| line.call_id == call_id) else {
+            return;
+        };
+
+        for file in files {
+            if line.paths.contains(file) {
+                continue;
+            }
+            line.paths.push(file.clone());
+
+            let row = self.touches.entry(file.clone()).or_default();
+            row.push(Touch {
+                reveals: true,
+                ended: (line.outcome != Outcome::InProgress).then_some(at),
+                ..Touch::started(at, call_id.to_owned())
+            });
+            drop_ended(row);
         }
     }
 
