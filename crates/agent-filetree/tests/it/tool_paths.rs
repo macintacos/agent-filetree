@@ -147,7 +147,6 @@ fn a_move_the_disk_cannot_settle_is_not_claimed() {
     assert_moves(&rows);
 }
 
-/// Checks that [`moves_of`] each command gives exactly the moves beside it.
 #[track_caller]
 fn assert_moves(rows: &[(&str, &[[&str; 2]])]) {
     for (command, expected) in rows {

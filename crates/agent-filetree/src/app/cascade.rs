@@ -35,7 +35,7 @@ pub(super) struct Start {
     /// How long after the call touched the row.
     delay: Duration,
     motion: Motion,
-    /// How long `motion` then waits for the rows above.
+    /// How long `motion` then waits: for the rows above, the file's flight, or the edit's size.
     waits: Duration,
 }
 

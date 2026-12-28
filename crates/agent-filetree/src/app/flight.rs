@@ -85,7 +85,6 @@ mod tests {
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
     use crate::ui::tests::{render_after, van_helsing_shades};
 
-    /// How wide the tree's rows are drawn.
     const WIDTH: u16 = 34;
 
     /// When the watcher says that the files moved, in ms after the fixture's now.

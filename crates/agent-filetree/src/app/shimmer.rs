@@ -115,7 +115,7 @@ fn longest_light() -> Duration {
     FOLLOW_FOR + theme::CASCADE_SPREAD + theme::shimmer::longest_light()
 }
 
-/// Whether `touch` still opens folders at `now`.
+/// Whether `touch` can still open folders and set its row in motion at `now`.
 pub(super) fn is_followed(touch: &Touch, now: SystemTime) -> bool {
     !due_in(touch.ended_at(), FOLLOW_FOR, now).is_zero()
 }

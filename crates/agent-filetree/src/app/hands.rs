@@ -295,7 +295,7 @@ impl App {
     }
 
     /// The start of the newest touch that had its turn with the cursor at `now`: every one but
-    /// those the cursor goes to once their rows come.
+    /// those the cursor goes to once their rows come, and those on a moved file's old row.
     fn newest_met(&self, now: SystemTime) -> Option<u64> {
         let next = self.hands.next;
         let touches = self.shown_touches()?;
