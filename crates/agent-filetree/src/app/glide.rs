@@ -79,7 +79,7 @@ impl Coast {
     }
 }
 
-/// The rows a view rests on, by node, because rows can come and go above them.
+/// The rows a view rests on, by key, because rows can come and go above them.
 #[derive(Debug, Clone, Copy)]
 struct Rest {
     top: RowKey,
@@ -324,7 +324,7 @@ mod tests {
     use crate::app::preview::tests::done;
     use crate::app::tests::{app_with_tree, feed};
     use crate::app::touch::tests::swipe;
-    use crate::app::{AppEvent, flow_for_event, flow_for_mouse};
+    use crate::app::{AppEvent, Cause, flow_for_event, flow_for_mouse};
     use crate::{test_fs, ui};
 
     const HEIGHT: usize = 10;
@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_fast_scroll_carries_on_as_the_rows_are_refreshed() {
-        let same_rows = |app: &mut App| app.refresh_rows(app.cursor_node());
+        let same_rows = |app: &mut App| app.refresh_rows(Cause::User(app.cursor_node()));
         let above = |app: &mut App| add_files(app, "f001");
         let below = |app: &mut App| add_files(app, "f039");
         for (case, refresh, rest) in [
@@ -577,7 +577,7 @@ mod tests {
         press(&mut app, "G");
         mouse(&mut app, MouseEventKind::Moved, 6);
 
-        app.refresh_rows(app.cursor_node());
+        app.refresh_rows(Cause::User(app.cursor_node()));
 
         app.glide(test_fs::now() + FRAME);
         app.glide(later());
@@ -818,16 +818,21 @@ mod tests {
     }
 
     #[test]
-    fn the_pointed_row_stays_on_its_line_as_files_come_above_it() {
-        let mut app = app();
-        press(&mut app, "5j");
-        settle(&mut app);
-        mouse(&mut app, MouseEventKind::Moved, 6);
+    fn the_cursor_stays_on_its_line_as_files_come_above_it_wherever_the_pointer_rests() {
+        for pointed in [0, 6] {
+            let mut app = app();
+            press(&mut app, "5j");
+            settle(&mut app);
+            mouse(&mut app, MouseEventKind::Moved, pointed);
 
-        add_files_after_the_second(&mut app);
+            add_files_after_the_second(&mut app);
 
-        let frames = frames(&mut app, GLIDES);
-        assert!(frames.iter().all(|&frame| frame == (6, 5)), "{frames:?}");
+            let frames = frames(&mut app, GLIDES);
+            assert!(
+                frames.iter().all(|&frame| frame == (6, 5)),
+                "{pointed}: {frames:?}"
+            );
+        }
     }
 
     #[test]

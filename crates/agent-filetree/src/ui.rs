@@ -273,7 +273,6 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 /// Draws the tree in `area`, with the shown family's badges and shimmer, and the open peek.
 fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
-    let badges = app.shown_badges();
     let cursor = app.drawn_cursor();
 
     frame.render_widget(
@@ -292,7 +291,8 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             searched: app.search().folder(),
             marks: app.marks(),
             repo: app.repo(),
-            badges: badges.as_deref(),
+            badges: family.map(|family| &family.badges),
+            activity: app.activity_section(),
             turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
             says_age: app.allows(ColumnChoice::Modified),
@@ -1225,12 +1225,12 @@ pub(crate) mod tests {
         for followed in [session(Some("ses_a")), touch] {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
         }
-        app.set_viewport(8);
+        press(&mut app, "f");
         app.advance(test_fs::now(), &fs);
 
-        let terminal = render(&mut app);
+        let terminal = render_sized(&mut app, 40, 24);
 
-        let rows: Vec<String> = (0..12).map(|y| row_text(&terminal, y)).collect();
+        let rows: Vec<String> = (0..24).map(|y| row_text(&terminal, y)).collect();
         let readme = rows.iter().find(|row| row.contains(". README.md"));
         assert!(readme.is_some_and(|row| row.contains(" 14s")), "{rows:?}");
     }

@@ -3,7 +3,7 @@
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::SortOrder;
 
-use super::{App, Flow};
+use super::{App, Cause, Flow};
 
 pub(super) const SORT_BY_NAME: Action = Action {
     name: "sort_by_name",
@@ -33,7 +33,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     };
 
     app.tree.set_sort(order);
-    app.refresh_rows(app.cursor_node());
+    app.refresh_rows(Cause::User(app.cursor_node()));
 
     Some(Flow::Redraw)
 }

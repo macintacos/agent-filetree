@@ -13,7 +13,7 @@ use crossterm::event::KeyEvent;
 use super::preview::PageAside;
 use super::prompt::{self, Edit, Prompt, Query};
 use super::step::Direction;
-use super::{App, Flow};
+use super::{App, Cause, Flow};
 
 pub(super) const SEARCH: Action = Action {
     name: "search",
@@ -158,7 +158,7 @@ pub(super) fn perform(
             let page = app.set_page_aside();
             app.clear_search();
             app.search.prompt.open();
-            app.search.start = app.row_path(app.cursor()).map(|cursor| Start {
+            app.search.start = app.row_or_folder_path(app.cursor()).map(|cursor| Start {
                 cursor,
                 top: app.tree_lines().row_from(app.offset()),
                 opened: Vec::new(),
@@ -343,7 +343,7 @@ impl App {
                     self.tree.collapse(id);
                 }
             }
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::User(self.cursor_node()));
         }
         if let Some(row) = self.row_of(&cursor) {
             let lines = self.tree_lines();

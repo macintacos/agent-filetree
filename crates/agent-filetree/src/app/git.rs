@@ -10,7 +10,7 @@ use agent_filetree::tree::Fs;
 use agent_filetree::watch::{common_dir, git_dir, project_of};
 use serde::Deserialize;
 
-use super::{App, Flow};
+use super::{App, Cause, Flow};
 
 /// `[branch_row]`: whether the header's hint names the branch's upstream.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -96,12 +96,11 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     }
 
     app.note_recounted(repo.as_ref());
-    let keep = app.cursor_node();
     // A repo may have appeared at or above the root, or gone away, since the project was found.
     app.note_project(fs);
     app.repo = repo;
     app.tree.set_git_statuses(statuses);
-    app.refresh_rows(keep);
+    app.refresh_rows(Cause::Agent);
 
     Flow::Redraw
 }

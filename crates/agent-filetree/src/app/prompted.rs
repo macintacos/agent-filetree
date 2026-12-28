@@ -6,15 +6,13 @@ use agent_filetree::tree::Fs;
 use agent_filetree_core::Prompted;
 
 use super::shimmer::age_at;
-use super::{App, Flow, Region};
+use super::{App, Cause, Flow, Region};
 
-/// How old a prompt may be and still move the cursor. Attaching to a Claude Code session reads
-/// every prompt it ever had.
+/// How old a prompt may be and still open folders. Attaching to a Claude Code session reads every
+/// prompt it ever had.
 const FRESH_FOR: Duration = Duration::from_secs(10);
 /// How long after their last input the user still counts as busy in the companion.
 const BUSY_FOR: Duration = Duration::from_secs(5);
-/// How long the cursor stays on the prompt's file before the agent can take it on.
-const HOLD_FOR: Duration = Duration::from_secs(5);
 
 impl App {
     /// Keeps the newest of `prompts` to session `root` for the next frame, when it shows.
@@ -28,9 +26,8 @@ impl App {
         Flow::Redraw
     }
 
-    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows, and
-    /// keeps it there for `HOLD_FOR`. Drops the prompt instead when it is stale or the user
-    /// is busy in the companion, because a late jump is worse than none.
+    /// Reveals the files the newest prompt named, leaving the cursor where it is. Drops the prompt
+    /// instead when it is stale or the user is busy in the companion.
     pub(super) fn reveal_prompted(&mut self, now: SystemTime, fs: &impl Fs) {
         let Some(prompted) = self.prompted.take() else {
             return;
@@ -41,25 +38,13 @@ impl App {
             return;
         }
 
-        let mut first_revealed = None;
         for path in &prompted.paths {
-            match self.tree.sift(path, fs) {
-                Ok(()) => {
-                    let shown = self.tree.find(path).filter(|_| self.tree.shows(path));
-                    first_revealed = first_revealed.or(shown);
-                }
-                Err(error) => {
-                    tracing::warn!(path = %path.display(), %error, "listing a folder failed");
-                }
+            if let Err(error) = self.tree.sift(path, fs) {
+                tracing::warn!(path = %path.display(), %error, "listing a folder failed");
             }
         }
 
-        // A path the tree can't show may still have opened folders above it.
-        self.refresh_rows(first_revealed.or(self.cursor_node()));
-        if first_revealed.is_some() {
-            self.show_folder();
-            self.hold_cursor(now + HOLD_FOR);
-        }
+        self.refresh_rows(Cause::Agent);
     }
 
     /// Whether a palette, the search prompt, the feed or a page has the keys. Unlike
@@ -79,12 +64,11 @@ mod tests {
     use std::time::Duration;
 
     use agent_filetree::follow::Followed;
-    use agent_filetree_core::{Activity, Kind, Phase, Prompted};
+    use agent_filetree_core::Prompted;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
     use crate::app::preview::tests::cursor_path;
-    use crate::app::shimmer::tests::{AUTO_COLLAPSE_ON, docs_opened_by_activity};
     use crate::app::tests::{app, feed as press, is_open};
     use crate::app::{AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
@@ -122,23 +106,12 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_reveals_its_file_and_puts_the_cursor_on_it() {
+    fn a_prompt_reveals_its_files_and_leaves_the_cursor() {
         let mut app = following();
-
-        let flow = prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
-        advance(&mut app);
-
-        assert_eq!(flow, Flow::Redraw);
-        assert_eq!(cursor_path(&app), under_root("docs/config.md"));
-    }
-
-    #[test]
-    fn the_first_of_two_files_gets_the_cursor() {
-        let mut app = following();
-        press(&mut app, "jzc", &test_fs::fixture_fs());
+        press(&mut app, "jzcgg", &test_fs::fixture_fs());
         assert!(!is_open(&app, "crates"));
 
-        prompt(
+        let flow = prompt(
             &mut app,
             "ses_a",
             NOW_MS,
@@ -150,8 +123,10 @@ mod tests {
         );
         advance(&mut app);
 
-        assert_eq!(cursor_path(&app), under_root("docs/config.md"));
+        assert_eq!(flow, Flow::Redraw);
+        assert!(is_open(&app, "docs"));
         assert!(is_open(&app, "crates"));
+        assert_eq!(cursor_path(&app), under_root(".git"));
     }
 
     #[test]
@@ -162,10 +137,11 @@ mod tests {
         };
         let older = Prompted {
             at: NOW_MS - 1,
-            paths: vec![under_root("README.md")],
+            paths: vec![under_root("crates/Cargo.toml")],
         };
         for prompts in [[newest.clone(), older.clone()], [older, newest]] {
             let mut app = following();
+            press(&mut app, "jzc", &test_fs::fixture_fs());
 
             let batch = Followed::Prompts {
                 root: "ses_a".into(),
@@ -174,7 +150,8 @@ mod tests {
             flow_for_event(&mut app, AppEvent::Followed(batch), &test_fs::fixture_fs());
             advance(&mut app);
 
-            assert_eq!(cursor_path(&app), under_root("docs/config.md"));
+            assert!(is_open(&app, "docs"));
+            assert!(!is_open(&app, "crates"));
         }
     }
 
@@ -185,10 +162,10 @@ mod tests {
         prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
         advance(&mut app);
 
-        press(&mut app, "gg", &fs);
+        press(&mut app, "zM", &fs);
         app.advance(test_fs::now() + 6 * SECOND, &fs);
 
-        assert_eq!(cursor_path(&app), under_root(".git"));
+        assert!(!is_open(&app, "docs"));
     }
 
     #[test]
@@ -217,11 +194,7 @@ mod tests {
     fn a_hidden_file_is_passed_over_in_silence() {
         let hidden = under_root("docs/config.md");
         let visible = under_root("crates/Cargo.toml");
-        let start = under_root("crates");
-        for (paths, cursor) in [
-            (vec![hidden.clone()], &start),
-            (vec![hidden, visible.clone()], &visible),
-        ] {
+        for (paths, opens) in [(vec![hidden.clone()], false), (vec![hidden, visible], true)] {
             let mut app = following();
             press(&mut app, "jzc", &test_fs::fixture_fs());
             let mut filter = app.tree.name_filter().clone();
@@ -231,7 +204,7 @@ mod tests {
             prompt(&mut app, "ses_a", NOW_MS, &paths);
             advance(&mut app);
 
-            assert_eq!(cursor_path(&app), *cursor);
+            assert_eq!(is_open(&app, "crates"), opens);
             assert!(!is_open(&app, "docs"));
             assert_eq!(app.notice(), None);
         }
@@ -284,51 +257,5 @@ mod tests {
 
             assert!(!is_open(&app, "docs"), "{case}");
         }
-    }
-
-    #[test]
-    fn a_kept_peek_goes_to_the_file() {
-        let mut app = following();
-        press(&mut app, "P", &test_fs::fixture_fs());
-
-        prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
-        advance(&mut app);
-        app.take_preview_request();
-
-        assert_eq!(
-            app.preview_path(),
-            Some(under_root("docs/config.md").as_path())
-        );
-    }
-
-    #[test]
-    fn an_agents_touch_in_the_same_frame_leaves_the_cursor_on_the_file() {
-        let mut app = following();
-        app.set_viewport(3);
-        let touch = Activity {
-            paths: vec![under_root("modified.rs")],
-            at: NOW_MS,
-            ..test_fs::activity("call_1", Kind::Read, Phase::Succeeded)
-        };
-        let touched = AppEvent::Followed(Followed::Activity(vec![touch]));
-        flow_for_event(&mut app, touched, &test_fs::fixture_fs());
-
-        prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
-        advance(&mut app);
-
-        assert_eq!(cursor_path(&app), under_root("docs/config.md"));
-    }
-
-    #[test]
-    fn a_folder_activity_opened_stays_open_around_the_file() {
-        let fs = test_fs::fixture_fs();
-        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
-
-        prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
-        advance(&mut app);
-        app.advance(test_fs::now() + 60 * SECOND, &fs);
-
-        assert!(is_open(&app, "docs"));
-        assert_eq!(cursor_path(&app), under_root("docs/config.md"));
     }
 }

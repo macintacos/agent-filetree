@@ -80,7 +80,7 @@ mod tests {
     use super::*;
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::shimmer::tests::touch;
-    use crate::app::tests::{app, app_with_config, relative_cursor_path};
+    use crate::app::tests::{app, app_with_config};
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
     use crate::ui::tests::{render_after, van_helsing_shades};
 
@@ -227,13 +227,6 @@ mod tests {
         let (_, new) = lines_with(&resting, "moved.md");
         let green = Color::Rgb(0x8a, 0xff, 0x80);
         assert_eq!(name_cells(&resting, new[0], "moved.md")[0].fg, green);
-    }
-
-    #[test]
-    fn the_cursor_goes_along_with_a_moved_file() {
-        let app = moved(app(), &[["README.md", "crates/moved.md"]]);
-
-        assert_eq!(relative_cursor_path(&app), Path::new("crates/moved.md"));
     }
 
     #[test]

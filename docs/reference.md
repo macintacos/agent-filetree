@@ -56,7 +56,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `l` | expand, or peek, then page, then window | `open` |
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
-| `f` | follow the agent | `go_to_agent_file` |
+| `f` | go to the agent's file | `go_to_agent_file` |
 | `w` | next file the agent changed | `next_changed` |
 | `b` | previous file the agent changed | `prev_changed` |
 | `]c` | next change, then the next changed file | `next_change` |

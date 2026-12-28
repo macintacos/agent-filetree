@@ -8,7 +8,7 @@ use agent_filetree::tree::Fs;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Activity, Kind, Phase};
 
-use super::{App, Flow, Focused};
+use super::{App, Cause, Flow, Focused};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
 /// store and relists the folders it rescans, ends calls whose events may be lost, ends calls a
@@ -38,7 +38,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
 
             // A folded call can add a badge or a ghost row without changing a listing.
             if app.relist(&folders, fs).is_empty() {
-                app.refresh_rows(app.cursor_node());
+                app.refresh_rows(Cause::Agent);
             }
             Flow::Redraw
         }
@@ -121,7 +121,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
     // newest line.
     if app.store.shown_root() != Some(session.root.as_str()) {
         app.show_newest_activity();
-        app.start_with_agent();
+        app.hand_back();
     }
 
     // A repeated Focus leaves the tree where the agent took it.
@@ -132,7 +132,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
     app.store.show(&session.root);
     app.follow_project(&session.root, &target.directory, fs);
     // Ghost rows belong to the shown family.
-    app.refresh_rows(app.cursor_node());
+    app.refresh_rows(Cause::Agent);
 }
 
 #[cfg(test)]
@@ -140,6 +140,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::follow::SessionIds;
+    use agent_filetree::tree::Row;
     use agent_filetree_core::{Agent, Gap, Outcome};
 
     use super::*;
@@ -324,7 +325,7 @@ mod tests {
     fn has_ghost(app: &App, path: &Path) -> bool {
         app.rows()
             .iter()
-            .any(|row| row.ghost && app.tree().path(row.id) == path)
+            .any(|row| row.is_ghost() && app.tree().path(row.id) == path)
     }
 
     fn delete_gone(app: &mut App) {
@@ -373,7 +374,7 @@ mod tests {
         delete_gone(&mut app);
 
         follow(&mut app, target(PathBuf::from(ROOT), Some("ses_b")));
-        assert!(!app.rows().iter().any(|row| row.ghost));
+        assert!(!app.rows().iter().any(Row::is_ghost));
 
         follow(&mut app, target(PathBuf::from(ROOT), Some("ses_a")));
         assert!(has_ghost(&app, &gone));

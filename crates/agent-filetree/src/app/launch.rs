@@ -71,7 +71,7 @@ impl App {
     /// Asks Rex for an editor on the node under the cursor, started in the tree's root so the
     /// editor finds the project.
     fn edit(&mut self) {
-        let Some(path) = self.row_path(self.cursor()) else {
+        let Some(path) = self.row_or_folder_path(self.cursor()) else {
             return;
         };
         let editor = &self.sections.editor.command;

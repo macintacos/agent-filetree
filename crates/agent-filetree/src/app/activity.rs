@@ -51,6 +51,16 @@ impl ActivitySection {
             Badge::Committed | Badge::Pushed => self.lists(Kind::Write) || self.lists(Kind::Git),
         }
     }
+
+    /// Whether `path` is gitignored in `tree` while activity on such files is hidden.
+    fn leaves_out(&self, tree: &Tree, path: &Path) -> bool {
+        !self.gitignored && tree.is_ignored(path)
+    }
+
+    /// Whether `tree` shows the badge of `file`, at `path`.
+    pub(crate) fn shows_file(&self, tree: &Tree, path: &Path, file: &FileBadge) -> bool {
+        self.shows_badge(file.badge) && !self.leaves_out(tree, path)
+    }
 }
 
 /// The shown family's touches, less those of the calls `[activity] kinds` hides.
@@ -96,6 +106,15 @@ impl ShownTouches<'_> {
             .into_iter()
             .flatten()
             .filter(|touch| self.shows(touch))
+    }
+
+    /// Whether the sifted folder `id`, at `folder`, leaves out what holds `touched`.
+    fn is_left_out(&self, id: NodeId, folder: &Path, touched: &Path) -> bool {
+        touched
+            .strip_prefix(folder)
+            .ok()
+            .and_then(|below| below.components().next())
+            .is_some_and(|name| self.tree.leaves_out(id, name.as_os_str()))
     }
 
     /// The touches shown on `folder` and on every path below it.

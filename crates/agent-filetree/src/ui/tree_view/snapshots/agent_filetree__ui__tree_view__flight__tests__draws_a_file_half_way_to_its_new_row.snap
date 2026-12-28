@@ -4,9 +4,9 @@ expression: terminal.backend()
 ---
 "agent-filetree                    "
 "                                  "
-"+ .git                            "
+"+ .git                          5m"
 "- crates                          "
-" - core                         2h"
+" - core                           "
 "  * CLAUDE.md                     "
 "  . lib.rs                        "
 " . Cargo.toml                     "

@@ -36,7 +36,7 @@ impl FeedFilter<'_> {
     pub fn shown_lines(
         self,
         feed: &VecDeque<FeedLine>,
-    ) -> impl Iterator<Item = (usize, &FeedLine)> {
+    ) -> impl DoubleEndedIterator<Item = (usize, &FeedLine)> {
         feed.iter()
             .enumerate()
             .filter(move |(_, line)| self.shows(line))

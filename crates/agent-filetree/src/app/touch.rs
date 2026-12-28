@@ -300,7 +300,7 @@ impl App {
             self.view.move_to(self.cursor(), self.tree_lines());
         }
         self.touch.waiting =
-            (self.row_path(self.cursor())).map(|path| WaitingTap { on, path, at: now });
+            (self.row_or_folder_path(self.cursor())).map(|path| WaitingTap { on, path, at: now });
 
         Flow::Redraw
     }
@@ -315,11 +315,13 @@ impl App {
 
     /// Does what a tap asks once no second can follow it.
     pub fn finish_tap(&mut self, now: SystemTime, fs: &impl Fs) -> Flow {
-        if self.next_tap_end(now) == Some(Duration::ZERO) {
-            self.act_on_tap(fs)
-        } else {
-            Flow::Continue
+        if self.next_tap_end(now) != Some(Duration::ZERO) {
+            return Flow::Continue;
         }
+        let flow = self.act_on_tap(fs);
+        self.note_selection();
+
+        flow
     }
 
     /// Does what the waiting tap asks, unless its row is no longer the cursor's.
@@ -327,7 +329,7 @@ impl App {
         let Some(tap) = self.touch.waiting.take() else {
             return Flow::Continue;
         };
-        if self.row_path(self.cursor()).as_ref() != Some(&tap.path) {
+        if self.row_or_folder_path(self.cursor()).as_ref() != Some(&tap.path) {
             return Flow::Redraw;
         }
 

@@ -27,7 +27,7 @@ use super::peek::{self, Calls, Peek, PeekBody};
 use super::row_lines::{Block, RowLines};
 use super::step::Direction;
 use super::view::View;
-use super::{App, DiffBody, Flow};
+use super::{App, Cause, DiffBody, Flow};
 use crate::ui::shown_paths;
 
 pub(super) const TOGGLE_PREVIEW: Action = Action {
@@ -617,11 +617,11 @@ impl App {
         let revealed = self.tree.reveal(path, fs);
         if !matches!(revealed, Ok(Some(_))) {
             // A path the tree can't show may still have opened folders above it.
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::User(self.cursor_node()));
             return revealed.map(|_| false);
         }
 
-        self.refresh_rows(self.tree.find(path));
+        self.refresh_rows(Cause::User(self.tree.find(path)));
         self.show_folder();
         self.show_on_page(path.to_path_buf(), Some(line));
 
@@ -1150,7 +1150,7 @@ impl App {
     /// pager is named only while nothing else shows.
     pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
         let older = self
-            .follows_agent_with_peek()
+            .follows_new_changes_with_peek()
             .then(|| self.preview.patch().cloned())
             .flatten();
         let inspect_applied = self.inspect.diff.apply(done.clone());
@@ -1184,7 +1184,7 @@ impl App {
             && let PickedBy::Status(status) = self.preview.picked_by
             && let Some(path) = self.preview_path()
             && let Some(row) = self.row_of(path).map(|row| self.rows[row])
-            && !row.ghost
+            && !row.is_ghost()
             && self.tree.node(row.id).kind() != &Kind::Dir
         {
             self.show_node(row.id, Some(PreviewKind::File));
@@ -1207,9 +1207,10 @@ impl App {
         self.lay_out_peek();
     }
 
-    /// Whether the kept peek goes where the agent goes.
-    fn follows_agent_with_peek(&self) -> bool {
-        self.preview.keeps_peek && !self.is_cursor_users()
+    /// Whether the kept peek goes to each new change in its file, which it does while the tree is
+    /// the agent's.
+    fn follows_new_changes_with_peek(&self) -> bool {
+        self.preview.keeps_peek && !self.is_tree_users()
     }
 
     /// Takes in a newer diff, going to the first change that `older` lacks, when given, and else
@@ -2107,7 +2108,7 @@ pub(super) mod tests {
         app.tree
             .reveal(Path::new(path), &test_fs::fixture_fs())
             .unwrap();
-        app.refresh_rows(app.tree.find(Path::new(path)));
+        app.refresh_rows(Cause::User(app.tree.find(Path::new(path))));
         assert!(cursor_path(app).ends_with(path));
         app.tree.set_git_statuses(
             statuses
@@ -2261,11 +2262,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_kept_peek_goes_to_each_edit_only_while_the_cursor_is_the_agents() {
+    fn a_kept_peek_goes_to_each_edit_until_the_user_takes_the_tree() {
         for (takes_cursor, change) in [(false, 2), (true, 1)] {
             let mut app = on_first_file("P");
-            app.hand_back();
             touch(&mut app, ended_edit_of("README.md", NOW_MS));
+            press(&mut app, "f");
             app.advance(test_fs::now(), &test_fs::fixture_fs());
             answer(&mut app, diff_of(&["one", "two"]));
             if takes_cursor {
