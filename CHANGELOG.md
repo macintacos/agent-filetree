@@ -18,6 +18,7 @@ The next release shows more of the files that the agent's commands touch, and wh
 - Marks the files that `git rm` deletes, as it does those of `rm`.
 - Lights the files that `cp` copies from as read.
 - Adds `zg`, which shows or hides the agent's activity on files that git ignores. It starts hidden. To start with it shown, set `gitignored = true` under `[activity]`.
+- Shows which version is running at the top of the keys that `?` lists: `0.1.0` for a release, or `0.1.0-4f2a91c` for a build from another commit. Click it, or press `k` and then Enter, to open that commit on GitHub. In Rex, the page opens on the device you are using.
 
 ### Changed
 
@@ -27,6 +28,7 @@ The next release shows more of the files that the agent's commands touch, and wh
 - Leaves files that git ignores dark: the agent's activity on them opens no folder, lights no row and leaves no badge, unless you turn it on with `zg`. A build no longer fills the tree.
 - Shows a file you name with `@` in a prompt without moving the cursor to it.
 - Names a command in the bottom right corner as soon as it starts, not after two seconds, and names a running MCP tool too. The time still shows from two seconds.
+- Prints the commit with `agent-filetree --version` too: the same version, then a link to its commit on GitHub. A script that needs only the version can use `agent-filetree -V`.
 
 ## 0.1.0
 

@@ -230,7 +230,8 @@ is user-visible and none of the pages that describe it changed, and names those 
 `USER_VISIBLE` table is the source of truth, and a path is reported under the first entry
 it matches. It gates:
 
-- CLI flags: `crates/agent-filetree/src/cli.rs`. Described in `docs/reference.md`
+- CLI flags and the version: `crates/agent-filetree/src/cli.rs`,
+  `crates/agent-filetree/src/version.rs`. Described in `docs/reference.md`
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,
   `crates/agent-filetree/src/launch.rs`, `crates/agent-filetree/src/preview.rs`,
   `crates/agent-filetree/src/tree/filter.rs`. Described in `docs/config.md`

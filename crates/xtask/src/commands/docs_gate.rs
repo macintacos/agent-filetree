@@ -33,8 +33,11 @@ pub struct Surface {
 /// docs/agents/documentation-rules.md § The docs gate and AGENTS.md § The docs gate.
 pub const USER_VISIBLE: &[Surface] = &[
     Surface {
-        name: "CLI flags",
-        globs: &["crates/agent-filetree/src/cli.rs"],
+        name: "CLI flags and the version",
+        globs: &[
+            "crates/agent-filetree/src/cli.rs",
+            "crates/agent-filetree/src/version.rs",
+        ],
         docs: &[REFERENCE],
     },
     Surface {

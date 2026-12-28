@@ -4,8 +4,8 @@
 //! the launches that open a node outside it, the pastes that put paths into the agent's prompt,
 //! the files a prompt or a reply names, the lookup that finds which paths a tool call names, the
 //! recent folders the jump picker offers, the git status and diffs it reads, the Claude Code hook
-//! that records tool calls and the files prompts and replies name, and the `setup` command that
-//! registers the plugins.
+//! that records tool calls and the files prompts and replies name, the `setup` command that
+//! registers the plugins, and the version it was built as.
 
 use std::ffi::OsString;
 use std::fs;
@@ -41,6 +41,7 @@ pub mod terminal_colours;
 pub mod theme;
 pub mod tool_paths;
 pub mod tree;
+pub mod version;
 pub mod watch;
 mod worker;
 

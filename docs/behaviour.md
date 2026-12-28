@@ -1035,6 +1035,16 @@ key action in groups, the ones you need most first. Keys that belong together sh
 such as `j k` for down and up. The sheet writes `<C-d>` as `^d`, `<Space>` as `space` and
 `<CR>` as `↵`.
 
+The top row is the version of the companion that is running: `0.1.0` when it was built
+from that release's own commit, or `0.1.0-4f2a91c` when it was built from another, which
+ends with the start of the commit's id. Click the row, or press `k` and then `<CR>`, to
+open the commit on GitHub. In Rex the page opens on the device you are using. A commit you
+haven't pushed has no page. The row is grey, and opens nothing, when the build couldn't
+tell its commit, as when it was built from a copy of the source without git's data.
+
+After an upgrade, a companion that was already open still runs the version it started
+with. `agent-filetree --version` prints the version that is installed.
+
 Press a key on the sheet to close it and do what the key does, count included. A few keys
 work on the sheet itself:
 

@@ -1,10 +1,13 @@
 //! The keys sheet `?` opens: every key action, grouped and paired as `SHEET` words them. Pressing
 //! a key on it runs it, and `/` filters it to one action a row. Also the `[footer]` section, which
-//! says whether the footer hints its key.
+//! says whether the footer hints its key. The companion's version tops the sheet, and opens its
+//! commit's page.
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
+use agent_filetree::launch::Launch;
 use agent_filetree::tree::Fs;
+use agent_filetree::version::Version;
 use crossterm::event::{KeyCode, KeyEvent};
 use serde::Deserialize;
 
@@ -264,7 +267,7 @@ const SHEET: &[Group] = &[
 /// lines that match it.
 #[derive(Debug)]
 pub struct Help {
-    /// Every row in its group, with each action's first key.
+    /// The version, then every row in its group, with each action's first key.
     grouped: Vec<SheetLine>,
     /// Every action on its own row with all of its keys, and the text the filter searches.
     alone: Vec<(SheetLine, String)>,
@@ -281,6 +284,7 @@ pub struct Help {
 pub enum SheetLine {
     Blank,
     Heading(&'static str),
+    Version(Version),
     Keys(SheetRow),
 }
 
@@ -302,15 +306,20 @@ pub struct SheetKey {
 }
 
 impl Help {
-    /// The unfiltered sheet for `keymap`, where `<CR>` reads as `enter`.
-    pub(super) fn new(keymap: &Keymap, enter: &str) -> Self {
+    /// The unfiltered sheet for `version` and `keymap`, where `<CR>` reads as `enter`.
+    pub(super) fn new(keymap: &Keymap, enter: &str, version: Version) -> Self {
+        let grouped = grouped(keymap, enter, version);
+        let mut view = View::new();
+        // Until the first draw says how many lines fit, all do, so the version stays in view.
+        view.set_height(grouped.len(), grouped.len());
+
         let mut help = Self {
-            grouped: grouped(keymap, enter),
+            grouped,
             alone: alone(keymap, enter),
             filter: Prompt::default(),
             lines: Vec::new(),
             stops: Vec::new(),
-            view: View::new(),
+            view,
         };
         help.apply_filter();
 
@@ -334,11 +343,11 @@ impl Help {
         self.view.offset()
     }
 
-    /// The row on the line at `index`, unless that is a heading or a blank.
+    /// The row on the line at `index`, unless that is no action's.
     pub fn row(&self, index: usize) -> Option<&SheetRow> {
         match self.lines.get(index)? {
             SheetLine::Keys(row) => Some(row),
-            SheetLine::Blank | SheetLine::Heading(_) => None,
+            SheetLine::Blank | SheetLine::Heading(_) | SheetLine::Version(_) => None,
         }
     }
 
@@ -346,7 +355,7 @@ impl Help {
         List::new(&mut self.view, Lines::At(&self.stops, self.lines.len()))
     }
 
-    /// Lists what the filter admits, with the cursor on the first row.
+    /// Lists what the filter admits, with the cursor on the first action's row.
     fn apply_filter(&mut self) {
         self.lines = match self.filter.query() {
             Query::Empty => self.grouped.clone(),
@@ -357,10 +366,19 @@ impl Help {
                 .map(|(line, _)| line.clone())
                 .collect(),
         };
+        let is_stop = |line| matches!(line, &SheetLine::Version(_) | &SheetLine::Keys(_));
         self.stops = (0..self.lines.len())
-            .filter(|&index| self.row(index).is_some())
+            .filter(|&index| is_stop(&self.lines[index]))
             .collect();
+
+        let first_action = self
+            .stops
+            .iter()
+            .position(|&index| self.row(index).is_some())
+            .unwrap_or(0);
+        // By way of the top, to scroll the version into view.
         self.list().move_to_first();
+        self.list().move_to_stop(first_action);
     }
 }
 
@@ -378,13 +396,12 @@ fn keys_of(keymap: &Keymap, name: &str, enter: &str) -> Option<(&'static Action,
     Some((action, keys))
 }
 
-/// `SHEET` as it draws unfiltered: a blank line and a heading before each named group.
-fn grouped(keymap: &Keymap, enter: &str) -> Vec<SheetLine> {
-    let mut lines = Vec::new();
+/// The sheet unfiltered: `version`, then `SHEET` with a blank line before each group and a heading
+/// on each named one.
+fn grouped(keymap: &Keymap, enter: &str, version: Version) -> Vec<SheetLine> {
+    let mut lines = vec![SheetLine::Version(version)];
     for group in SHEET {
-        if !lines.is_empty() {
-            lines.push(SheetLine::Blank);
-        }
+        lines.push(SheetLine::Blank);
         if !group.name.is_empty() {
             lines.push(SheetLine::Heading(group.name));
         }
@@ -497,11 +514,29 @@ fn type_in_list(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 }
 
 impl App {
-    /// Runs the first action of the sheet's row at `index`.
+    /// Runs the first action of the sheet's row at `index`, or opens the version's commit there.
     pub(super) fn run_sheet_row(&mut self, index: usize, fs: &impl Fs) -> Flow {
-        let row = self.help.as_ref().and_then(|help| help.row(index));
-        let action = row.map(|row| row.action);
-        action.map_or(Flow::Continue, |action| self.run_from_sheet(action, fs))
+        let line = self.help.as_ref().and_then(|help| help.lines.get(index));
+        match line {
+            Some(&SheetLine::Version(version)) => self.open_commit(version),
+            Some(SheetLine::Keys(row)) => {
+                let action = row.action;
+                self.run_from_sheet(action, fs)
+            }
+            Some(SheetLine::Blank | SheetLine::Heading(_)) | None => Flow::Continue,
+        }
+    }
+
+    /// Closes the sheet and asks for `version`'s commit in a browser, unless the build couldn't tell
+    /// which it is.
+    fn open_commit(&mut self, version: Version) -> Flow {
+        let Some(url) = version.commit_url() else {
+            return Flow::Continue;
+        };
+        self.help = None;
+        self.launch = Some(Launch::Link { url });
+
+        Flow::Redraw
     }
 
     /// Closes the sheet and does what `action`'s key does.
@@ -556,6 +591,15 @@ impl App {
         }
     }
 
+    /// Whether `<CR>` and a click do something on `line` of the sheet now.
+    pub fn can_run_line(&self, line: &SheetLine) -> bool {
+        match line {
+            SheetLine::Version(version) => version.commit.is_some(),
+            SheetLine::Keys(row) => self.can_run(row.action),
+            SheetLine::Blank | SheetLine::Heading(_) => false,
+        }
+    }
+
     /// Whether the sheet may run `action` now: a prompt's toggles need their prompt, and a
     /// feed-only action needs the feed to hold the keys.
     pub fn can_run(&self, action: &Action) -> bool {
@@ -569,7 +613,9 @@ pub(super) mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
+    use agent_filetree::launch::Launch;
     use agent_filetree::theme::GlyphSet;
+    use agent_filetree::version::Version;
 
     use super::*;
     use crate::app::actions;
@@ -581,6 +627,9 @@ pub(super) mod tests {
     const ROOM: usize = 26;
     /// The key column, past which longer keys push the text.
     const KEY_COLUMN: usize = 7;
+
+    /// The line of the first action's row, under the version and a blank.
+    const FIRST_ACTION: usize = 2;
 
     /// The names of the first actions on the open sheet's rows, in order.
     fn listed(app: &App) -> Vec<&'static str> {
@@ -621,14 +670,18 @@ pub(super) mod tests {
     #[test]
     fn no_row_is_wider_than_the_narrowest_pane() {
         let app = app();
-        let help = Help::new(&app.sections.keymap, GlyphSet::Text.glyphs().enter);
+        let help = Help::new(
+            &app.sections.keymap,
+            GlyphSet::Text.glyphs().enter,
+            app.version,
+        );
         let rows = help
             .grouped
             .iter()
             .chain(help.alone.iter().map(|(line, _)| line))
             .filter_map(|line| match line {
                 SheetLine::Keys(row) => Some(row),
-                SheetLine::Blank | SheetLine::Heading(_) => None,
+                SheetLine::Blank | SheetLine::Heading(_) | SheetLine::Version(_) => None,
             });
 
         for row in rows {
@@ -651,11 +704,15 @@ pub(super) mod tests {
             ("j", "open_page"),
             ("k", "menu"),
             ("G", "help"),
-            ("gg", "down"),
+            ("ggj", "down"),
         ] {
             feed(&mut app, keys, &fs);
             assert_eq!(picked(&app), expected, "{keys}");
         }
+
+        feed(&mut app, "Ggg", &fs);
+        let help = app.help().unwrap();
+        assert_eq!((help.cursor(), help.offset()), (0, 0));
 
         let mut app = app_with_config("[keymap]\ndown = [\"<C-t>\"]\n");
         feed(&mut app, "?<C-t>", &fs);
@@ -709,28 +766,29 @@ pub(super) mod tests {
             feed(&mut app, key, &fs);
             assert_eq!(picked(&app), expected, "{key}");
         }
-        for key in ["e", "<Esc>"] {
+        for (key, cursor) in [("e", 0), ("<Esc>", FIRST_ACTION)] {
             feed(&mut app, key, &fs);
-            assert_eq!(app.help().unwrap().cursor(), 0, "{key}");
+            assert_eq!(app.help().unwrap().cursor(), cursor, "{key}");
         }
     }
 
     #[test]
     fn escape_clears_the_filter_then_closes() {
         let fs = test_fs::fixture_fs();
-        for (typed, clear) in [
-            ("?/o<Down>", "<Esc>"),
-            ("?/o<Down>", "<C-c>"),
-            ("?/<Down>", "<BS>"),
+        for (typed, cursor, clear) in [
+            ("?/o<Down>", 1, "<Esc>"),
+            ("?/o<Down>", 1, "<C-c>"),
+            ("?/<Down>", FIRST_ACTION + 1, "<BS>"),
         ] {
             let mut app = app();
             feed(&mut app, typed, &fs);
-            assert_eq!(app.help().unwrap().cursor(), 1, "{clear}");
+            assert_eq!(app.help().unwrap().cursor(), cursor, "{clear}");
 
             feed(&mut app, clear, &fs);
 
             let help = app.help().unwrap();
-            assert_eq!((help.filter().text(), help.cursor()), ("", 0), "{clear}");
+            let shown = (help.filter().text(), help.cursor(), help.offset());
+            assert_eq!(shown, ("", FIRST_ACTION, 0), "{clear}");
             assert!(!help.filter().is_open(), "{clear}");
 
             assert_eq!(feed(&mut app, "<Esc>", &fs), Flow::Redraw, "{clear}");
@@ -836,6 +894,28 @@ pub(super) mod tests {
         feed(&mut app, "<C-w>j", &fs);
         run_entry(&mut app, "open", &fs);
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
+    }
+
+    #[test]
+    fn enter_on_the_version_opens_its_commit_and_closes_the_sheet() {
+        let mut app = app();
+
+        feed(&mut app, "?k<CR>", &test_fs::fixture_fs());
+
+        let url = test_fs::VERSION.commit_url().unwrap();
+        assert_eq!(app.take_launch(), Some(Launch::Link { url }));
+        assert!(!app.is_help_open());
+    }
+
+    #[test]
+    fn a_version_with_no_known_commit_opens_nothing() {
+        let mut app = app();
+        app.set_version(Version::default());
+
+        feed(&mut app, "?k<CR>", &test_fs::fixture_fs());
+
+        assert_eq!(app.take_launch(), None);
+        assert!(app.is_help_open());
     }
 
     #[test]

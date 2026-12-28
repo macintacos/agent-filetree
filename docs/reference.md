@@ -217,6 +217,7 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | a feed line | click twice | open [the call's page](behaviour.md#a-calls-page) |
 | the line above the feed | drag | resize the feed |
 | a row in the keys sheet, the `g/` hits or the jump picker | click | do what `<CR>` does there |
+| the version at the top of the keys sheet | click | open [its commit](behaviour.md#the-keys-sheet) on GitHub |
 | the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
 | the icon at the bottom right | click | open or close the feed |
 | the words beside that icon | click | go to [what they name](#the-corner) |
@@ -408,7 +409,10 @@ only to run it by hand:
 - `--service-file <PATH>`: the OpenCode service file to read instead of the default.
 - `--log-level <LEVEL>`: how much to log: `off`, `error`, `warn`, `info` (the default),
   `debug` or `trace`.
-- `--version` and `--help`: print the version, or this list, and exit.
+- `--version`: print the installed version, such as `0.1.0`, or `0.1.0-4f2a91c` for a
+  build from a commit that isn't the release's own, then the commit's page on GitHub. `-V`
+  prints the version alone.
+- `--help`: print this list.
 
 To follow one pane by hand, print its id in that pane, then use the id in another:
 

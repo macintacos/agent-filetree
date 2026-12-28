@@ -700,6 +700,10 @@ below the filter line, unless the palette is under five rows tall; with it off, 
 at least 17 rows tall has one below. Before each redraw, the event loop submits the tree's
 new scan requests, so folders a key or event expands get their sizes and line counts.
 
+`build.rs` finds the commit a build is made from: in `commit.txt`, which `git archive`
+fills in through `.gitattributes`, or in a checkout, from git. `src/version.rs` turns it
+into the `Version` that `--version` prints and that tops the keys sheet.
+
 `src/app/help.rs` also owns the `[footer]` section: `ui/footer.rs` asks
 `App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key.
 

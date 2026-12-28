@@ -350,4 +350,5 @@ plugin. When it moves one to another version, it keeps the options you already s
   }
   ```
 
-  [The reporter](install.md#the-reporter) says where that file is.
+  [The plugins](install.md#the-plugins-and-registering-them-by-hand) says where that file
+  is, and which `<version>` to write.

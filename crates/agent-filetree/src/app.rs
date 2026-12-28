@@ -111,6 +111,7 @@ use agent_filetree::theme::{
     GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
 };
 use agent_filetree::tree::{Fs, NodeId, Relisted, Row, RowKey, ScanDone, ScanJob, Tree};
+use agent_filetree::version::Version;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -186,6 +187,8 @@ pub struct App {
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
+    /// Blank until main.rs says.
+    version: Version,
     /// The default until the terminal reports its colours.
     shades: Shades,
     pane_focus: PaneFocus,
@@ -408,6 +411,7 @@ impl App {
             touch: touch::TouchInput::default(),
             glyphs,
             time_zone: TimeZone::UTC,
+            version: Version::default(),
             shades: Shades::default(),
             pane_focus: PaneFocus::default(),
             visibility: Visibility::default(),
@@ -518,6 +522,10 @@ impl App {
 
     pub fn set_time_zone(&mut self, time_zone: TimeZone) {
         self.time_zone = time_zone;
+    }
+
+    pub fn set_version(&mut self, version: Version) {
+        self.version = version;
     }
 
     /// The grounds and greys every view draws in.
@@ -833,7 +841,11 @@ impl App {
             return Flow::Quit;
         }
         if action == &HELP {
-            self.help = Some(Help::new(&self.sections.keymap, self.glyphs().enter));
+            self.help = Some(Help::new(
+                &self.sections.keymap,
+                self.glyphs().enter,
+                self.version,
+            ));
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
@@ -1377,7 +1389,9 @@ mod tests {
     }
 
     pub(super) fn app_with_config(text: &str) -> App {
-        App::new(test_fs::fixture(), GlyphSet::Nerd, test_fs::sections(text))
+        let mut app = App::new(test_fs::fixture(), GlyphSet::Nerd, test_fs::sections(text));
+        app.set_version(test_fs::VERSION);
+        app
     }
 
     pub(super) fn app_with_tree(tree: Tree) -> App {
@@ -1503,6 +1517,7 @@ mod tests {
             Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
             Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
             Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
+            Launch::Link { url } => format!(" launch=link {url}"),
         })
     }
 

@@ -8,19 +8,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 
 use agent_filetree::setup::{self, Env, Terminal};
+use agent_filetree::version::Version;
 use tempfile::TempDir;
 
 mod claude;
 mod opencode;
 
-const VERSION_CHECK: &str = "agent-filetree --version";
+const VERSION_CHECK: &str = "agent-filetree -V";
 
 /// A machine to run `setup` on: `bin` is its whole `PATH`, `config` its `OpenCode` folder and
 /// `claude` its Claude Code folder.
 struct Machine {
     temp: TempDir,
     exe: PathBuf,
-    /// What `agent-filetree --version` prints.
+    /// What `agent-filetree -V` prints.
     version_output: String,
     /// How `git ls-remote` exits, and its stderr.
     git: (i32, &'static str),
@@ -82,7 +83,10 @@ impl Machine {
 
     fn env(&self) -> Env {
         Env {
-            version: "0.1.0".into(),
+            version: Version {
+                number: "0.1.0",
+                ..Version::default()
+            },
             exe: self.exe.clone(),
             path: Some(self.path("bin").into()),
             opencode_config: Some(self.path("config")),
@@ -247,6 +251,31 @@ fn carries_on_when_the_shell_finds_the_binary_before_the_shim() {
     };
 
     machine.setup_in(&env, "\n\n").result.unwrap();
+}
+
+#[test]
+fn a_build_past_its_release_installs_that_releases_plugins() {
+    let mut machine = Machine::with(&["opencode"]);
+    let version = Version {
+        number: "0.1.0",
+        commit: Some("4f2a91c7d03be58a6c1f9e2457b80d3ac6e91f52"),
+        described: Some("v0.1.0-3-g4f2a91c"),
+    };
+    machine.version_output = "agent-filetree 0.1.0-4f2a91c\n".into();
+    let env = Env {
+        version,
+        ..machine.env()
+    };
+
+    let ran = machine.setup_in(&env, "\n\n");
+
+    ran.result.unwrap();
+    assert!(
+        ran.screen.starts_with("agent-filetree 0.1.0-4f2a91c\n"),
+        "{}",
+        ran.screen
+    );
+    assert!(machine.read_config("cli.json").contains("#v0.1.0::"));
 }
 
 #[test]

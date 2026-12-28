@@ -1,6 +1,6 @@
 //! Opening the node under the cursor outside the companion: in the editor, floating over the
-//! Rex window, in a shell in a Rex split below, with the default app, or in Quick Look, and the
-//! `[editor]` config section.
+//! Rex window, in a shell in a Rex split below, with the default app, or in Quick Look. Also
+//! opening a link, and the `[editor]` config section.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -75,12 +75,14 @@ pub fn editor_float(
     })
 }
 
-/// What to open, and how. Every path is absolute, so none reaches a program as an option.
+/// What to open, and how. Every path is absolute and every link starts with its scheme, so none
+/// reaches a program as an option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launch {
     Shell { dir: PathBuf },
     DefaultApp { path: PathBuf },
     QuickLook { path: PathBuf },
+    Link { url: String },
 }
 
 /// The operating system whose openers a launch uses.
@@ -146,6 +148,14 @@ fn path_arg(path: &Path) -> OsString {
     path.as_os_str().to_owned()
 }
 
+/// The program that opens a file or a link in its default app.
+fn opener(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "open",
+        Os::Linux => "xdg-open",
+    }
+}
+
 /// The argv that runs `launch`, splitting below the companion's Rex `block` where it needs one.
 ///
 /// # Errors
@@ -174,10 +184,7 @@ pub fn argv(launch: &Launch, block: Option<&OwnBlock>, os: Os) -> Result<Argv, U
     match launch {
         Launch::Shell { dir } => rex_split(vec!["--cwd".into(), path_arg(dir)]),
         Launch::DefaultApp { path } => Ok(Argv {
-            program: match os {
-                Os::MacOs => "open",
-                Os::Linux => "xdg-open",
-            },
+            program: opener(os),
             args: vec![path_arg(path)],
             stderr: Stderr::Discard,
         }),
@@ -189,6 +196,17 @@ pub fn argv(launch: &Launch, block: Option<&OwnBlock>, os: Os) -> Result<Argv, U
             }),
             Os::Linux => Err(Unavailable::NeedsMacOs),
         },
+        // On the device the pane is used on, which may not be this one.
+        Launch::Link { url } if block.is_some() => Ok(Argv {
+            program: "rex",
+            args: vec!["open".into(), url.into()],
+            stderr: Stderr::Log,
+        }),
+        Launch::Link { url } => Ok(Argv {
+            program: opener(os),
+            args: vec![url.into()],
+            stderr: Stderr::Discard,
+        }),
     }
 }
 
@@ -399,6 +417,22 @@ mod tests {
             })
         );
         assert_eq!(argv(&launch, None, Os::Linux), Err(Unavailable::NeedsMacOs));
+    }
+
+    #[test]
+    fn a_link_opens_through_rex_on_the_users_device_and_outside_it_on_this_one() {
+        let url = "https://example.com/commit/4f2a91c";
+        let launch = Launch::Link { url: url.into() };
+
+        for (block, os, program, expected) in [
+            (Some(block()), Os::MacOs, "rex", &["open", url][..]),
+            (Some(block()), Os::Linux, "rex", &["open", url]),
+            (None, Os::MacOs, "open", &[url]),
+            (None, Os::Linux, "xdg-open", &[url]),
+        ] {
+            let argv = argv(&launch, block.as_ref(), os).unwrap();
+            assert_eq!((argv.program, argv.args), (program, args(expected)));
+        }
     }
 
     #[test]

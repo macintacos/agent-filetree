@@ -484,12 +484,16 @@ key goes.
 
 ## Keys sheet
 
-`ui/help.rs` draws the sheet `?` opens, from the `SHEET` table in `app/help.rs`. Its rows
-are grouped under bold headings, and each pairs related keys, such as `j k  down, up`.
-Keep a row's text within 18 cells, so that nothing is cut at 28 columns. A test fails when
-an action has no row. Keys are in the accent, and the row of one that can't act now is
-`Ink::Dim`. Pressing a key on the sheet runs it. `/` filters the sheet to one action a
-row.
+`ui/help.rs` draws the sheet `?` opens. The first row is the version, which scrolls with
+the rest. It lines up with the rows below: `version` in `Ink::Quiet` where they have their
+keys, then the number in the accent, because pressing it opens the commit. The cursor
+starts on the first key, under it.
+
+The other rows come from the `SHEET` table in `app/help.rs`. They are grouped under bold
+headings, and each pairs related keys, such as `j k  down, up`. Keep a row's text within
+18 cells, so that nothing is cut at 28 columns. A test fails when an action has no row.
+Keys are in the accent, and the row of one that can't act now is `Ink::Dim`. Pressing a
+key on the sheet runs it. `/` filters the sheet to one action a row.
 
 ## Lists
 

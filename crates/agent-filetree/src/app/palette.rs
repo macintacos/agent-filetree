@@ -65,7 +65,7 @@ impl App {
         let can_click = |index: &usize| {
             self.help
                 .as_ref()
-                .is_none_or(|help| help.row(*index).is_some_and(|row| self.can_run(row.action)))
+                .is_none_or(|help| self.can_run_line(&help.lines()[*index]))
         };
         items
             .into_iter()
@@ -201,7 +201,7 @@ impl<'a> List<'a> {
         self.move_to_stop(0);
     }
 
-    fn move_to_stop(&mut self, nth: usize) {
+    pub(super) fn move_to_stop(&mut self, nth: usize) {
         self.view.move_to(self.lines.stop(nth), self.lines.len());
         self.show_heading();
     }

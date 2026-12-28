@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::follow::{Followed, SessionIds, Target};
 use agent_filetree::preview::{LineKind, PatchLine};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
+use agent_filetree::version::Version;
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
 use ratatui::text::Line;
 
@@ -153,6 +154,13 @@ fn ago(secs: u64) -> SystemTime {
 }
 
 pub const ROOT: &str = "/work/agent-filetree";
+
+/// A build three commits past its release.
+pub const VERSION: Version = Version {
+    number: "0.1.0",
+    commit: Some("4f2a91c7d03be58a6c1f9e2457b80d3ac6e91f52"),
+    described: Some("v0.1.0-3-g4f2a91c"),
+};
 
 /// An `Agent::Opencode` call by the root session `ses_a` at `ROOT`, its other fields empty.
 pub fn activity(call_id: &str, kind: Kind, phase: Phase) -> Activity {
