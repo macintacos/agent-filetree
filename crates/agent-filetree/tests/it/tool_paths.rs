@@ -1,8 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use agent_filetree::claude::hook::{Payload, Place, activities};
 use agent_filetree::tool_paths::resolve_on_disk;
+use agent_filetree_core::WriteKind;
 use serde_json::json;
 
 use crate::support::git;
@@ -62,4 +64,77 @@ fn a_folder_in_another_worktree_counts_as_the_project_and_an_unrelated_one_does_
         ]
     );
     assert_eq!(lit_from(&unrelated), [main.join("c.rs")]);
+}
+
+/// The source and destination of each move an ended `command` is known to have made, run in a
+/// repository that holds `a.rs`, `c.rs` and `docs/guide.md`.
+fn moves_of(command: &str) -> Vec<[PathBuf; 2]> {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = fs::canonicalize(temp.path()).unwrap();
+    fs::create_dir(dir.join("docs")).unwrap();
+    for file in ["a.rs", "c.rs", "docs/guide.md"] {
+        fs::write(dir.join(file), "").unwrap();
+    }
+    assert!(git(&dir, &["init", "-q"]).status.success());
+    assert!(git(&dir, &["add", "."]).status.success());
+    Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+
+    let payload: Payload = serde_json::from_value(json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "s1",
+        "cwd": dir,
+        "tool_name": "Bash",
+        "tool_use_id": "t1",
+        "tool_input": { "command": command },
+        "tool_response": { "stdout": "" },
+    }))
+    .unwrap();
+    let place = Place {
+        home: &dir,
+        started_in: &dir,
+    };
+
+    resolve_on_disk(activities(&payload, &place, 1))
+        .into_iter()
+        .filter(|activity| activity.write_kind == Some(WriteKind::Moved))
+        .map(|activity| {
+            let paths = activity.paths.iter();
+            let relative = paths.map(|path| path.strip_prefix(&dir).unwrap().to_path_buf());
+            relative.collect::<Vec<_>>().try_into().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_move_lands_where_the_disk_says_it_did() {
+    let rows = [
+        ("mv a.rs b.rs", "b.rs"),
+        ("mv a.rs c.rs", "c.rs"),
+        ("mv a.rs docs", "docs/a.rs"),
+        ("mv a.rs docs/", "docs/a.rs"),
+        ("mv a.rs docs/b.rs", "docs/b.rs"),
+        ("git mv a.rs docs", "docs/a.rs"),
+    ];
+    for (command, landed) in rows {
+        assert_eq!(
+            moves_of(command),
+            [["a.rs", landed].map(PathBuf::from)],
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn a_move_the_disk_cannot_settle_is_not_claimed() {
+    for command in [
+        "mv -n a.rs c.rs",
+        "mv a.rs b.rs; mv b.rs elsewhere.rs; touch a.rs",
+        "mv docs pages",
+    ] {
+        assert_eq!(moves_of(command), [] as [[PathBuf; 2]; 0], "{command}");
+    }
 }

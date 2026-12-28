@@ -5,7 +5,7 @@ expression: "badges_by_family(&store, &roots)"
 {
     "1630dd52-1983-4dbe-b30f-37829199a2b6": {
         "/work/claude/sandbox/new2.txt": FileBadge {
-            badge: Edited,
+            badge: Created,
             at: 1796585434437,
             changed_at: Some(
                 1796585434437,

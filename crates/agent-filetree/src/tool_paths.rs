@@ -6,11 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agent_filetree_core::{Activity, GitAction, Kind, Phase};
+use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
 use serde_json::Value;
 
 use crate::mentions::{Unlogged, locate, path_in};
-use crate::shell::{self, Access, Finish, Names, Prints, SubCommand, join_normalized};
+use crate::shell::{self, Access, Effect, Finish, Names, Prints, SubCommand, join_normalized};
 use crate::tree::RealFs;
 use crate::watch::{project_of, repository_of};
 
@@ -30,16 +30,22 @@ pub struct Unresolved {
     /// The absolute paths the call itself names, looked up whatever the limits say; only a search
     /// may name a folder.
     pub named: Vec<PathBuf>,
-    /// What its input or output may name, looked up only inside the project and the limits.
+    /// What its input or output may name, looked up only inside the project and the limits, or
+    /// where its move landed, looked up inside the limits.
     pub found: Found,
     /// Kept even when no path is left; false for a record that only adds paths to its call.
     pub stands_alone: bool,
 }
 
-/// Text that may name paths.
+/// What only a lookup turns into paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     Nothing,
+    /// A move of `from`, to `to` or into it when it is a folder.
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// A search's output, and each folder searched with the paths it was given.
     Lines {
         output: Unlogged,
@@ -208,6 +214,9 @@ impl<'a> Lookup<'a> {
 
         match &record.found {
             Found::Nothing => Vec::new(),
+            Found::Move { from, to } => self
+                .landed(from, to)
+                .map_or_default(|landed| vec![from.clone(), landed]),
             Found::Lines { output, searches } => self.within_limits(
                 printed_files(output.as_str(), searches)
                     .take_while(|_| !self.is_late())
@@ -231,6 +240,17 @@ impl<'a> Lookup<'a> {
                 )
             }
         }
+    }
+
+    /// The file a move of `from` to `to` left; `None` when what is on disk doesn't show it.
+    fn landed(&self, from: &Path, to: &Path) -> Option<PathBuf> {
+        let landed = match self.entry(to)? {
+            Entry::File => to.to_path_buf(),
+            Entry::Folder => to.join(from.file_name()?),
+        };
+        let has_moved = self.entry(from).is_none() && self.entry(&landed) == Some(Entry::File);
+
+        has_moved.then_some(landed)
     }
 
     /// `paths` without repeats, or none when there are too many or they took too long.
@@ -380,7 +400,10 @@ pub fn shell_success(plain: Unresolved, subs: &[SubCommand], finish: &Finish) ->
         let edit = shell_records(&plain, std::slice::from_ref(sub), &[Access::Edit], None);
         edit.into_iter().map(move |edit| (sub_index, edit))
     });
-    let mut changes: Vec<(usize, Unresolved)> = proven(&plain, subs, finish).chain(edits).collect();
+    let mut changes: Vec<(usize, Unresolved)> = proven(&plain, subs, finish)
+        .chain(unsettled_moves(&plain, subs, finish))
+        .chain(edits)
+        .collect();
     changes.sort_by_key(|&(sub_index, _)| sub_index);
     let changes = changes.into_iter().map(|(_, change)| change).collect();
 
@@ -433,6 +456,42 @@ fn proven<'a>(
     shell::proven_activities(&plain.activity, subs, finish)
         .into_iter()
         .map(|(sub_index, activity)| (sub_index, Unresolved::settled(activity, plain.home.clone())))
+}
+
+/// The moves `finish` proves were made, whose destinations the disk has yet to say, each with the
+/// index of its sub-command.
+fn unsettled_moves<'a>(
+    plain: &'a Unresolved,
+    subs: &'a [SubCommand],
+    finish: &Finish,
+) -> impl Iterator<Item = (usize, Unresolved)> + use<'a> {
+    let exited_cleanly = finish.exited_cleanly;
+
+    subs.iter()
+        .enumerate()
+        .filter(move |(_, sub)| exited_cleanly && sub.proven_by_exit)
+        .flat_map(|(sub_index, sub)| sub.effects.iter().map(move |effect| (sub_index, effect)))
+        .filter_map(|(sub_index, effect)| {
+            let Effect::Move { from, to } = effect else {
+                return None;
+            };
+            let record = Unresolved {
+                activity: Activity {
+                    kind: Kind::Write,
+                    write_kind: Some(WriteKind::Moved),
+                    ..plain.activity.clone()
+                },
+                home: plain.home.clone(),
+                named: Vec::new(),
+                found: Found::Move {
+                    from: from.clone(),
+                    to: to.clone(),
+                },
+                stands_alone: false,
+            };
+
+            Some((sub_index, record))
+        })
 }
 
 /// `changes` after `plain`, or alone when the first is a proven one at `plain`'s location: a

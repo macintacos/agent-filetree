@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use agent_filetree_core::{Activity, Agent, Kind, Phase};
+use agent_filetree_core::{Activity, Agent, Kind, Phase, WriteKind};
 
 use super::{Handler, Payload, Place};
 use crate::shell::{self, Finish, SubCommand};
@@ -247,7 +247,14 @@ fn succeeded(payload: &Payload, place: &Place, at: u64) -> Vec<Unresolved> {
             let plain = call.settled(call.activity(Phase::Succeeded, Vec::new(), at));
             vec![unknown_tool(plain, &[&payload.tool_input, response])]
         }
-        Tool::Read | Tool::Edit | Tool::Write | Tool::NotebookEdit | Tool::Quiet => {
+        Tool::Write => {
+            let has_created = response["type"] == "create";
+            vec![call.settled(Activity {
+                write_kind: has_created.then_some(WriteKind::Created),
+                ..call.activity(Phase::Succeeded, call.input_paths(), at)
+            })]
+        }
+        Tool::Read | Tool::Edit | Tool::NotebookEdit | Tool::Quiet => {
             vec![call.settled(call.activity(Phase::Succeeded, call.input_paths(), at))]
         }
     }

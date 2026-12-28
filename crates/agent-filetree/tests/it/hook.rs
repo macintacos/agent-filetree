@@ -175,6 +175,18 @@ fn an_edit_through_a_dotted_path_badges_its_row() {
 }
 
 #[test]
+fn a_write_says_whether_it_created_its_file() {
+    let input = json!({ "file_path": "new.rs", "content": "" });
+    let write_kind = |response: &str| {
+        let payload = post("Write", input.clone(), json!({ "type": response }));
+        map(payload)[0].write_kind
+    };
+
+    assert_eq!(write_kind("create"), Some(WriteKind::Created));
+    assert_eq!(write_kind("update"), None);
+}
+
+#[test]
 fn a_search_start_names_its_root() {
     for tool in ["Grep", "Glob"] {
         for (input, root) in [

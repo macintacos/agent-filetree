@@ -36,10 +36,10 @@ pub(super) fn names(call: &Call) -> Option<Names> {
     }
 
     let git = git_call(call.args, call.dir)?;
-    let program = if git.subcommand == "grep" {
-        Program::GIT_GREP
-    } else {
-        Program::OTHER
+    let program = match git.subcommand {
+        "mv" => return None,
+        "grep" => Program::GIT_GREP,
+        _ => Program::OTHER,
     };
     let call = Call {
         args: git.args,
