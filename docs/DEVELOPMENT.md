@@ -345,17 +345,35 @@ variables a git hook sets, and uses a neutral identity. It needs `git` 2.28 or l
 ## Cutting a release
 
 Pushing a `v<version>` tag publishes a release. Every release needs a new version, because
-Claude Code keeps its cached copy of the plugin while the version stays the same. You
-choose whether the release is a `patch`, `minor` or `major` one, and
-`scripts/bump_version.py` works out the version. It raises that part of the highest
-`v<version>` tag on GitHub, or of 0.0.0 before the first release. From 0.1.2, a `patch`
-gives 0.1.3, a `minor` 0.2.0 and a `major` 1.0.0.
+Claude Code keeps its cached copy of the plugin while the version stays the same.
 
-If the last release run failed and its tag is still there, follow § When the release run
-fails first, because the script would skip that version.
+You choose the version, write its changelog section and open a PR. `xtask release` then
+merges the PR, pushes the tag and checks the release. It needs `mise`, `shasum` and `gh`,
+logged in.
 
-1. On a branch from the latest `main`, set the version. The script needs uv, which
-   `mise run setup` installs:
+Check that the last release run succeeded:
+
+```bash
+gh run list --workflow release.yml --event push --limit 1
+```
+
+If it failed and `git ls-remote --tags origin` still lists its tag, first follow
+[§ When the release run fails](#when-the-release-run-fails), because
+`scripts/bump_version.py` would skip that version.
+
+1. Choose a `patch`, `minor` or `major` release, and check that it gives the version you
+   want. Run `scripts/bump_version.py`, which needs uv; `mise run setup` installs it:
+
+   ```bash
+   scripts/bump_version.py <patch|minor|major> --dry-run
+   ```
+
+   It prints the last released version and the new one, such as `0.1.2 -> 0.2.0`, and
+   changes nothing. It raises the part you chose of the highest `v<version>` tag on
+   GitHub, or of 0.0.0 before the first release. From 0.1.2, a `patch` gives 0.1.3, a
+   `minor` 0.2.0 and a `major` 1.0.0.
+
+2. On a branch from the latest `main`, set the version:
 
    ```bash
    scripts/bump_version.py <patch|minor|major>
@@ -364,19 +382,21 @@ fails first, because the script would skip that version.
    The script prints the version, which is `<version>` in the steps below, and writes it
    to `Cargo.toml`, `Cargo.lock` and `plugins/claude/.claude-plugin/plugin.json`. If
    `main` already carries that version, it changes nothing. Until the version's tag is
-   pushed, the same choice gives the same version, so you can run it again. With
-   `--dry-run`, it only prints the version.
+   pushed, the same choice gives the same version, so you can run it again.
 
-2. Write the version's `## <version>` section in `CHANGELOG.md`, which becomes the release
+3. Write the version's `## <version>` section in `CHANGELOG.md`, which becomes the release
    notes:
 
-   1. If the first section is `## Unreleased`, or a version that
-      `git ls-remote --tags origin` doesn't list, rename it and put the new version in its
-      links. If the new version already has a section, move the unreleased entries into it
-      instead. If there is no section to rename or add to, start one at the top.
+   1. Set up the section, by the first of these that fits:
 
-   2. List the commits since the last release, where `<last version>` is the highest
-      version `git ls-remote --tags origin` lists:
+      - **The new version already has a section.** Move any unreleased entries into it.
+      - **The first section is `## Unreleased`, or a version that
+        `git ls-remote --tags origin` doesn't list.** Rename it and put the new version in
+        its links.
+      - **Neither.** Start a section at the top.
+
+   2. List the commits since the last release, where `<last version>` is the version on
+      the left in step 1:
 
       ```bash
       git fetch --tags origin
@@ -404,104 +424,101 @@ fails first, because the script would skip that version.
       [`agents/references/changelog.md` § What a release's section holds](agents/references/changelog.md#what-a-releases-section-holds)
       says.
 
-3. Check that the versions agree and the changelog has the section, and read the notes it
+4. Check that the versions agree and the changelog has the section, and read the notes it
    prints:
 
    ```bash
    cargo run -q --locked -p xtask -- release-notes v<version>
    ```
 
-4. Open a PR, unless the steps above changed nothing. Its `Release` workflow builds and
-   packs all four targets, macOS and Linux on arm64 and x86_64, and publishes nothing.
-   When the PR changes only versions and the changelog, add the `docs-not-needed` label,
-   because the docs gate counts `plugin.json` as user-visible.
+5. Commit the changes, push the branch and open a PR to `main` with the `docs-not-needed`
+   label, because the docs gate counts `plugin.json` as user-visible. Put any other change
+   in a PR of its own: nobody reviews this one before it merges, so step 6 refuses it when
+   it changes a file that steps 2 and 3 don't.
 
-5. Once `main` has the changes, check out its latest commit, which is the one to release.
-   The last command prints its full sha:
+   If steps 2 and 3 changed nothing, there is no PR to open. Check out the commit to
+   release instead, with `git switch --detach origin/main`.
 
-   ```bash
-   git fetch origin main
-   git switch --detach origin/main
-   git rev-parse HEAD
-   ```
-
-   Repeat step 2, the changelog, and step 3, the version check, on this commit, because
-   the tag publishes this commit's changelog. Then check that its `CI` run succeeded,
-   because the `Release` workflow runs no tests:
+6. Publish the release, which takes about 20 minutes. Run this with the release PR's
+   branch checked out, or the commit from step 5:
 
    ```bash
-   gh run list --workflow ci.yml --commit <full commit sha>
+   cargo run -q --locked -p xtask -- release v<version>
    ```
 
-   If the changelog needs a change or the `CI` run failed, go back to your branch with
-   `git switch -`, merge a PR with the fix, then start this step again.
+   The command does the rest of the release in this order:
 
-6. Tag that commit, push the tag, and go back to the branch you were on:
+   1. It waits for the PR's checks to pass, among them the `Release` workflow, which
+      builds and packs all four targets, macOS and Linux on arm64 and x86_64. It then
+      squash-merges the PR, but only while the PR has every commit on `main`, so that the
+      changelog misses none.
+   2. It waits for `CI` to pass on the merged commit, because the `Release` workflow runs
+      no tests. It then tags that commit and pushes the tag.
+   3. The tag starts the `Release` workflow again, and the command waits for that run. The
+      workflow fails if the tag, `Cargo.toml` and `plugin.json` name different versions,
+      if the changelog has no section for the version, or if a build fails. Otherwise it
+      publishes a GitHub release with one archive per target, their checksums in
+      `SHA256SUMS`, and the changelog section as its notes.
+   4. It checks what the workflow published, as § Check the release lists.
 
-   ```bash
-   git tag -a v<version> -m v<version> <full commit sha>
-   git push origin v<version>
-   git switch -
-   ```
+   The release is done when the command exits 0. If it stops before that, its `release:`
+   line says why, and § When the command stops says what to do.
 
-The tag runs `.github/workflows/release.yml` again. The workflow fails if the tag,
-`Cargo.toml` and `plugin.json` name different versions, if the changelog has no section
-for the version, or if a build fails. Otherwise it publishes a GitHub release with one
-archive per target, their checksums in `SHA256SUMS`, and the changelog section as its
-notes.
+### When the command stops
+
+The command stops at the first step that fails, so it never merges or tags what a check
+rejected. It works out from GitHub how far the release got, so once you have dealt with
+the cause, run it again and it goes on from there. Run it from the release PR's branch, or
+from the commit that step 5 checks out. If you don't have its message, run it again to see
+it, which is safe to repeat. Do what fits the message:
+
+- **`main` has commits that the PR lacks.** Merge `origin/main` into the PR's branch,
+  repeat steps 3 and 4 for those commits, push, and run the command again.
+- **The merged commit holds more than the PR.** Another change landed on `main` in the
+  moment before the merge. Start again at step 2, on a branch from the latest `main`.
+- **A check failed on the PR, or `CI` failed on the merged commit.** Open the run that the
+  message links. If the failure was temporary, such as a download that timed out, rerun it
+  with `gh run rerun <run id> --failed`, then run the command again. If the repo needs a
+  change, land it in a PR of its own. Then bring the release PR up to date as above, or if
+  it has merged, start again at step 2 on a branch from the latest `main`.
+- **The PR changes more than a release does.** Move that change to a PR of its own, push,
+  and run the command again.
+- **It gave up waiting.** Each wait ends after an hour. Look at the run on GitHub, and run
+  the command again once it moves.
+- **The `Release` run on the tag failed.** Follow § When the release run fails.
+- **A check of the published release failed.** Follow the end of § Check the release.
+- **Anything else**, such as a lost connection or work you haven't pushed. Fix what the
+  message names, and run the command again.
 
 ### Check the release
 
-1. Wait for the tagged commit's run to succeed. The list is empty for the few seconds
-   before the run appears:
+`xtask release` ends with these checks, and prints a line for each one that passes:
 
-   ```bash
-   gh run list --workflow release.yml --event push --commit <full commit sha>
-   gh run watch <run id> --exit-status --compact --interval 15
-   ```
+1. The release isn't a draft, its notes are the changelog section, and it has the four
+   archives and `SHA256SUMS`.
+2. Each archive, downloaded into an empty folder, matches its checksum.
+3. mise installs the release in another empty folder, apart from your own mise installs
+   and config. The installed program prints `agent-filetree <version>`, then the link to
+   the release's commit. A `-` and a commit after the version mean the build didn't see
+   its tag.
 
-2. Read the release. It lists the four archives and `SHA256SUMS`, and its notes are the
-   changelog section:
+To check a release again, check out its tag and run the command there. The tag is already
+pushed, so the command only waits for its run and checks the release. It can't check the
+tags up to `v0.2.0`, because they don't have it:
 
-   ```bash
-   gh release view v<version>
-   ```
+```bash
+git switch --detach v<version>
+cargo run -q --locked -p xtask -- release v<version>
+```
 
-3. Download it into an empty folder, then check the archives there. The check prints `OK`
-   for each of the four:
+If a check fails, do what fits:
 
-   ```bash
-   gh release download v<version> --dir <download folder>
-   (cd <download folder> && shasum -a 256 -c SHA256SUMS)
-   ```
-
-4. Install it with mise in another empty folder outside the repo, giving that folder's
-   absolute path as `<install folder>`. The four directory variables keep your own mise
-   installs and config out of it, and `MISE_USE_VERSIONS_HOST=0` makes mise read the
-   release from GitHub, not from its own version server:
-
-   ```bash
-   env MISE_DATA_DIR=<install folder>/data MISE_CACHE_DIR=<install folder>/cache MISE_STATE_DIR=<install folder>/state MISE_CONFIG_DIR=<install folder>/config MISE_USE_VERSIONS_HOST=0 mise -C <install folder> exec github:macintacos/agent-filetree@<version> -- agent-filetree --version
-   ```
-
-   It prints `agent-filetree <version>`, then the link to the release's commit. A `-` and
-   a commit after the version mean the build didn't see its tag. Name the version, because
-   mise's `latest` skips a release for its first 24 hours.
-
-   The variables don't change `PATH`, so `mise exec` falls back to a copy already on it
-   when the install provides no program. Check that mise installed the program:
-
-   ```bash
-   env MISE_DATA_DIR=<install folder>/data MISE_CACHE_DIR=<install folder>/cache MISE_STATE_DIR=<install folder>/state MISE_CONFIG_DIR=<install folder>/config MISE_USE_VERSIONS_HOST=0 mise -C <install folder> which agent-filetree --tool github:macintacos/agent-filetree@<version>
-   ```
-
-   It prints a path inside `<install folder>`. If mise didn't install the program, it
-   fails with "is not a mise bin".
-
-If the run in step 1 fails, follow § When the release run fails. If a later check fails,
-the release is already out, so fix the cause and release a new version. Never move or
-reuse a published tag, because users and Claude Code's plugin cache may already hold that
-version.
+- **A download or connection failed.** Run the command again.
+- **The release is still a draft.** The run was cut off before it published. Follow § When
+  the release run fails.
+- **Anything else.** The release is out with a fault, so fix the cause and release a new
+  version. Never move or reuse a published tag, because users and Claude Code's plugin
+  cache may already hold that version.
 
 ### When the release run fails
 
@@ -511,7 +528,7 @@ checks only that the tag exists. `scripts/bump_version.py` counts that version a
 too, so the next release would skip it. Do one of these soon:
 
 - If the failure was temporary, such as a download that timed out, rerun it with
-  `gh run rerun <run id> --failed`, then start again at § Check the release.
+  `gh run rerun <run id> --failed`, then run `xtask release` again.
 
 - If the repo needs a change, first check that the run was not cut off after publishing:
 
@@ -521,10 +538,9 @@ too, so the next release would skip it. Do one of these soon:
 
   It should print `release not found`, or show a draft, which was never published. If it
   shows a published release, keep the tag and release a new version, as § Check the
-  release says. Otherwise delete the tag, merge the fix, then start again at step 5,
-  checking out the commit:
+  release says. Otherwise delete the tag, land the fix in a PR of its own, then start
+  again at step 2, on a branch from the latest `main`:
 
   ```bash
   git push origin --delete v<version>
-  git tag -d v<version>
   ```

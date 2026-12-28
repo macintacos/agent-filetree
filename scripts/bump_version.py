@@ -16,7 +16,8 @@ from semver import Version
 
 Level = Literal["patch", "minor", "major"]
 
-# Keep in step with xtask release-notes, which checks they agree.
+# Keep in step with xtask release-notes, which checks they agree, and with RELEASE_FILES
+# in xtask release, which merges a PR that changes no other file.
 _VERSION_LINES: Final = {
     "Cargo.toml": re.compile(r'^(version\s*=\s*")[^"]*', re.MULTILINE),
     "plugins/claude/.claude-plugin/plugin.json": re.compile(
@@ -42,16 +43,18 @@ def bump(level: Level, *, dry_run: bool = False) -> None:
 
     Args:
         level: The part of the version to raise.
-        dry_run: Print the version, and change no file.
+        dry_run: Print the last release's version and the next's, and change no file.
     """
-    refs = _git("ls-remote", "--tags", "--refs", "origin", "v*")
-    version = _latest_release(refs).next_version(level)
+    latest = _latest_release(_git("ls-remote", "--tags", "--refs", "origin", "v*"))
+    next_version = latest.next_version(level)
 
-    if not dry_run:
-        root = Path(_git("rev-parse", "--show-toplevel").removesuffix("\n"))
-        _write_version(root, version)
+    if dry_run:
+        print(f"{latest} -> {next_version}")
+        return
 
-    print(version)
+    root = Path(_git("rev-parse", "--show-toplevel").removesuffix("\n"))
+    _write_version(root, next_version)
+    print(next_version)
 
 
 def _git(*args: str) -> str:

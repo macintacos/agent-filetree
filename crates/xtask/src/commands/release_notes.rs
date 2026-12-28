@@ -12,16 +12,28 @@ use serde_json::Value;
 /// The workspace's version, which every crate inherits.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const PLUGIN: &str = "plugins/claude/.claude-plugin/plugin.json";
-const CHANGELOG: &str = "CHANGELOG.md";
+/// The Claude Code plugin's manifest, which holds the version too.
+pub const PLUGIN: &str = "plugins/claude/.claude-plugin/plugin.json";
+pub const CHANGELOG: &str = "CHANGELOG.md";
 
 /// Prints the changelog section of the workspace's version.
 ///
 /// # Errors
 ///
+/// Fails when [`notes`] does.
+pub fn run(root: &Path, tag: Option<&str>) -> anyhow::Result<ExitCode> {
+    println!("{}", notes(root, tag)?);
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The changelog section of the workspace's version.
+///
+/// # Errors
+///
 /// Fails when a file can't be read, `tag` or the Claude Code plugin names another version, or
 /// the changelog has nothing for this one.
-pub fn run(root: &Path, tag: Option<&str>) -> anyhow::Result<ExitCode> {
+pub fn notes(root: &Path, tag: Option<&str>) -> anyhow::Result<String> {
     let read =
         |path: &str| fs::read_to_string(root.join(path)).with_context(|| format!("reading {path}"));
 
@@ -29,9 +41,7 @@ pub fn run(root: &Path, tag: Option<&str>) -> anyhow::Result<ExitCode> {
     check_plugin(VERSION, &read(PLUGIN)?)?;
 
     let changelog = read(CHANGELOG)?;
-    println!("{}", section(&changelog, VERSION)?);
-
-    Ok(ExitCode::SUCCESS)
+    Ok(section(&changelog, VERSION)?.to_owned())
 }
 
 /// Checks that `tag`, when given, is `v<version>`.
