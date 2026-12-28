@@ -152,7 +152,7 @@ impl App {
             self.menu_shortcuts = Shortcuts::Used;
         }
         self.view.move_to(row, self.tree_lines());
-        self.menu = self.row_path(self.cursor()).map(|path| Menu {
+        self.menu = self.row_or_folder_path(self.cursor()).map(|path| Menu {
             path,
             items: self.menu_items(),
             view: View::new(),
@@ -220,7 +220,7 @@ impl App {
 
     /// Closes the menu once the cursor is no longer on the row it is for.
     pub(super) fn close_stale_menu(&mut self) {
-        let path = self.row_path(self.cursor());
+        let path = self.row_or_folder_path(self.cursor());
         self.menu = self
             .menu
             .take()
@@ -264,7 +264,8 @@ impl App {
                 (&CLOSE_NODE, "go back")
             }
             _ if self.active_region() == Region::Page => (&CLOSE_NODE, "close the page"),
-            Kind::Dir if node.is_expanded() => (&CLOSE_NODE, "close"),
+            Kind::Dir if self.tree.shows_whole(row.id) => (&CLOSE_NODE, "close"),
+            Kind::Dir if node.is_expanded() => (&OPEN, "show the rest"),
             Kind::Dir => (&OPEN, "open"),
             Kind::File | Kind::Symlink { .. } => (&OPEN_PAGE, "open the page"),
         };
@@ -284,15 +285,17 @@ impl App {
             "the whole window"
         };
 
-        let is_file = !row.ghost && node.kind() != &Kind::Dir;
+        let is_file = !row.is_ghost() && node.kind() != &Kind::Dir;
+        let has_path = !self.marks.is_empty() || row.entry().is_some();
         [
             Some((open, open_label.to_owned())),
             is_file.then(|| (&EDIT, "edit".to_owned())),
             is_file.then(|| (&LOOK, look.to_owned())),
-            (!row.ghost && self.os == Os::MacOs).then(|| (&QUICK_LOOK, "Quick Look".to_owned())),
-            Some((&SEND_CONTEXT, format!("give{marked} to the agent"))),
-            Some((&INSERT_PATH, format!("name{marked} in the prompt"))),
-            Some((&YANK_RELATIVE, copy)),
+            (!row.is_ghost() && self.os == Os::MacOs)
+                .then(|| (&QUICK_LOOK, "Quick Look".to_owned())),
+            has_path.then(|| (&SEND_CONTEXT, format!("give{marked} to the agent"))),
+            has_path.then(|| (&INSERT_PATH, format!("name{marked} in the prompt"))),
+            has_path.then_some((&YANK_RELATIVE, copy)),
             Some((&SHELL, "shell here".to_owned())),
         ]
         .into_iter()
@@ -310,9 +313,11 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
+    use crate::app::Cause;
     use crate::app::mouse::tests::{
         PRESS, RELEASE, after, click_at, draw_rows, mouse_app, move_to, send, wheel_at,
     };
+    use crate::app::shimmer::tests::{rest_row, sifted_to};
     use crate::app::tests::{app, feed, is_open, summary};
     use crate::app::touch::tests::{double_tap_at, swipe, tap_at};
     use crate::test_fs::{self, ROOT};
@@ -331,6 +336,31 @@ mod tests {
                 format!("{mark}{}", item.label)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_row_for_what_a_folder_leaves_out_offers_a_path_only_from_the_marks() {
+        let fs = test_fs::fixture_fs();
+        let mut app = sifted_to("crates/core/lib.rs", &fs);
+        app.set_os(Os::Linux);
+        app.view.move_to(rest_row(&app).unwrap(), app.tree_lines());
+
+        feed(&mut app, "y", &fs);
+        assert_eq!(app.take_clipboard(), None);
+        feed(&mut app, "m", &fs);
+        assert_eq!(labels(&app), ["> show the rest", "shell here"]);
+
+        feed(&mut app, "<Esc>kvjm", &fs);
+        assert_eq!(
+            labels(&app),
+            [
+                "> show the rest",
+                "give 1 to the agent",
+                "name 1 in the prompt",
+                "copy 1 path",
+                "shell here"
+            ]
+        );
     }
 
     #[test]
@@ -461,7 +491,7 @@ mod tests {
         let root = fs.dirs.get_mut(std::path::Path::new(ROOT)).unwrap();
         root.retain(|entry| entry.name != "README.md");
         app.tree.relist(std::path::Path::new(ROOT), &fs).unwrap();
-        app.refresh_rows(app.cursor_node());
+        app.refresh_rows(Cause::User(app.cursor_node()));
 
         assert!(app.menu().is_none());
     }

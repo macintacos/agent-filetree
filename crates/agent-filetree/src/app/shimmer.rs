@@ -1,5 +1,5 @@
-//! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
-//! view, and folders activity opened close again.
+//! The live activity on the tree: rows the agent is touching shimmer, folders open to them, and
+//! folders activity opened close again.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
@@ -10,14 +10,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
-use agent_filetree::theme::{self, shimmer::Motion};
+use agent_filetree::theme;
+use agent_filetree::theme::shimmer::{COOLING_FRAME, Motion};
 use agent_filetree::tree::{Fs, NodeId, Row};
 use agent_filetree_core::{Family, Touch};
 use serde::Deserialize;
 
 use super::corner::next_count;
 use super::row_lines::LineAt;
-use super::{App, Flow, Notice, ShownTouches, epoch_millis};
+use super::{App, Cause, Flow, Notice, ShownTouches, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer, whether a changed file's row moves, whether
 /// a row's menu grows open, whether the tree glides to where a jump goes, whether a fast scroll
@@ -105,8 +106,7 @@ fn widest_name(name: &OsStr) -> u16 {
         .saturating_add(theme::ICON_WIDTH)
 }
 
-/// How long after its call ends a touch can still open the folders above its file, and take the
-/// cursor to a row that has yet to come.
+/// How long after its call ends a touch can still open the folders above its file.
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
 
 /// The longest any light can outlast its call: it may first wait for its row to come, or for a
@@ -192,26 +192,18 @@ impl App {
     }
 
     /// How long until the next folder that activity opened is due to close; `None` while none
-    /// waits. One that holds the agent's cursor waits for the cursor to leave, not for the clock.
+    /// waits.
     pub(super) fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
         let delay = self.collapse_delay();
         let family = self.shown_family();
-        let agents_cursor = self.agents_cursor();
         self.shimmer
             .collapsing
             .iter()
             .flatten()
-            .filter(|(folder, _)| !is_inside(agents_cursor.as_deref(), folder))
             .map(|(folder, &last_touch)| {
                 due_in(last_end_below(family, folder, last_touch), delay, now)
             })
             .min()
-    }
-
-    /// The path of the cursor's row while the cursor is the agent's.
-    fn agents_cursor(&self) -> Option<PathBuf> {
-        self.row_path(self.cursor())
-            .filter(|_| !self.is_cursor_users())
     }
 
     fn collapse_delay(&self) -> Duration {
@@ -219,11 +211,9 @@ impl App {
     }
 
     /// Closes each folder activity opened `delay_seconds` after the last call below it ends, and
-    /// forgets it. One holding the user's cursor is theirs now, so it is only forgotten, and one
-    /// holding the agent's waits until the cursor leaves.
+    /// forgets it. One holding the cursor is the user's now, so it is only forgotten.
     fn collapse_due(&mut self, now: SystemTime) {
         let delay = self.collapse_delay();
-        let agents_cursor = self.agents_cursor();
         // A field borrow, so `collapsing` can borrow mutably beside it.
         let family = self.store.shown();
         let Some(opened) = &mut self.shimmer.collapsing else {
@@ -231,8 +221,7 @@ impl App {
         };
         let due: Vec<PathBuf> = opened
             .extract_if(|folder, &mut last_touch| {
-                !is_inside(agents_cursor.as_deref(), folder)
-                    && due_in(last_end_below(family, folder, last_touch), delay, now).is_zero()
+                due_in(last_end_below(family, folder, last_touch), delay, now).is_zero()
             })
             .map(|(folder, _)| folder)
             .collect();
@@ -240,8 +229,7 @@ impl App {
             return;
         }
 
-        let keep = self.cursor_node();
-        let cursor = self.row_path(self.cursor());
+        let cursor = self.row_or_folder_path(self.cursor());
 
         for folder in due {
             if is_inside(cursor.as_deref(), &folder) {
@@ -252,10 +240,7 @@ impl App {
             }
         }
 
-        self.refresh_rows(keep);
-        if agents_cursor.is_some() {
-            self.show_folder();
-        }
+        self.refresh_rows(Cause::Agent);
     }
 
     /// The folders between the root and `path`, as absolute paths, that are collapsed or not
@@ -278,11 +263,12 @@ impl App {
     }
 
     /// Brings the tree up to `now` before a frame: reveals the files the user's newest prompt
-    /// named, follows the agent while the cursor is its own, and closes each folder that activity
-    /// opened `delay_seconds` after the last call below it ends.
+    /// named and those the agent touches, and closes each folder that activity opened
+    /// `delay_seconds` after the last call below it ends.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         self.end_hover(now);
         self.reveal_prompted(now, fs);
+        self.light_on_disk(now, fs);
         self.follow_agent(now, fs);
         self.collapse_due(now);
         self.note_cascades(now);
@@ -295,7 +281,7 @@ impl App {
 
     /// The shown family's touches under the root that reveal their file and whose calls run at
     /// `now` or ended within `FOLLOW_FOR` of it, oldest first, whether or not the shimmer draws,
-    /// less those `[activity] kinds` hides.
+    /// less those `[activity]` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
         let Some(touches) = self.shown_touches() else {
             return Vec::new();
@@ -308,7 +294,8 @@ impl App {
                     .iter()
                     .filter(|touch| touches.shows(touch) && touch.reveals);
                 let newest = shown.max_by_key(|touch| touch.at)?;
-                is_followed(newest, now).then(|| (path.clone(), newest.at))
+                (is_followed(newest, now) && !touches.leaves_out(path))
+                    .then(|| (path.clone(), newest.at))
             })
             .collect();
 
@@ -319,11 +306,21 @@ impl App {
 
     // ponytail: the frames for a cut name run on for as long as the whole one would take; time the
     // drawn row if those matter.
-    /// Whether a touch lights a row on screen at `now`, or is about to.
-    pub(super) fn any_lit(&self, now: SystemTime) -> bool {
+    /// Whether a touch's light moves on a row on screen at `now`, or is about to.
+    pub(super) fn any_moving(&self, now: SystemTime) -> bool {
         self.any_light(now, |light, width| {
-            light.is_none_or(|light| light.is_lit(width))
+            light.is_none_or(|light| light.is_moving(width))
         })
+    }
+
+    /// How long until the rows on screen that only cool draw again; `None` while none does, or while
+    /// a light's own frames show it.
+    pub(super) fn next_cooling(&self, now: SystemTime) -> Option<Duration> {
+        let is_cooling = self.any_light(now, |light, width| {
+            light.is_some_and(|light| light.is_lit(width) && !light.is_moving(width))
+        });
+
+        (is_cooling && !self.any_moving(now)).then_some(COOLING_FRAME)
     }
 
     /// Whether a touch has a light at `now` on a row on screen that `does` something, given how many
@@ -344,11 +341,11 @@ impl App {
         }
 
         self.rows_on_screen().any(|row| {
-            let (node, path) = (self.tree.node(row.id), self.tree.path(row.id));
-            let width = widest_name(node.name());
-            touches.on_row(node, &path).any(|touch| {
+            let path = self.tree.path(row.id);
+            let width = widest_name(&self.tree.row_name(row));
+            touches.on_row(row, &path).any(|(touched, touch)| {
                 let shimmer = self.cascades.shimmer(touch, &path, now);
-                does(shimmer, width) && touches.is_lighting(touch)
+                does(shimmer, width) && touches.is_lighting(touched, touch)
             })
         })
     }
@@ -368,9 +365,15 @@ impl App {
         })
     }
 
-    /// Reveals each file read, changed or committed until `FOLLOW_FOR` after its call ends and not
-    /// yet revealed for that touch, keeping the cursor on its node. Other calls reveal none, by
-    /// [`Touch::reveals`].
+    /// Whether a file waits for the folders above it to open at `now`.
+    pub(super) fn has_unrevealed(&self, now: SystemTime) -> bool {
+        self.recent(now)
+            .iter()
+            .any(|(path, at)| self.shimmer.revealed.get(path) != Some(at) && !self.lacks_row(path))
+    }
+
+    /// Reveals each file whose touch [reveals it](Touch::reveals), until `FOLLOW_FOR` after the call
+    /// ends and unless already revealed for that touch, keeping the cursor on its node.
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
         let revealed = std::mem::take(&mut self.shimmer.revealed);
         let is_revealed = |(path, at): &(PathBuf, u64)| revealed.get(path) == Some(at);
@@ -385,7 +388,7 @@ impl App {
             has_opened |= self.open_above(path, *at, fs);
         }
         if has_opened {
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::Agent);
         }
 
         self.shimmer.revealed = recent
@@ -394,23 +397,17 @@ impl App {
             .collect();
     }
 
-    /// Whether `touch` waits at `now` for the row of `path`: its call has yet to create the file,
-    /// or the watcher to say that it did. A file that went again is given up after `FOLLOW_FOR`.
-    pub(super) fn awaits_row(&self, path: &Path, touch: &Touch, now: SystemTime) -> bool {
-        is_followed(touch, now) && self.lacks_row(path)
-    }
-
     /// Whether the open folders above `path` show neither the file nor, once it is deleted, the
     /// row that stands for it.
     pub(super) fn lacks_row(&self, path: &Path) -> bool {
         self.tree.lacks(path) && self.row_of(path).is_none()
     }
 
-    /// Opens the folders above `path`, which a call touched at `at`, keeping the cursor on its
-    /// node, and records them while auto-collapse is on.
+    /// Opens the folders above `path`, which a call touched at `at`, to that file alone, keeping the
+    /// cursor on its node, and records them while auto-collapse is on.
     pub(super) fn reveal_touched(&mut self, path: &Path, at: u64, fs: &impl Fs) {
         if self.open_above(path, at, fs) {
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::Agent);
         }
     }
 
@@ -418,8 +415,8 @@ impl App {
     /// which walks the whole tree, instead of making it.
     fn open_above(&mut self, path: &Path, at: u64, fs: &impl Fs) -> bool {
         let closed = self.closed_ancestors(path);
-        let opens = !closed.is_empty() && !self.tree.lacks(path);
-        if opens && let Err(error) = self.tree.reveal(path, fs) {
+        let opens = !self.tree.shows(path) && !self.tree.lacks(path);
+        if opens && let Err(error) = self.tree.sift(path, fs) {
             tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
         }
 
@@ -517,15 +514,16 @@ pub(super) mod tests {
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::rex::Visibility;
+    use agent_filetree::tree::GitStatus;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase, RUN_CAP};
     use crossterm::event::Event;
 
     use super::*;
 
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
-    use crate::app::tests::feed;
+    use crate::app::tests::{feed, relative_cursor_path};
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
-    use crate::test_fs::{self, NOW_MS, ROOT};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
 
     fn app() -> App {
         app_with_config("")
@@ -600,6 +598,59 @@ pub(super) mod tests {
         // `README.md` and its icon are 11 cells, so the light is over them for 1.28 s.
         assert!(app.is_animating(now + Duration::from_millis(1_700)));
         assert!(!app.is_animating(now + Duration::from_millis(1_740)));
+    }
+
+    #[test]
+    fn a_name_that_only_cools_draws_four_frames_a_second_until_it_is_cold() {
+        let now = test_fs::now();
+        let mut app = app();
+        touch(&mut app, read_of("README.md", NOW_MS));
+        app.advance(now, &test_fs::fixture_fs());
+
+        for (after, wake) in [
+            (1_000, None),
+            (2_000, Some(COOLING_FRAME)),
+            (7_000, Some(COOLING_FRAME)),
+            (9_000, None),
+        ] {
+            let at = now + Duration::from_millis(after);
+            assert_eq!(app.next_cooling(at), wake, "{after}");
+            assert_eq!(app.is_animating(at), after == 1_000, "{after}");
+        }
+    }
+
+    #[test]
+    fn a_gitignored_files_activity_shows_in_the_tree_only_when_asked_for() {
+        let on = "[activity]\ngitignored = true\n";
+        for (config, keys, shows) in [
+            ("", "gg", false),
+            ("", "zg", true),
+            (on, "gg", true),
+            (on, "zg", false),
+        ] {
+            let case = format!("{keys} under {config:?}");
+            let fs = test_fs::fixture_fs();
+            let mut app = app_with_config(config);
+            app.tree
+                .set_git_statuses([(PathBuf::from("docs"), GitStatus::Ignored)].into());
+            feed(&mut app, keys, &fs);
+            touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
+
+            app.advance(test_fs::now(), &fs);
+            assert_eq!(docs_expanded(&app), shows, "{case}");
+            assert_eq!(app.is_animating(test_fs::now()), shows, "{case}");
+            touch(&mut app, ended_edit_of("docs/config.md", NOW_MS));
+            assert_eq!(
+                app.shown_badges().unwrap().len(),
+                usize::from(shows),
+                "{case}"
+            );
+
+            feed(&mut app, "f", &fs);
+            app.advance(test_fs::now(), &fs);
+            let has_file = app.notice() != Some(Notice::NoAgentFile);
+            assert_eq!(has_file, shows, "{case}");
+        }
     }
 
     #[test]
@@ -749,22 +800,103 @@ pub(super) mod tests {
             .position(|row| app.tree().path(row.id) == path)
     }
 
-    fn cursor_path(app: &App) -> PathBuf {
-        app.tree().path(app.rows()[app.cursor()].id)
+    /// An app whose folders were all closed until the agent read `file`.
+    pub(in crate::app) fn sifted_to(file: &str, fs: &MemFs) -> App {
+        let mut app = app();
+        app.set_viewport(20);
+        app.tree.collapse_all();
+        app.refresh_rows(Cause::User(None));
+        touch(&mut app, read_of(file, NOW_MS));
+        app.advance(test_fs::now(), fs);
+        app
+    }
+
+    /// The row for what a folder leaves out.
+    pub(in crate::app) fn rest_row(app: &App) -> Option<usize> {
+        app.rows().iter().position(Row::is_rest)
     }
 
     #[test]
-    fn two_touches_at_once_both_show_with_the_cursor_on_the_newest() {
+    fn a_touch_opens_a_folder_to_its_own_file_and_the_next_adds_another() {
         let fs = test_fs::fixture_fs();
-        let mut app = app();
-        app.set_viewport(20);
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
-        hear(&mut app, read_of("README.md", NOW_MS + 1));
+        let mut app = sifted_to("crates/core/lib.rs", &fs);
+        assert!(row_of(&app, "crates/core/lib.rs").is_some());
+        assert_eq!(row_of(&app, "crates/core/CLAUDE.md"), None);
+        assert_eq!(row_of(&app, "crates/Cargo.toml"), None);
 
-        app.advance(test_fs::now(), &fs);
+        hear(&mut app, read_of("crates/core/CLAUDE.md", NOW_MS + 10));
+        app.advance(test_fs::now() + secs(1), &fs);
+        assert!(row_of(&app, "crates/core/lib.rs").is_some());
+        assert!(row_of(&app, "crates/core/CLAUDE.md").is_some());
+    }
 
-        assert!(row_of(&app, "docs/config.md").is_some());
-        assert_eq!(cursor_path(&app), Path::new(ROOT).join("README.md"));
+    #[test]
+    fn a_click_opens_the_rest_of_a_folder_and_the_next_closes_it() {
+        let fs = test_fs::fixture_fs();
+        for clicked in ["the folder", "the rest"] {
+            let mut app = sifted_to("crates/core/lib.rs", &fs);
+
+            let row = if clicked == "the folder" {
+                row_of(&app, "crates/core").unwrap()
+            } else {
+                rest_row(&app).unwrap()
+            };
+            app.flip_fold(row, &fs);
+            assert!(row_of(&app, "crates/core/CLAUDE.md").is_some(), "{clicked}");
+            assert!(!app.rows().iter().any(Row::is_rest), "{clicked}");
+
+            app.flip_fold(row_of(&app, "crates/core").unwrap(), &fs);
+            assert_eq!(row_of(&app, "crates/core/lib.rs"), None, "{clicked}");
+        }
+    }
+
+    /// Types `keys`, which leave the shared row `crates/core` as `crates`, closed under the cursor.
+    #[track_caller]
+    fn assert_closes_to_crates(app: &mut App, keys: &str, fs: &MemFs) {
+        feed(app, keys, fs);
+        assert_eq!(relative_cursor_path(app), Path::new("crates"), "{keys}");
+        assert_eq!(row_of(app, "crates/core"), None, "{keys}");
+    }
+
+    #[test]
+    fn closing_a_shared_row_closes_every_folder_on_it() {
+        let fs = test_fs::fixture_fs();
+        // From the row as the agent left it, with its deepest folder whole, and with it closed.
+        for keys in ["h", "zc", "lza", "l<CR>", "lh"] {
+            let mut app = sifted_to("crates/core/lib.rs", &fs);
+            app.view
+                .move_to(row_of(&app, "crates/core").unwrap(), app.tree_lines());
+            assert_closes_to_crates(&mut app, keys, &fs);
+
+            feed(&mut app, "l", &fs);
+            assert!(row_of(&app, "crates/Cargo.toml").is_some(), "{keys}");
+            assert_eq!(row_of(&app, "crates/core/lib.rs"), None, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_shared_row_whose_deepest_folder_is_closed_closes_the_rest() {
+        let fs = test_fs::fixture_fs();
+        for keys in ["h", "zc"] {
+            let mut app = sifted_to("crates/core/lib.rs", &fs);
+            let core = app.tree.find(Path::new("crates/core")).unwrap();
+            app.tree.collapse(core);
+            app.refresh_rows(Cause::User(Some(core)));
+
+            assert_closes_to_crates(&mut app, keys, &fs);
+        }
+    }
+
+    #[test]
+    fn the_cursor_stays_on_the_rest_of_a_folder_while_the_agent_adds_to_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = sifted_to("crates/core/lib.rs", &fs);
+        app.view.move_to(rest_row(&app).unwrap(), app.tree_lines());
+
+        app.tree.sift(Path::new("crates/Cargo.toml"), &fs).unwrap();
+        app.refresh_rows(Cause::Agent);
+
+        assert_eq!(Some(app.cursor()), rest_row(&app));
     }
 
     #[test]
@@ -799,7 +931,7 @@ pub(super) mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = docs_opened_by_activity("");
 
-        // As a click on the folder's icon does, which leaves the cursor to the agent.
+        // As a click on the folder's icon does, which leaves the tree to the agent.
         app.flip_fold(row_of(&app, "docs").unwrap(), &fs);
         app.advance(test_fs::now() + Duration::from_secs(1), &fs);
 
@@ -824,10 +956,10 @@ pub(super) mod tests {
             assert!(row_of(&app, file).is_some(), "{file}");
         }
 
-        // As a click on the folder's icon does, which leaves the cursor to the agent.
-        app.flip_fold(row_of(&app, "two").unwrap(), &fs);
+        // As a click on the folder's icon does, which leaves the tree to the agent.
+        app.flip_fold(row_of(&app, "two/deep").unwrap(), &fs);
         app.advance(test_fs::now() + secs(61), &fs);
-        assert!(!expanded(&app, "two"));
+        assert!(!expanded(&app, "two/deep"));
     }
 
     #[test]
@@ -846,8 +978,8 @@ pub(super) mod tests {
         app.tree().node(id).is_expanded()
     }
 
-    /// An app with `config` whose `activity` at `NOW_MS` opened `docs` before the agent, and the
-    /// cursor with it, went on to `README.md`.
+    /// An app with `config` whose `activity` at `NOW_MS` opened `docs` before the agent went on to
+    /// `README.md`.
     fn docs_opened_by(config: &str, activity: Activity) -> App {
         let mut app = app_with_config(config);
         app.set_viewport(20);
@@ -940,23 +1072,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_folder_with_the_agents_cursor_in_it_closes_once_the_cursor_leaves() {
-        let fs = test_fs::fixture_fs();
-        let now = test_fs::now();
-        let mut app = app_with_config(AUTO_COLLAPSE_ON);
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
-        app.advance(now, &fs);
-
-        app.advance(now + secs(60), &fs);
-        assert!(docs_expanded(&app));
-        assert_eq!(app.next_collapse(now + secs(60)), None);
-
-        hear(&mut app, read_of("README.md", NOW_MS + 60_000));
-        app.advance(now + secs(60), &fs);
-        assert!(!docs_expanded(&app));
-    }
-
-    #[test]
     fn an_open_peek_keeps_its_file_while_activity_lands() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
@@ -1034,7 +1149,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_search_opens_no_folder_and_a_read_or_an_edit_does() {
+    fn a_call_of_any_kind_opens_the_folder_of_a_file_it_names() {
         let names_none = |kind| Activity {
             at: NOW_MS,
             ..test_fs::activity("call_1", kind, Phase::Started)
@@ -1048,28 +1163,26 @@ pub(super) mod tests {
             git_action: Some(GitAction::Commit),
             ..names_file(Kind::Git)
         };
-        for (case, records, opens) in [
-            ("a search", vec![names_file(Kind::Search)], false),
-            ("a read", vec![names_file(Kind::Read)], true),
-            ("an edit", vec![names_file(Kind::Write)], true),
-            ("an unknown tool", vec![names_file(Kind::Other)], false),
-            ("another program", in_shell(Kind::Shell), false),
-            ("a shell search", in_shell(Kind::Search), false),
-            ("a shell read", in_shell(Kind::Read), true),
-            ("a commit", vec![names_none(Kind::Git), commit], true),
+        for (case, records) in [
+            ("a search", vec![names_file(Kind::Search)]),
+            ("a read", vec![names_file(Kind::Read)]),
+            ("an edit", vec![names_file(Kind::Write)]),
+            ("an unknown tool", vec![names_file(Kind::Other)]),
+            ("another program", in_shell(Kind::Shell)),
+            ("a shell search", in_shell(Kind::Search)),
+            ("a shell read", in_shell(Kind::Read)),
+            ("a commit", vec![names_none(Kind::Git), commit]),
         ] {
             for phase in [Phase::Started, Phase::Succeeded, Phase::Failed] {
                 let mut app = app();
                 app.set_viewport(20);
-                let rows = app.rows().len();
                 for record in records.clone() {
                     touch(&mut app, Activity { phase, ..record });
                 }
 
                 app.advance(test_fs::now(), &test_fs::fixture_fs());
 
-                assert_eq!(docs_expanded(&app), opens, "{case} {phase:?}");
-                assert_eq!(app.rows().len() > rows, opens, "{case} {phase:?}");
+                assert!(row_of(&app, "docs/config.md").is_some(), "{case} {phase:?}");
                 assert!(app.is_animating(test_fs::now()), "{case} {phase:?}");
             }
         }
@@ -1168,12 +1281,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn only_a_call_of_a_listed_kind_opens_folders_scrolls_and_animates() {
+    fn only_a_call_of_a_listed_kind_opens_folders_and_animates() {
         let now = test_fs::now();
         let writes = "[activity]\nkinds = [\"write\"]\n";
         let writes_without_shimmer = format!("{writes}[shimmer]\nenabled = false\n");
 
-        for (config, activity, moves, animates) in [
+        for (config, activity, opens, animates) in [
             (writes, read_of("docs/config.md", NOW_MS), false, false),
             (
                 &writes_without_shimmer,
@@ -1196,13 +1309,12 @@ pub(super) mod tests {
         ] {
             let case = format!("{:?} under {config:?}", activity.kind);
             let mut app = app_with_config(config);
-            app.set_viewport(5);
+            app.set_viewport(20);
             touch(&mut app, activity);
 
             app.advance(now, &test_fs::fixture_fs());
 
-            assert_eq!(docs_expanded(&app), moves, "{case}");
-            assert_eq!(app.offset() > 0, moves, "{case}");
+            assert_eq!(docs_expanded(&app), opens, "{case}");
             assert_eq!(app.is_animating(now), animates, "{case}");
         }
     }

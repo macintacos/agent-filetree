@@ -5,17 +5,21 @@ use std::ffi::OsStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::theme::{self, Glyphs, Ink};
-use agent_filetree_core::{Agent, FeedLine, Outcome};
+use agent_filetree_core::{Agent, FeedLine, Kind, Outcome};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use super::command::CommandName;
-use super::{feed, ground, help, join, pointer, printable, saturate};
-use crate::app::{AgentState, App, GO_TO_AGENT_FILE, NEXT_CHANGED, TOGGLE_FEED, Target};
+use super::{feed, ground, help, join, pointer, printable, raise_text, saturate};
+use crate::app::{
+    AgentState, App, CornerIcon, CornerRest, GO_TO_AGENT_FILE, LONG_CALL, NEXT_CHANGED,
+    TOGGLE_FEED, Target, signs,
+};
 
-/// The blank cells between the words and the icon.
+/// The blank cells between the words and the icon, and between two signs: an icon can be drawn wider
+/// than its cell, so one blank would let two touch.
 const GAP: u16 = 2;
 
 /// Draws the corner at the right end of `area`, in its longest words that fit, or what a click
@@ -28,20 +32,27 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
     }
     let room = area.width - 1;
     let words_room = room.saturating_sub(GAP);
+    let mut corner = Corner::of(app, words_room, now);
+    if let Some(line) = help::footer(app) {
+        corner.signs.clear();
+        corner.subject.clear();
+        corner.forms = vec![line];
+    }
     let Corner {
+        signs,
         forms,
+        subject,
         words_target,
         icon,
-    } = Corner::of(app, words_room, now);
-    let forms = help::footer(app).map_or(forms, |line| vec![line]);
+    } = corner;
 
-    let words = longest(forms, words_room);
-    let words_width = cells_before_icon(&words);
+    let (signs, words) = fitting(signs, forms, words_room);
+    let words_width = cells_before_icon(&signs, &words);
     let hint = longest(hints(app), room);
     if !app.is_palette_open() {
         let width = if let Some(target) = words_target {
             let words_cells = Rect {
-                width: saturate(words.width()),
+                width: words_width.saturating_sub(GAP),
                 ..right_end(area, 1 + words_width)
             };
             app.place_target(words_cells, target);
@@ -65,8 +76,28 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
         let ground = app.control_ground(Target::Corner);
         ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
     } else {
-        frame.render_widget(words, right_end(area, 1 + words_width));
-        frame.render_widget(icon, right_end(area, 1));
+        let icons = placed(&signs, icon, saturate(words.width()));
+        let rest = CornerRest {
+            pane_width: frame.area().width,
+            icons: icons.iter().map(|(icon, _)| icon.clone()).collect(),
+            subject,
+        };
+        let drawn = app.settle_corner(rest, now);
+
+        // Oldest first, then the words, so that a sign slides out from behind what is new.
+        for (at, (_, glyph)) in drawn.icons.into_iter().zip(icons) {
+            let cell = right_end(area, 1 + at.from_end);
+            if at.from_end < area.width {
+                let span = glyph.fg(at.colour);
+                frame.render_widget(span, Rect { width: 1, ..cell });
+            }
+        }
+        let cells = Rect {
+            width: saturate(words.width()),
+            ..right_end(area, 1 + GAP + saturate(words.width()))
+        };
+        frame.render_widget(words, cells);
+        raise_text(frame.buffer_mut(), &app.shades(), cells, drawn.words_up);
         ground::raise_control(frame, app, right_end(area, 1));
     }
 }
@@ -75,16 +106,72 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
 /// fit beside it.
 pub(super) fn width(app: &App, room: u16, now: SystemTime) -> u16 {
     let words_room = room.saturating_sub(1 + GAP);
-    let words = longest(Corner::of(app, words_room, now).forms, words_room);
+    let corner = Corner::of(app, words_room, now);
+    let (signs, words) = fitting(corner.signs, corner.forms, words_room);
 
-    1 + cells_before_icon(&words)
+    1 + cells_before_icon(&signs, &words)
 }
 
-/// The cells `words` take beside the icon, the blank ones between them included.
-fn cells_before_icon(words: &Line) -> u16 {
-    match saturate(words.width()) {
+/// The cells `signs` and `words` take beside the icon, the blank ones between them included.
+fn cells_before_icon(signs: &[Sign], words: &Line) -> u16 {
+    match strip_width(signs, words) + saturate(words.width()) {
         0 => 0,
         width => width + GAP,
+    }
+}
+
+/// The cells `signs` take before `words`, the blank ones after each included.
+fn strip_width(signs: &[Sign], words: &Line) -> u16 {
+    let after_last = u16::from(words.width() > 0);
+
+    match saturate(signs.len()) {
+        0 => 0,
+        count => count + (count - 1) * GAP + after_last,
+    }
+}
+
+/// `signs`, then `icon`, each with where it rests beside words that take `words_width` cells.
+fn placed(
+    signs: &[Sign],
+    icon: Span<'static>,
+    words_width: u16,
+) -> Vec<(CornerIcon, Span<'static>)> {
+    let beside_icon = 1 + GAP;
+    let newest = match words_width {
+        0 => beside_icon,
+        width => beside_icon + width + 1,
+    };
+    let places = (0..signs.len())
+        .rev()
+        .map(|later| newest + saturate(later) * (1 + GAP));
+    let of_calls = signs.iter().zip(places).map(|(sign, from_end)| {
+        let call_id = Some(sign.call_id.clone());
+        (call_id, from_end, sign.icon.clone())
+    });
+
+    of_calls
+        .chain([(None, 0, icon)])
+        .map(|(call_id, from_end, glyph)| {
+            let colour = glyph.style.fg.unwrap_or_default();
+            let icon = CornerIcon {
+                call_id,
+                from_end,
+                colour,
+            };
+            (icon, glyph)
+        })
+        .collect()
+}
+
+/// `signs` and the longest of `forms` that fit `room` together, else the longest that fits alone.
+fn fitting(signs: Vec<Sign>, forms: Vec<Line<'static>>, room: u16) -> (Vec<Sign>, Line<'static>) {
+    let beside_signs = forms
+        .iter()
+        .find(|form| strip_width(&signs, form) + saturate(form.width()) <= room);
+
+    match beside_signs.cloned() {
+        Some(form) => (signs, form),
+        None => (Vec::new(), longest(forms, room)),
     }
 }
 
@@ -133,33 +220,39 @@ fn hints(app: &App) -> Vec<Line<'static>> {
 /// What the corner says at rest.
 #[derive(Debug)]
 struct Corner {
+    /// The turn's newest calls, oldest first.
+    signs: Vec<Sign>,
     /// Its words, from their longest form to their shortest.
     forms: Vec<Line<'static>>,
+    /// What the words are about: a call's id, else the words.
+    subject: String,
     /// What the words are to a click, when that is not what the icon is.
     words_target: Option<Target>,
+    icon: Span<'static>,
+}
+
+/// What stands for a call.
+#[derive(Debug)]
+struct Sign {
+    call_id: String,
+    /// One cell wide.
     icon: Span<'static>,
 }
 
 impl Corner {
     /// The corner at `now`, whose words have `room` cells.
     fn of(app: &App, room: u16, now: SystemTime) -> Self {
-        let glyphs = app.glyphs();
-        let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
         let room = usize::from(room);
-        let wording = Wording::new(app, room);
-        let icons = &glyphs.corner;
         if app.is_feed_shown() {
             return Self {
+                signs: Vec::new(),
                 forms: Vec::new(),
+                subject: String::new(),
                 words_target: None,
-                icon: Span::raw(icons.open),
+                icon: Span::raw(app.glyphs().corner.open),
             };
         }
 
-        let agents = app
-            .shown_family()
-            .map_or(0, |family| feed::active_agents(&family.feed, now));
-        let busy = Style::new().fg(theme::WORKING);
         let state = app.agent_state(now);
         let pointer = match state {
             AgentState::Waiting(_)
@@ -173,57 +266,7 @@ impl Corner {
             | AgentState::Ready { .. }
             | AgentState::Idle => pointer::line(app, room, now),
         };
-        let (forms, icon) = match state {
-            AgentState::Waiting(agent) => (
-                wording.plain([format!("waiting for {}", name(agent)), "waiting".to_owned()]),
-                Span::styled(icons.away, quiet),
-            ),
-            AgentState::Exited(agent) => (
-                wording.plain([format!("{} has exited", name(agent)), "exited".to_owned()]),
-                Span::styled(icons.away, quiet),
-            ),
-            AgentState::ServiceDown => (
-                wording.plain(["OpenCode isn't running", "not running"]),
-                Span::styled(icons.away, quiet),
-            ),
-            AgentState::Reconnecting => (
-                wording.plain(["reconnecting to OpenCode", "reconnecting"]),
-                Span::styled(icons.away, quiet),
-            ),
-            AgentState::Running(line) => (
-                wording.running(line, agents, now),
-                Span::styled(icons.working, busy),
-            ),
-            AgentState::Working => (
-                wording.plain(feed::agent_count(agents)),
-                Span::styled(icons.working, busy),
-            ),
-            AgentState::Stopped(line) => (
-                wording.trouble(line),
-                Span::styled(glyphs.failed, theme::ERROR),
-            ),
-            AgentState::Ready { agent, untested } => (
-                match untested {
-                    Some(version) => wording.plain([
-                        format!(
-                            "{} {} untested",
-                            name(agent),
-                            printable(OsStr::new(version))
-                        ),
-                        "untested".to_owned(),
-                    ]),
-                    None => {
-                        wording.plain([format!("{} ready", name(agent)), name(agent).to_owned()])
-                    }
-                },
-                Span::styled(icons.closed, quiet),
-            ),
-            AgentState::Finished { changed } => (
-                wording.changed(changed, app),
-                Span::styled(icons.closed, quiet),
-            ),
-            AgentState::Idle => (Vec::new(), Span::styled(icons.closed, quiet)),
-        };
+        let (forms, icon) = said(app, state, room, now);
         let words_target = match state {
             _ if pointer.is_some() => Some(Target::Key(&GO_TO_AGENT_FILE)),
             AgentState::Finished { .. } => Some(Target::Key(&NEXT_CHANGED)),
@@ -233,12 +276,112 @@ impl Corner {
             _ => None,
         };
 
+        let (signs, forms) = match pointer {
+            Some(line) => (Vec::new(), vec![line]),
+            None => (recent_signs(app, now), forms),
+        };
+        let subject = match state {
+            AgentState::Running(line) if !signs.is_empty() => line.call_id.clone(),
+            _ => forms.first().map_or_default(Line::to_string),
+        };
+
         Self {
+            signs,
+            forms,
+            subject,
             words_target,
-            forms: pointer.map_or(forms, |line| vec![line]),
             icon,
         }
     }
+}
+
+/// What the corner says of `state` in words, from their longest form to their shortest, where
+/// they have `room` cells, and the icon beside them.
+fn said(
+    app: &App,
+    state: AgentState<'_>,
+    room: usize,
+    now: SystemTime,
+) -> (Vec<Line<'static>>, Span<'static>) {
+    let glyphs = app.glyphs();
+    let icons = &glyphs.corner;
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    let busy = Style::new().fg(theme::WORKING);
+    let wording = Wording::new(app, room);
+    let agents = app
+        .shown_family()
+        .map_or(0, |family| feed::active_agents(&family.feed, now));
+
+    match state {
+        AgentState::Waiting(agent) => (
+            wording.plain([format!("waiting for {}", name(agent)), "waiting".to_owned()]),
+            Span::styled(icons.away, quiet),
+        ),
+        AgentState::Exited(agent) => (
+            wording.plain([format!("{} has exited", name(agent)), "exited".to_owned()]),
+            Span::styled(icons.away, quiet),
+        ),
+        AgentState::ServiceDown => (
+            wording.plain(["OpenCode isn't running", "not running"]),
+            Span::styled(icons.away, quiet),
+        ),
+        AgentState::Reconnecting => (
+            wording.plain(["reconnecting to OpenCode", "reconnecting"]),
+            Span::styled(icons.away, quiet),
+        ),
+        AgentState::Running(line) => (
+            wording.running(line, agents, now),
+            Span::styled(icons.working, busy),
+        ),
+        AgentState::Working => {
+            let count = wording.plain(feed::agent_count(agents));
+            let forms = count.into_iter().chain([Line::default()]).collect();
+            (forms, Span::styled(icons.working, busy))
+        }
+        AgentState::Stopped(line) => (
+            wording.trouble(line),
+            Span::styled(glyphs.failed, theme::ERROR),
+        ),
+        AgentState::Ready { agent, untested } => (
+            match untested {
+                Some(version) => wording.plain([
+                    format!(
+                        "{} {} untested",
+                        name(agent),
+                        printable(OsStr::new(version))
+                    ),
+                    "untested".to_owned(),
+                ]),
+                None => wording.plain([format!("{} ready", name(agent)), name(agent).to_owned()]),
+            },
+            Span::styled(icons.closed, quiet),
+        ),
+        AgentState::Finished { changed } => (
+            wording.changed(changed, app),
+            Span::styled(icons.closed, quiet),
+        ),
+        AgentState::Idle => (vec![Line::default()], Span::styled(icons.closed, quiet)),
+    }
+}
+
+/// The signs of the turn's newest calls, oldest first, each older one fainter.
+fn recent_signs(app: &App, now: SystemTime) -> Vec<Sign> {
+    let shades = app.shades();
+    let calls = app.recent_calls(now);
+    let ages = (0..calls.len()).rev();
+
+    calls
+        .iter()
+        .zip(ages)
+        .map(|(call, age)| {
+            let sign = feed::sign(call, app.signs());
+            let colour = sign.style.fg.unwrap_or_default();
+            Sign {
+                call_id: call.call_id.clone(),
+                icon: sign.fg(shades.receded(colour, age)),
+            }
+        })
+        .collect()
 }
 
 /// How the corner puts words together.
@@ -266,8 +409,8 @@ impl<'a> Wording<'a> {
             .collect()
     }
 
-    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room. A
-    /// command that has ended keeps the time it took.
+    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room. The
+    /// time shows once it is long, and a call that has ended keeps the time it took.
     fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
         let names = subjects(line, self.room);
         let until = if line.outcome == Outcome::InProgress {
@@ -275,7 +418,11 @@ impl<'a> Wording<'a> {
         } else {
             UNIX_EPOCH + Duration::from_millis(line.at)
         };
-        let time = feed::elapsed(line.started_at, until);
+        let started = UNIX_EPOCH + Duration::from_millis(line.started_at);
+        let is_long = until
+            .duration_since(started)
+            .is_ok_and(|ran| ran >= LONG_CALL);
+        let time = is_long.then(|| feed::elapsed(line.started_at, until));
         let agents = feed::agent_count(agents);
 
         let with_agents = agents
@@ -284,7 +431,7 @@ impl<'a> Wording<'a> {
         with_agents
             .chain(names.iter().map(|name| (name, None)))
             .map(|(name, agents)| {
-                let facts = [Some(name), Some(&time), agents].into_iter().flatten();
+                let facts = [Some(name), time.as_ref(), agents].into_iter().flatten();
                 join(
                     facts.map(|fact| Span::styled(fact.clone(), self.quiet)),
                     self.glyphs,
@@ -329,10 +476,16 @@ impl<'a> Wording<'a> {
 }
 
 /// What `line`'s call was about, from its longest form to its shortest: its command, in those that
-/// fit `room` cells, else its file's name.
+/// fit `room` cells, else its file's name, but for an MCP server's tool the tool's own.
 fn subjects(line: &FeedLine, room: usize) -> Vec<String> {
     if let Some(command) = CommandName::all(&line.commands).first() {
         return command.forms(room);
+    }
+
+    if line.kind == Kind::Other
+        && let Some((_, tool)) = signs::server_and_tool(&line.tool)
+    {
+        return vec![printable(OsStr::new(&tool.replace('_', " ")))];
     }
 
     line.paths
@@ -421,11 +574,12 @@ mod tests {
         call.commands.insert(0, "cd /w".into());
         let mut app = after([call]);
         for (width, expected) in [
-            (55, "cargo nextest run --workspace --all-features - 14s"),
-            (54, "cargo nextest run --workspace - 14s"),
-            (39, "cargo nextest run - 14s"),
-            (28, "cargo nextest run - 14s"),
-            (27, "cargo nextest - 14s"),
+            (57, "$ cargo nextest run --workspace --all-features - 14s"),
+            (56, "$ cargo nextest run --workspace - 14s"),
+            (30, "$ cargo nextest run - 14s"),
+            (29, "$ cargo nextest - 14s"),
+            (18, "$ cargo - 14s"),
+            (17, "cargo - 14s"),
             (16, "cargo - 14s"),
             (15, ""),
             (1, ""),
@@ -434,8 +588,8 @@ mod tests {
 
             assert_eq!(words(&mut app, width, 14), expected, "{width}");
         }
-        assert_eq!(footer(&mut app, 28, 14), "? cargo nextest run - 14s  *");
-        assert_eq!(footer(&mut app, 28, 61), "?  cargo nextest run - 1m  *");
+        assert_eq!(footer(&mut app, 30, 14), "? $ cargo nextest run - 14s  *");
+        assert_eq!(footer(&mut app, 30, 61), "?  $ cargo nextest run - 1m  *");
     }
 
     #[test]
@@ -447,7 +601,7 @@ mod tests {
         ended.at += 2_400;
         follow(&mut app, Followed::Activity(vec![ended]));
 
-        assert_eq!(words(&mut app, 34, 3).0, "cargo test - 2s");
+        assert_eq!(words(&mut app, 34, 3).0, "$ cargo test - 2s");
     }
 
     #[test]
@@ -457,7 +611,7 @@ mod tests {
 
         assert_eq!(
             footer(&mut app, 34, 14),
-            "/ses . 0    cargo nextest - 14s  *"
+            "/ses . 0  $ cargo nextest - 14s  *"
         );
     }
 
@@ -488,10 +642,141 @@ mod tests {
     }
 
     #[test]
-    fn a_working_agent_shows_its_icon_alone() {
-        let mut app = after([command("cargo test", Phase::Started)]);
+    fn the_last_calls_signs_lead_the_words_and_fade_with_age() {
+        let call = |id: &str, kind, phase| Activity {
+            at: NOW_MS,
+            ..test_fs::activity(id, kind, phase)
+        };
+        let mut app = after([
+            call("a", Kind::Search, Phase::Succeeded),
+            call("b", Kind::Read, Phase::Succeeded),
+            call("c", Kind::Search, Phase::Succeeded),
+            command("cargo test", Phase::Started),
+        ]);
+        for (width, expected) in [
+            (34, "?  R  ?  $ cargo test"),
+            (24, "?  R  ?  $ cargo"),
+            (15, "cargo test"),
+        ] {
+            assert_eq!(words(&mut app, width, 1).0, expected, "{width}");
+        }
 
-        assert_eq!(words(&mut app, 34, 1), (String::new(), "*".to_owned()));
+        app.set_shades(&van_helsing_shades());
+        let terminal = drawn(&mut app, 34, 1);
+        let row = row_text(&terminal, 11);
+        let start = u16::try_from(row.find("?  R  ?  $").unwrap()).unwrap();
+        let colour = |x: u16| terminal.backend().buffer()[(start + x, 11)].fg;
+        let shades = van_helsing_shades();
+        assert_eq!(colour(9), Color::Cyan);
+        assert_eq!(colour(6), shades.receded(Color::Reset, 1));
+        assert_eq!(colour(3), shades.receded(Color::Reset, 2));
+        assert_eq!(colour(0), shades.receded(Color::Reset, 3));
+    }
+
+    /// An app that has drawn the corner 34 columns wide after a read and a search, and then hears
+    /// `next`.
+    fn turning(config: &str, next: Activity) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        app.set_shades(&van_helsing_shades());
+        follow(&mut app, test_fs::shows("ses_a", test_fs::ROOT));
+        for (id, kind) in [("a", Kind::Read), ("b", Kind::Search)] {
+            let call = Activity {
+                at: NOW_MS,
+                ..test_fs::activity(id, kind, Phase::Succeeded)
+            };
+            follow(&mut app, Followed::Activity(vec![call]));
+        }
+        corner_after(&mut app, 34, 0);
+        follow(&mut app, Followed::Activity(vec![next]));
+        app
+    }
+
+    /// The last 24 cells of the footer of `app`, `ms` after `NOW_MS`, and their colours.
+    fn corner_after(app: &mut App, width: u16, ms: u64) -> (String, Vec<Color>) {
+        let terminal = render_after(app, (width, 12), Duration::from_millis(ms));
+        let row = row_text(&terminal, 11);
+        let start = width - 24;
+        let colours = (start..width).map(|x| terminal.backend().buffer()[(x, 11)].fg);
+
+        (row[usize::from(start)..].to_owned(), colours.collect())
+    }
+
+    #[test]
+    fn a_new_calls_sign_comes_up_and_the_ones_before_it_slide_out_from_behind_it() {
+        let read = Activity {
+            at: NOW_MS + 10,
+            ..test_fs::activity("c", Kind::Read, Phase::Succeeded)
+        };
+        let mut app = turning("", read);
+        for (ms, expected) in [
+            (10, "                 R  R  *"),
+            (30, "                R  ?R  *"),
+            (60, "               R  ? R  *"),
+            (100, "              R  ?  R  *"),
+            (160, "              R  ?  R  *"),
+        ] {
+            assert_eq!(corner_after(&mut app, 34, ms).0, expected, "{ms} ms");
+        }
+
+        let mut app = turning("", command("cargo test", Phase::Started));
+        let colours = |app: &mut App, ms| {
+            let (row, colours) = corner_after(app, 34, ms);
+            [
+                colours[row.find('$').unwrap()],
+                colours[row.find("cargo").unwrap()],
+            ]
+        };
+        let first = colours(&mut app, 0);
+        let half_way = colours(&mut app, 50);
+        let at_rest = colours(&mut app, 150);
+        let shades = van_helsing_shades();
+        assert_eq!(at_rest, [Color::Cyan, shades.ink(Ink::Quiet)]);
+        for part in 0..2 {
+            assert_ne!(first[part], half_way[part], "part {part}");
+            assert_ne!(half_way[part], at_rest[part], "part {part}");
+        }
+    }
+
+    #[test]
+    fn the_corner_moves_for_a_change_but_never_for_the_seconds_or_a_resize() {
+        let running = || command("cargo test", Phase::Started);
+        let off = "[shimmer]\nenabled = false\n";
+        for (case, config, next_width, ms, moves) in [
+            ("a new call", "", 34, 0, true),
+            ("a new call, with motion off", off, 34, 0, false),
+            ("a new call in a pane of another width", "", 40, 0, false),
+        ] {
+            let mut app = turning(config, running());
+            corner_after(&mut app, next_width, ms);
+
+            assert_eq!(app.is_stroking(test_fs::now()), moves, "{case}");
+        }
+
+        for config in ["", "[activity]\nkinds = [\"read\"]\n"] {
+            let mut app = turning(config, running());
+            for ms in [0, 9_000, 10_000] {
+                corner_after(&mut app, 34, ms);
+            }
+
+            let now = test_fs::now() + Duration::from_secs(10);
+            assert!(!app.is_stroking(now), "{config}");
+        }
+    }
+
+    #[test]
+    fn a_turn_that_waits_keeps_its_last_signs_until_it_ends() {
+        let mut app = after([Activity {
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Read, Phase::Succeeded)
+        }]);
+        assert_eq!(words(&mut app, 34, 60).0, "R");
+
+        let ends = Followed::TurnEnds {
+            root: "ses_a".into(),
+            ats: vec![NOW_MS + 1],
+        };
+        follow(&mut app, ends);
+        assert_eq!(words(&mut app, 34, 60).0, "");
     }
 
     #[test]
@@ -509,12 +794,12 @@ mod tests {
             by("3", "y"),
         ]);
 
-        assert_eq!(words(&mut one, 34, 1).0, "1 subagent");
+        assert_eq!(words(&mut one, 34, 1).0, "R 1 subagent");
         for (width, expected) in [
-            (41, "cargo nextest run - 9s - 2 subagents"),
-            (40, "cargo nextest - 9s - 2 subagents"),
-            (31, "cargo - 9s - 2 subagents"),
-            (28, "cargo nextest run - 9s"),
+            (49, "R  R  $ cargo nextest run - 9s - 2 subagents"),
+            (47, "R  R  $ cargo nextest - 9s - 2 subagents"),
+            (39, "R  R  $ cargo - 9s - 2 subagents"),
+            (34, "R  R  $ cargo nextest - 9s"),
         ] {
             assert_eq!(words(&mut two, width, 9).0, expected, "{width}");
         }

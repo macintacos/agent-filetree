@@ -1,5 +1,6 @@
-//! Whose the tree's cursor is: the agent's, which takes it to each file it reads, changes or
-//! commits, or the user's.
+//! When the agent may move the tree: it opens folders to its files and takes the tree to its
+//! directory, but it never moves the cursor. Only the user's input does, `f` among it, which goes to
+//! the agent's file.
 
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
@@ -13,13 +14,13 @@ use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use super::activity::ShownTouches;
 use super::shimmer::in_root;
 use super::view::Direction;
-use super::{App, Flow, Notice, PaneFocus};
+use super::{App, Cause, Flow, Notice, PaneFocus};
 
-/// Gives the cursor to the agent, starting on the file it is on.
+/// Takes the cursor to the file the agent is on.
 pub const GO_TO_AGENT_FILE: Action = Action {
     name: "go_to_agent_file",
     default_keys: &["f"],
-    description: "follow the agent",
+    description: "go to the agent's file",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&GO_TO_AGENT_FILE];
@@ -31,31 +32,31 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     }
     app.close_file();
     app.leave_feed();
-    app.give_to_agent(Next::Asked);
+    app.give_to_agent();
+    app.hands.is_asked = true;
 
     Some(Flow::Redraw)
 }
 
 /// How many rows show above and below the agent's file.
 const CONTEXT: usize = 2;
-/// How long the tree waits after the pointer moves over it, so no row slides away from a user
-/// who is aiming at it.
-const POINTER_HOLD: Duration = Duration::from_secs(2);
-/// How long after the last input the cursor goes back to the agent when the terminal can't say
-/// that the user left the pane.
+/// How long the tree waits after the user's last input or the pointer's last move over it, so no row
+/// slides away from a user who is aiming at it.
+const AIM_HOLD: Duration = Duration::from_secs(2);
+/// How long after the last input the agent may take the tree to another folder when the terminal
+/// can't say that the user left the pane.
 const IDLE: Duration = Duration::from_secs(30);
 
-/// Whose the cursor is, and where the agent takes it next.
+/// Whose the tree is, and what the user last did.
 #[derive(Debug, Default)]
 pub(super) struct Hands {
     holder: Holder,
-    next: Next,
+    /// Whether the user asked for the agent's file since the last frame.
+    is_asked: bool,
     /// The last key press, click, drag or wheel turn.
     last_input: Option<SystemTime>,
     /// The last key press or button release.
     last_act: Option<SystemTime>,
-    /// Until when the agent leaves the cursor where a prompt put it.
-    held_until: Option<SystemTime>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -72,31 +73,6 @@ pub struct AgentPointer {
     pub direction: Option<Direction>,
     pub badge: Badge,
     pub name: String,
-}
-
-/// Which of the agent's files takes the cursor next.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Next {
-    /// The one a call runs on, else the newest.
-    #[default]
-    Current,
-    /// The same, for a key press, which hears when there is none.
-    Asked,
-    /// The one a call runs on, else the next one touched.
-    Running,
-    /// The newest one touched after this, in epoch milliseconds.
-    After(u64),
-}
-
-impl Next {
-    /// Whether the file of `touch` may take the cursor at `now`.
-    fn takes(self, touch: &Touch, now: SystemTime) -> bool {
-        match self {
-            Self::Current | Self::Asked => true,
-            Self::Running => touch.is_running(epoch_millis(now)),
-            Self::After(at) => touch.at > at,
-        }
-    }
 }
 
 impl App {
@@ -143,38 +119,24 @@ impl App {
         Some(now.duration_since(last_input).unwrap_or_default())
     }
 
-    /// Makes the cursor the user's: the agent neither moves the tree nor opens a folder in it.
+    /// Makes the tree the user's: the agent leaves it at its root.
     pub(super) fn give_to_user(&mut self) {
         self.hands.holder = Holder::User;
     }
 
-    /// Makes the cursor the agent's, which goes to the file `next` picks.
-    pub(super) fn give_to_agent(&mut self, next: Next) {
+    /// Makes the tree the agent's, which may take it to its own directory.
+    pub(super) fn give_to_agent(&mut self) {
         self.hands.holder = Holder::Agent;
-        self.hands.next = next;
-        self.hands.held_until = None;
     }
 
-    pub(super) fn is_cursor_users(&self) -> bool {
+    pub(super) fn is_tree_users(&self) -> bool {
         self.hands.holder == Holder::User
     }
 
-    /// Leaves the cursor where it is until `until`, without making it the user's.
-    pub(super) fn hold_cursor(&mut self, until: SystemTime) {
-        self.hands.held_until = Some(until);
-    }
-
-    /// Gives the cursor back to the agent once the user left it, unless a view of theirs shows.
+    /// Gives the tree back to the agent once the user left it, unless a view of theirs shows.
     pub(super) fn hand_back(&mut self) {
-        if self.is_cursor_users() && !self.has_users_view() {
-            self.give_to_agent(Next::Running);
-        }
-    }
-
-    /// Starts on the file of a session that just came to show, unless a view of the user's does.
-    pub(super) fn start_with_agent(&mut self) {
         if !self.has_users_view() {
-            self.give_to_agent(Next::Current);
+            self.give_to_agent();
         }
     }
 
@@ -195,78 +157,81 @@ impl App {
         }
     }
 
-    /// How long until the agent may move the tree, zero when it may now; `None` while only input
-    /// can let it: the cursor is the user's, a list or a prompt has the keys, or a button is down.
+    /// How long until the agent may take the tree to another folder, zero when it may now; `None`
+    /// while only input can let it: the tree is the user's, a list or a prompt has the keys, or a
+    /// button is down.
     pub(super) fn agent_turn_in(&self, now: SystemTime) -> Option<Duration> {
-        let is_held = self.is_cursor_users()
-            || self.is_palette_open()
-            || self.search.prompt().is_open()
-            || self.is_button_down();
-        if is_held {
+        self.reveals_in(now).filter(|_| !self.is_tree_users())
+    }
+
+    /// How long until folders may open to the agent's files, zero when they may now; `None` while a
+    /// list or a prompt has the keys, or a button is down.
+    fn reveals_in(&self, now: SystemTime) -> Option<Duration> {
+        if self.is_palette_open() || self.search.prompt().is_open() || self.is_button_down() {
             return None;
         }
 
-        let pointer_rests_at = self.pointer_moved_over_tree().map(|at| at + POINTER_HOLD);
-        let wait = [self.hands.held_until, pointer_rests_at]
+        let last_input = self.hands.last_input.filter(|_| self.is_tree_users());
+        let wait = [last_input, self.pointer_moved_over_tree()]
             .into_iter()
             .flatten()
-            .filter_map(|until| until.duration_since(now).ok())
+            .filter_map(|aimed| (aimed + AIM_HOLD).duration_since(now).ok())
             .max();
 
         Some(wait.unwrap_or_default())
     }
 
-    /// How long until a file the agent touched meanwhile takes the cursor; `None` while none
-    /// waits for the clock alone.
-    pub(super) fn next_follow(&self, now: SystemTime) -> Option<Duration> {
-        self.agent_turn_in(now)
-            .filter(|wait| !wait.is_zero() && !self.next_agent_files(now).is_empty())
+    /// How long until a folder opens to a file the agent touched meanwhile; `None` while none waits
+    /// for the clock alone.
+    pub(super) fn next_reveal(&self, now: SystemTime) -> Option<Duration> {
+        self.reveals_in(now)
+            .filter(|wait| !wait.is_zero() && self.has_unrevealed(now))
     }
 
-    /// Reveals the files the agent read, changed or committed and takes the cursor to the next of
-    /// them that has a row, when the tree is the agent's to move at `now`. One whose row has yet to
-    /// come keeps its turn.
+    /// Opens folders to the files the agent touched, when they may open at `now`, and takes the
+    /// cursor to the agent's file when the user asked for it.
     pub(super) fn follow_agent(&mut self, now: SystemTime, fs: &impl Fs) {
         self.hand_back_when_idle(now);
-        if self.agent_turn_in(now) != Some(Duration::ZERO) {
-            return;
+        if self.reveals_in(now) == Some(Duration::ZERO) {
+            self.reveal_recent(now, fs);
         }
 
-        self.reveal_recent(now, fs);
+        if std::mem::take(&mut self.hands.is_asked) {
+            self.go_to_agent_file(now, fs);
+        }
+    }
 
-        let files = self.next_agent_files(now);
-        let is_asked = self.hands.next == Next::Asked;
-        self.hands.next = self.newest_met(now).map_or(Next::Current, Next::After);
-
-        let row = files
+    fn go_to_agent_file(&mut self, now: SystemTime, fs: &impl Fs) {
+        let row = self
+            .agent_files(now)
             .into_iter()
             .find_map(|(path, at)| self.open_to(&path, at, fs));
+
         if let Some(row) = row {
             self.view.move_near(row, CONTEXT, self.tree_lines());
+            self.note_selection();
             self.show_folder();
-            self.notice.take_if(|notice| *notice == Notice::NoAgentFile);
-        } else if is_asked {
+        } else {
             self.notice = Some(Notice::NoAgentFile);
         }
     }
 
-    /// The paths and starts of the touches that may take the cursor next, the first choice first. A
-    /// moved file takes it to its new row alone. One in a closed folder may turn out to have no
-    /// row.
-    fn next_agent_files(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let next = self.hands.next;
+    /// The paths and starts of the touches on files, those of running calls first, then the newest.
+    /// A moved file counts in its new row alone. One in a closed folder may turn out to have no row.
+    fn agent_files(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
         let Some(touches) = self.shown_touches() else {
             return Vec::new();
         };
 
         let mut files: Vec<_> = file_touches(&touches, self.root())
             .filter(|(_, touch)| touches.destination(touch).is_none())
-            .filter(|(path, touch)| next.takes(touch, now) && !self.lacks_row(path))
+            .filter(|(path, _)| !touches.leaves_out(path) && !self.lacks_row(path))
             .collect();
         files.sort_by_key(|&(path, touch)| {
-            let is_running =
-                matches!(next, Next::Current | Next::Asked) && touch.is_running(epoch_millis(now));
-            (Reverse((is_running, touch.at)), path)
+            (
+                Reverse((touch.is_running(epoch_millis(now)), touch.at)),
+                path,
+            )
         });
 
         files
@@ -288,37 +253,25 @@ impl App {
                     self.tree.collapse(id);
                 }
             }
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::User(self.cursor_node()));
         }
 
         row
     }
 
-    /// The start of the newest touch that had its turn with the cursor at `now`: every one but
-    /// those the cursor goes to once their rows come, and those on a moved file's old row.
-    fn newest_met(&self, now: SystemTime) -> Option<u64> {
-        let next = self.hands.next;
-        let touches = self.shown_touches()?;
-
-        file_touches(&touches, self.root())
-            .filter(|(_, touch)| touches.destination(touch).is_none())
-            .filter(|(path, touch)| !(next.takes(touch, now) && self.awaits_row(path, touch, now)))
-            .map(|(_, touch)| touch.at)
-            .max()
-    }
-
-    /// The file a call runs on while the cursor is the user's and neither a row on screen nor the
-    /// page over the tree stands for it.
+    /// The file a call runs on while neither a row on screen nor the page over the tree stands for it.
     pub fn agent_pointer(&self, now: SystemTime) -> Option<AgentPointer> {
-        if !self.is_cursor_users() || self.is_palette_open() {
+        if self.is_palette_open() {
             return None;
         }
         let touches = self.shown_touches()?;
         let (path, touch) = file_touches(&touches, self.root())
-            .filter(|(_, touch)| touch.is_running(epoch_millis(now)))
+            .filter(|(path, touch)| {
+                touch.is_running(epoch_millis(now)) && !touches.leaves_out(path)
+            })
             .max_by_key(|(path, touch)| (touch.at, Reverse(*path)))?;
 
-        let row = path.ancestors().find_map(|path| self.row_of(path))?;
+        let row = self.row_standing_for(path)?;
         let direction = if self.is_page_covering() {
             if self.page_path() == Some(path) {
                 return None;
@@ -370,7 +323,6 @@ pub(crate) mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use agent_filetree::rex::News;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::watch::Changes;
     use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
@@ -380,7 +332,7 @@ pub(crate) mod tests {
     use super::Direction;
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, started_edit_of, touch};
     use crate::app::tests::{app, app_with_tree, feed, relative_cursor_path};
-    use crate::app::{self, App, AppEvent, Notice, flow_for_event, flow_for_input, flow_for_mouse};
+    use crate::app::{App, AppEvent, Notice, flow_for_event, flow_for_input, flow_for_mouse};
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -403,7 +355,12 @@ pub(crate) mod tests {
     }
 
     /// Sends `kind` at `column` and `row`, `millis` after the fixture's now, noted as input.
-    fn mouse(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16), millis: u64) {
+    pub(in crate::app) fn mouse(
+        app: &mut App,
+        kind: MouseEventKind,
+        (column, row): (u16, u16),
+        millis: u64,
+    ) {
         let event = MouseEvent {
             kind,
             column,
@@ -437,60 +394,127 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_cursor_starts_on_the_file_a_call_runs_on() {
-        let mut app = app();
-        app.set_viewport(12);
-        touch(&mut app, started_edit_of("README.md", NOW_MS - 20_000));
-        hear(&mut app, read_of("modified.rs", NOW_MS - 10_000));
+    fn the_agents_work_leaves_the_cursor_on_its_row_and_that_row_where_it_shows() {
+        for file in [
+            "crates/Cargo.toml",
+            "docs/config.md",
+            "README.md",
+            "gone.rs",
+        ] {
+            for keys in ["gg", "jjj", "Gkk"] {
+                let mut app = app();
+                app.set_viewport(8);
+                press(&mut app, keys);
+                advance(&mut app, 0);
+                let place = |app: &App| (relative_cursor_path(app), app.cursor() - app.offset());
+                let before = place(&app);
 
-        advance(&mut app, 0);
-        assert_cursor(&app, "README.md");
+                for (call, millis) in [
+                    (started_edit_of(file, NOW_MS + 10_000), 10_000),
+                    (ended_edit_of(file, NOW_MS + 11_000), 11_000),
+                ] {
+                    touch(&mut app, call);
+                    advance(&mut app, millis);
 
-        advance(&mut app, 100);
-        assert_cursor(&app, "README.md");
+                    assert_eq!(place(&app), before, "{file} at {millis} after {keys:?}");
+                }
+                blur(&mut app);
+                advance(&mut app, 60_000);
+
+                assert_eq!(place(&app), before, "{file} after {keys:?} and leaving");
+            }
+        }
     }
 
     #[test]
-    fn the_cursor_starts_on_the_newest_file_when_no_call_runs() {
-        let mut app = app();
-        app.set_viewport(12);
-        touch(&mut app, read_of("docs/config.md", NOW_MS - 600_000));
-        hear(&mut app, read_of("modified.rs", NOW_MS - 900_000));
+    fn a_shared_row_that_splits_leaves_the_cursor_on_the_folder_the_user_chose() {
+        for (moves_off_and_back, chosen) in [(false, "crates"), (true, "crates/core")] {
+            let mut app = app();
+            app.set_viewport(12);
+            press(&mut app, "zMggj");
+            advance(&mut app, 0);
+            touch(&mut app, read_of("crates/core/lib.rs", NOW_MS + 10_000));
+            advance(&mut app, 10_000);
+            assert_cursor(&app, "crates/core");
+            if moves_off_and_back {
+                press(&mut app, "jk");
+            }
 
-        advance(&mut app, 0);
+            hear(&mut app, read_of("crates/Cargo.toml", NOW_MS + 20_000));
+            advance(&mut app, 20_000);
 
-        assert_cursor(&app, "docs/config.md");
+            assert_cursor(&app, chosen);
+        }
     }
 
     #[test]
-    fn the_cursor_goes_to_each_file_the_agent_touches() {
+    fn a_folder_that_opens_above_the_cursor_moves_the_view_with_it() {
+        let mut app = app();
+        app.set_viewport(8);
+        press(&mut app, "zMG");
+        advance(&mut app, 0);
+        let (cursor, line) = (app.cursor(), app.cursor() - app.offset());
+
+        touch(&mut app, read_of("docs/config.md", NOW_MS + 10_000));
+        advance(&mut app, 10_000);
+
+        assert_eq!(app.cursor(), cursor + 1);
+        assert_eq!(app.cursor() - app.offset(), line);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_the_row_of_a_file_the_agent_deletes() {
         let mut app = following();
+        press(&mut app, "f");
+        advance(&mut app, 0);
+        assert_cursor(&app, "modified.rs");
+        let mut fs = test_fs::fixture_fs();
+        fs.dirs
+            .get_mut(Path::new(ROOT))
+            .unwrap()
+            .retain(|entry| entry.name != "modified.rs");
+
+        hear(
+            &mut app,
+            Activity {
+                write_kind: Some(WriteKind::Deleted),
+                ..ended_edit_of("modified.rs", NOW_MS + 1_000)
+            },
+        );
+        rescan(&mut app, &fs, 1_100);
+
+        assert_cursor(&app, "modified.rs");
+    }
+
+    #[test]
+    fn f_goes_to_the_agents_file_once() {
+        let mut app = following();
+        press(&mut app, "gg");
+
+        press(&mut app, "f");
+        advance(&mut app, 1_000);
         assert_cursor(&app, "modified.rs");
 
-        hear(&mut app, started_edit_of("docs/config.md", NOW_MS + 1_000));
-        advance(&mut app, 1_000);
-        assert_cursor(&app, "docs/config.md");
-
-        hear(&mut app, ended_edit_of("docs/config.md", NOW_MS + 2_000));
-        hear(&mut app, read_of("README.md", NOW_MS + 3_000));
-        advance(&mut app, 3_000);
-        assert_cursor(&app, "README.md");
+        hear(&mut app, read_of("README.md", NOW_MS + 2_000));
+        advance(&mut app, 2_000);
+        assert_cursor(&app, "modified.rs");
     }
 
     #[test]
-    fn the_agents_file_shows_with_two_rows_around_it() {
+    fn f_shows_the_agents_file_with_two_rows_around_it() {
         let mut app = app();
         app.set_viewport(5);
-        touch(&mut app, read_of("ignored.log", NOW_MS));
+        touch(&mut app, read_of("image.png", NOW_MS));
 
+        press(&mut app, "f");
         advance(&mut app, 0);
 
-        let line = app.cursor() - app.offset();
-        assert_eq!(line, 2);
+        assert_cursor(&app, "image.png");
+        assert_eq!(app.cursor() - app.offset(), 2);
     }
 
     #[test]
-    fn a_folder_the_agent_searches_never_takes_the_cursor() {
+    fn f_leaves_a_folder_the_agent_searched_alone() {
         let mut app = following();
         hear(
             &mut app,
@@ -501,94 +525,29 @@ pub(crate) mod tests {
             },
         );
 
-        advance(&mut app, 1_000);
-
-        assert_cursor(&app, "modified.rs");
-    }
-
-    #[test]
-    fn a_key_a_click_or_the_wheel_takes_the_cursor_from_the_agent() {
-        type Act = fn(&mut App);
-        let acts: [(&str, Act); 4] = [
-            ("a key", |app| press(app, "k")),
-            ("a click", |app| click(app, (20, 2), 0)),
-            ("a click on the blank", |app| {
-                app.clear_targets();
-                app.set_areas(Rect::new(0, 0, 40, 30), None);
-                click(app, (20, 25), 0);
-            }),
-            ("the wheel", |app| {
-                mouse(app, MouseEventKind::ScrollUp, (20, 1), 0);
-            }),
-        ];
-
-        for (name, act) in acts {
-            let mut app = following();
-            act(&mut app);
-            let (cursor, offset) = (relative_cursor_path(&app), app.offset());
-
-            hear(&mut app, read_of("docs/config.md", NOW_MS + 10_000));
-            advance(&mut app, 10_000);
-
-            assert_eq!(relative_cursor_path(&app), cursor, "after {name}");
-            assert_eq!(app.offset(), offset, "after {name}");
-            let docs = app.tree().find(Path::new("docs")).unwrap();
-            assert!(!app.tree().node(docs).is_expanded(), "after {name}");
-        }
-    }
-
-    #[test]
-    fn ways_to_look_leave_the_cursor_to_the_agent() {
-        type Act = fn(&mut App);
-        let acts: [(&str, Act); 7] = [
-            ("help", |app| press(app, "?<Esc>")),
-            ("hovering", |app| {
-                mouse(app, MouseEventKind::Moved, (20, 1), 0);
-            }),
-            ("an icon", |app| click(app, (0, 1), 0)),
-            ("opening the activity", |app| press(app, "A")),
-            ("resizing the activity", |app| press(app, "A<C-w>+<C-w>-")),
-            ("the corner", |app| {
-                app.place_target(Rect::new(39, 20, 1, 1), app::Target::Corner);
-                click(app, (39, 20), 0);
-                assert!(app.is_feed_shown());
-            }),
-            ("the activity's rule", |app| {
-                press(app, "A");
-                app.set_feed_area(Rect::new(0, 12, 40, 8));
-                mouse(app, MouseEventKind::Down(MouseButton::Left), (5, 12), 0);
-                mouse(app, MouseEventKind::Drag(MouseButton::Left), (5, 10), 0);
-                mouse(app, MouseEventKind::Up(MouseButton::Left), (5, 10), 0);
-            }),
-        ];
-
-        for (name, act) in acts {
-            let mut app = following();
-            act(&mut app);
-
-            hear(&mut app, read_of("README.md", NOW_MS + 10_000));
-            advance(&mut app, 10_000);
-
-            assert_eq!(
-                relative_cursor_path(&app),
-                Path::new("README.md"),
-                "after {name}"
-            );
-        }
-    }
-
-    #[test]
-    fn f_goes_to_the_agents_file_and_follows_on() {
-        let mut app = following();
-        press(&mut app, "ggl");
-
         press(&mut app, "f");
         advance(&mut app, 1_000);
-        assert_cursor(&app, "modified.rs");
 
-        hear(&mut app, read_of("README.md", NOW_MS + 2_000));
-        advance(&mut app, 2_000);
-        assert_cursor(&app, "README.md");
+        assert_cursor(&app, "modified.rs");
+    }
+
+    #[test]
+    fn f_goes_to_the_row_of_a_deleted_file() {
+        let mut app = app_with_tree(test_fs::fixture());
+        app.set_viewport(12);
+        touch(
+            &mut app,
+            Activity {
+                write_kind: Some(WriteKind::Deleted),
+                ..ended_edit_of("gone.rs", NOW_MS)
+            },
+        );
+        advance(&mut app, 0);
+
+        press(&mut app, "f");
+        advance(&mut app, 100);
+
+        assert_cursor(&app, "gone.rs");
     }
 
     #[test]
@@ -620,146 +579,68 @@ pub(crate) mod tests {
         assert_eq!(app.notice(), Some(Notice::NoAgentFile));
     }
 
-    #[test]
-    fn leaving_the_pane_hands_the_cursor_back_at_the_agents_next_file() {
-        let mut app = following();
-        press(&mut app, "gg");
-        let cursor = relative_cursor_path(&app);
-
-        blur(&mut app);
-        advance(&mut app, 1_000);
-        assert_eq!(
-            relative_cursor_path(&app),
-            cursor,
-            "while the agent is idle"
-        );
-
-        hear(&mut app, read_of("README.md", NOW_MS + 2_000));
-        advance(&mut app, 2_000);
-        assert_cursor(&app, "README.md");
+    fn is_docs_open(app: &App) -> bool {
+        let docs = app.tree().find(Path::new("docs")).unwrap();
+        app.tree().node(docs).is_expanded()
     }
 
     #[test]
-    fn leaving_the_pane_goes_to_the_file_a_call_runs_on() {
-        let mut app = following();
-        hear(&mut app, started_edit_of("README.md", NOW_MS));
-        advance(&mut app, 0);
-        press(&mut app, "gg");
-
-        blur(&mut app);
-        advance(&mut app, 1_000);
-
-        assert_cursor(&app, "README.md");
-    }
-
-    #[test]
-    fn leaving_the_pane_keeps_the_cursor_while_something_of_the_users_is_open() {
-        for keys in ["ggv", "/lib<CR>", "Gl", "G<CR>", "<C-w>j", "g/x<CR>"] {
+    fn folders_wait_two_seconds_after_the_users_last_input_or_move_over_the_tree() {
+        type Act = fn(&mut App);
+        let acts: [(&str, Act); 3] = [
+            ("a move", |app| {
+                mouse(app, MouseEventKind::Moved, (20, 1), 500);
+            }),
+            ("the wheel", |app| {
+                mouse(app, MouseEventKind::ScrollUp, (20, 1), 500);
+            }),
+            ("a click", |app| click(app, (20, 9), 500)),
+        ];
+        for (name, act) in acts {
             let mut app = following();
-            press(&mut app, keys);
-            let cursor = relative_cursor_path(&app);
+            act(&mut app);
+            hear(&mut app, read_of("docs/config.md", NOW_MS + 1_000));
 
-            blur(&mut app);
-            hear(&mut app, read_of("docs/config.md", NOW_MS + 60_000));
-            advance(&mut app, 60_000);
+            advance(&mut app, 1_000);
+            assert!(!is_docs_open(&app), "{name}");
+            let wake = app.next_reveal(test_fs::now() + SECOND);
+            assert_eq!(wake, Some(Duration::from_millis(1_500)), "{name}");
 
-            assert_eq!(relative_cursor_path(&app), cursor, "after {keys}");
+            advance(&mut app, 2_500);
+            assert!(is_docs_open(&app), "{name}");
+            assert_eq!(app.next_reveal(test_fs::now() + 3 * SECOND), None, "{name}");
         }
     }
 
     #[test]
-    fn leaving_the_pane_keeps_the_cursor_while_a_look_is_open() {
-        let fs = test_fs::fixture_fs();
+    fn folders_wait_while_a_button_is_down_or_the_keys_are_listed() {
         let mut app = following();
-        app.lay_out_look(Rect::new(0, 0, 120, 40));
-        press(&mut app, "gg<Space>");
-        flow_for_event(&mut app, AppEvent::Rex(News::Place(None)), &fs);
-        assert!(app.is_look_open());
-        let cursor = relative_cursor_path(&app);
+        hear(&mut app, read_of("docs/config.md", NOW_MS + 10_000));
 
-        blur(&mut app);
-        hear(&mut app, read_of("README.md", NOW_MS + 60_000));
-        advance(&mut app, 60_000);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (0, 1), 0);
+        advance(&mut app, 10_000);
+        assert!(!is_docs_open(&app));
+        assert_eq!(app.next_reveal(test_fs::now() + 10 * SECOND), None);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (0, 9), 0);
 
-        assert_eq!(relative_cursor_path(&app), cursor);
+        press(&mut app, "?");
+        advance(&mut app, 10_000);
+        assert!(!is_docs_open(&app));
+        press(&mut app, "<Esc>");
+        advance(&mut app, 10_000);
+        assert!(is_docs_open(&app));
     }
 
     #[test]
     fn a_press_whose_release_never_came_ends_at_the_next_plain_move() {
         let mut app = following();
-        hear(&mut app, read_of("README.md", NOW_MS + 10_000));
+        hear(&mut app, read_of("docs/config.md", NOW_MS + 10_000));
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (0, 1), 0);
 
         mouse(&mut app, MouseEventKind::Moved, (0, 1), 1_000);
         advance(&mut app, 10_000);
 
-        assert_cursor(&app, "README.md");
-    }
-
-    #[test]
-    fn the_cursor_stays_the_users_as_long_as_the_pane_is_focused() {
-        let fs = test_fs::fixture_fs();
-        let mut app = following();
-        flow_for_input(&mut app, &Event::FocusGained, &fs);
-        mouse(&mut app, MouseEventKind::ScrollUp, (20, 1), 0);
-        let cursor = relative_cursor_path(&app);
-
-        hear(&mut app, read_of("README.md", NOW_MS + 3_600_000));
-        advance(&mut app, 3_600_000);
-
-        assert_eq!(relative_cursor_path(&app), cursor);
-    }
-
-    #[test]
-    fn a_terminal_that_reports_no_focus_hands_back_after_thirty_seconds() {
-        for (millis, goes) in [(29_999, false), (30_000, true)] {
-            let mut app = following();
-            mouse(&mut app, MouseEventKind::ScrollUp, (20, 1), 0);
-
-            hear(&mut app, started_edit_of("README.md", NOW_MS + 20_000));
-            advance(&mut app, millis);
-
-            assert_eq!(
-                relative_cursor_path(&app) == Path::new("README.md"),
-                goes,
-                "{millis} ms"
-            );
-        }
-    }
-
-    #[test]
-    fn the_agent_waits_while_the_pointer_moves_over_the_tree() {
-        let mut app = following();
-        mouse(&mut app, MouseEventKind::Moved, (20, 1), 500);
-        hear(&mut app, read_of("README.md", NOW_MS + 1_000));
-
-        advance(&mut app, 1_000);
-        assert_cursor(&app, "modified.rs");
-        let wake = app.next_follow(test_fs::now() + SECOND);
-        assert_eq!(wake, Some(Duration::from_millis(1_500)));
-
-        advance(&mut app, 2_500);
-        assert_cursor(&app, "README.md");
-        assert_eq!(app.next_follow(test_fs::now() + 3 * SECOND), None);
-    }
-
-    #[test]
-    fn the_agent_waits_while_a_button_is_down_or_the_keys_are_listed() {
-        let mut app = following();
-        hear(&mut app, read_of("README.md", NOW_MS + 10_000));
-
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (0, 1), 0);
-        advance(&mut app, 10_000);
-        assert_cursor(&app, "modified.rs");
-        assert_eq!(app.next_follow(test_fs::now() + 10 * SECOND), None);
-        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (0, 9), 0);
-
-        press(&mut app, "?");
-        advance(&mut app, 10_000);
-        assert_cursor(&app, "modified.rs");
-        press(&mut app, "<Esc>");
-        advance(&mut app, 10_000);
-        assert_cursor(&app, "README.md");
+        assert!(is_docs_open(&app));
     }
 
     /// An app drawn in `glyphs` whose agent started editing `file` while the user's cursor is on
@@ -768,7 +649,6 @@ pub(crate) mod tests {
         let sections = crate::load_config("").unwrap();
         let mut app = App::new(test_fs::fixture(), glyphs, sections);
         touch(&mut app, started_edit_of(file, NOW_MS));
-        app.give_to_user();
         app
     }
 
@@ -793,7 +673,6 @@ pub(crate) mod tests {
             app.set_viewport(8);
             press(&mut app, keys);
             touch(&mut app, started_edit_of(file, NOW_MS));
-            app.give_to_user();
 
             let name = file.rsplit('/').next().unwrap();
             assert_eq!(
@@ -805,53 +684,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nothing_is_pointed_at_while_the_agent_has_the_cursor_or_is_idle() {
+    fn nothing_is_pointed_at_once_the_agent_is_idle() {
         let mut app = app();
         app.set_viewport(8);
         touch(&mut app, started_edit_of("README.md", NOW_MS));
-        assert_eq!(pointer(&app, 0), None);
-
-        app.give_to_user();
         assert!(pointer(&app, 0).is_some());
 
         hear(&mut app, ended_edit_of("README.md", NOW_MS + 1_000));
+
         assert_eq!(pointer(&app, 5_000), None);
-    }
-
-    #[test]
-    fn a_new_session_starts_on_its_own_agents_file() {
-        let mut app = following();
-        press(&mut app, "gg");
-        let read = Activity {
-            session_id: "ses_b".into(),
-            root_session_id: "ses_b".into(),
-            ..read_of("README.md", NOW_MS - 60_000)
-        };
-        hear(&mut app, read);
-
-        let shown = AppEvent::Followed(test_fs::shows("ses_b", ROOT));
-        flow_for_event(&mut app, shown, &test_fs::fixture_fs());
-        advance(&mut app, 1_000);
-
-        assert_cursor(&app, "README.md");
-    }
-
-    #[test]
-    fn a_deleted_file_takes_the_cursor_on_its_row() {
-        let mut app = app_with_tree(test_fs::fixture());
-        app.set_viewport(12);
-        touch(
-            &mut app,
-            Activity {
-                write_kind: Some(WriteKind::Deleted),
-                ..ended_edit_of("gone.rs", NOW_MS)
-            },
-        );
-
-        // The next frame's rows have the deleted file's.
-        advance(&mut app, 0);
-
-        assert_cursor(&app, "gone.rs");
     }
 
     /// The fixture's folders once `files` are in them, each with the folders above it.
@@ -907,59 +748,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_cursor_goes_to_a_created_file_when_its_row_comes() {
-        for file in ["new.rs", "crates/new.rs", "src/parser/new.rs"] {
+    fn the_folders_above_created_files_open_when_their_rows_come() {
+        for files in [
+            &["new.rs"][..],
+            &["src/parser/new.rs"],
+            &["src/b.rs", "src/a.rs", "tests/c.rs"],
+        ] {
             for [start, end] in [[1_000, 1_050], [1_000, 60_000]] {
                 let mut app = following();
-                create(&mut app, &[file], [start, end]);
-                assert_cursor(&app, "modified.rs");
+                create(&mut app, files, [start, end]);
 
-                rescan(&mut app, &fs_with(&[file]), end + 250);
+                rescan(&mut app, &fs_with(files), end + 250);
 
-                assert_cursor(&app, file);
+                for file in files {
+                    assert!(app.row_of(&Path::new(ROOT).join(file)).is_some(), "{file}");
+                }
             }
-        }
-    }
-
-    #[test]
-    fn the_cursor_starts_on_the_file_a_session_creates_first() {
-        let mut app = app();
-        app.set_viewport(12);
-        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS);
-        touch(&mut app, start);
-        advance(&mut app, 0);
-
-        rescan(&mut app, &fs_with(&["src/new.rs"]), 250);
-
-        assert_cursor(&app, "src/new.rs");
-    }
-
-    #[test]
-    fn the_cursor_ends_on_the_newest_of_the_files_created_whichever_row_comes_first() {
-        for (first, last) in [("a/old.rs", "b/new.rs"), ("b/new.rs", "a/old.rs")] {
-            let mut app = following();
-            create(&mut app, &["a/old.rs"], [1_000, 1_050]);
-            create(&mut app, &["b/new.rs"], [1_100, 1_150]);
-
-            rescan(&mut app, &fs_with(&[first]), 1_300);
-            assert_cursor(&app, first);
-
-            rescan(&mut app, &fs_with(&[first, last]), 1_500);
-            assert_cursor(&app, "b/new.rs");
-        }
-    }
-
-    #[test]
-    fn a_call_that_creates_several_files_takes_the_cursor_to_the_first() {
-        let files = ["src/b.rs", "src/a.rs", "tests/c.rs"];
-        let mut app = following();
-        create(&mut app, &files, [1_000, 1_050]);
-
-        rescan(&mut app, &fs_with(&files), 1_300);
-
-        assert_cursor(&app, "src/a.rs");
-        for file in files {
-            assert!(app.row_of(&Path::new(ROOT).join(file)).is_some(), "{file}");
         }
     }
 
@@ -974,67 +778,7 @@ pub(crate) mod tests {
         assert!(!app.is_animating(now));
 
         rescan(&mut app, &fs_with(&["src/scratch.rs"]), 4_100);
-        assert_cursor(&app, "modified.rs");
-
-        hear(&mut app, read_of("README.md", NOW_MS + 5_000));
-        advance(&mut app, 5_000);
-        assert_cursor(&app, "README.md");
-    }
-
-    #[test]
-    fn a_missing_file_leaves_the_cursor_to_the_other_files_touched() {
-        let mut app = following();
-        hear(&mut app, read_of("README.md", NOW_MS + 1_000));
-        create(&mut app, &["scratch.rs"], [1_010, 1_050]);
-
-        assert_cursor(&app, "README.md");
-    }
-
-    #[test]
-    fn a_user_who_takes_the_cursor_before_the_row_comes_keeps_it() {
-        for leaves in [false, true] {
-            let mut app = following();
-            create(&mut app, &["src/new.rs"], [1_000, 1_050]);
-            press(&mut app, "gg");
-            let cursor = relative_cursor_path(&app);
-            if leaves {
-                blur(&mut app);
-                advance(&mut app, 1_200);
-            }
-
-            rescan(&mut app, &fs_with(&["src/new.rs"]), 1_300);
-
-            assert_eq!(relative_cursor_path(&app), cursor, "leaves: {leaves}");
-        }
-    }
-
-    #[test]
-    fn leaving_the_pane_goes_to_the_file_a_call_is_creating_when_its_row_comes() {
-        let mut app = following();
-        press(&mut app, "gg");
-        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS + 1_000);
-        hear(&mut app, start);
-        advance(&mut app, 1_000);
-
-        blur(&mut app);
-        advance(&mut app, 2_000);
-        rescan(&mut app, &fs_with(&["src/new.rs"]), 3_000);
-
-        assert_cursor(&app, "src/new.rs");
-    }
-
-    #[test]
-    fn f_goes_to_the_file_being_created_when_its_row_comes() {
-        let mut app = following();
-        create(&mut app, &["src/new.rs"], [1_000, 1_050]);
-        press(&mut app, "gg");
-
-        press(&mut app, "f");
-        advance(&mut app, 1_100);
-        assert_cursor(&app, "modified.rs");
-
-        rescan(&mut app, &fs_with(&["src/new.rs"]), 1_300);
-        assert_cursor(&app, "src/new.rs");
+        assert_eq!(app.row_of(&Path::new(ROOT).join("src/scratch.rs")), None);
     }
 
     #[test]
@@ -1096,21 +840,5 @@ pub(crate) mod tests {
 
             assert_eq!(app.notice(), Some(Notice::NoAgentFile), "{file}");
         }
-    }
-
-    #[test]
-    fn the_word_that_there_is_no_file_goes_when_the_cursor_reaches_one() {
-        let mut app = app();
-        app.set_viewport(12);
-        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS);
-        touch(&mut app, start);
-
-        press(&mut app, "f");
-        advance(&mut app, 1_000);
-        assert_eq!(app.notice(), Some(Notice::NoAgentFile));
-
-        rescan(&mut app, &fs_with(&["src/new.rs"]), 2_000);
-        assert_cursor(&app, "src/new.rs");
-        assert_eq!(app.notice(), None);
     }
 }

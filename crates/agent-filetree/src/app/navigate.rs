@@ -16,7 +16,7 @@ use super::row_lines::RowLines;
 use super::step;
 use super::view::{Direction, View};
 use super::watcher_health::WatcherHealth;
-use super::{App, Flow};
+use super::{App, Cause, Flow, Selection};
 
 pub(super) const DOWN: Action = Action {
     name: "down",
@@ -240,18 +240,25 @@ impl App {
     }
 
     /// Goes back from a page, or folds the peek under the cursor's file, or collapses the expanded
-    /// folder under the cursor, or else moves to its parent folder.
+    /// folder under the cursor with those that share its row, or else moves to its parent folder. From
+    /// the row for what a folder leaves out, it moves to that folder.
     fn close_node(&mut self) {
         if self.leave_page() || (self.is_peek_on_cursor() && self.fold_peek()) {
             return;
         }
-        let Some(id) = self.cursor_node() else { return };
-        if self.tree.node(id).is_expanded() {
-            self.tree.collapse(id);
-            self.claim_fold(id);
-            self.refresh_rows(Some(id));
+        let Some(&row) = self.rows.get(self.cursor()) else {
+            return;
+        };
+        let id = row.id;
+        if row.is_rest() {
+            if let Some(folder) = self.row_of_node(id) {
+                self.view.move_to(folder, self.tree_lines());
+            }
+        } else if self.tree.node(id).is_expanded() || self.tree.nodes_on(&row).nth(1).is_some() {
+            let top = self.collapse_row_of(id);
+            self.refresh_rows(Cause::User(Some(top)));
         } else {
-            self.refresh_rows(self.tree.parent(id));
+            self.refresh_rows(Cause::User(self.tree.parent(id)));
         }
     }
 
@@ -265,7 +272,7 @@ impl App {
         if self.tree.node(id).kind() == &Kind::Dir {
             self.expand(id, fs);
             self.claim_fold(id);
-            self.refresh_rows(Some(id));
+            self.refresh_rows(Cause::User(Some(id)));
         } else if self.is_page_shown() || self.is_peek_on_cursor() {
             self.enter_page();
         } else {
@@ -322,11 +329,12 @@ impl App {
         self.glide = Glide::default();
         // Their ids name nodes of the old tree.
         self.rows.clear();
+        self.selection = Selection::default();
         self.repo = None;
         self.watcher_health = WatcherHealth::default();
         self.request_git();
 
-        self.refresh_rows(keep);
+        self.refresh_rows(Cause::User(keep));
         // refresh_rows keeps the old index without a keep; a new root starts at the top.
         if keep.is_none() {
             self.view.move_to(0, self.tree_lines());
@@ -348,16 +356,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::time::Duration;
 
-    use agent_filetree::follow::Followed;
     use agent_filetree::search::Found;
     use agent_filetree::tree::SortOrder;
-    use agent_filetree_core::Prompted;
 
     use super::*;
     use crate::app::preview::tests::{answer, diff_of};
-    use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
+    use crate::app::shimmer::tests::{ended_edit_of, touch};
     use crate::app::tests::{app_with_tree, feed, relative_cursor_path};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT, dir, file};
@@ -393,6 +398,13 @@ mod tests {
         app
     }
 
+    /// [`tall_app`] with all of `big` open.
+    fn tall_app_with_big_open(fs: &MemFs) -> App {
+        let mut app = tall_app(fs);
+        feed(&mut app, "gglG", fs);
+        app
+    }
+
     /// Has the agent edit `path`, then draws up to `NOW_MS`.
     fn agent_edits(app: &mut App, fs: &MemFs, path: &str) {
         touch(app, ended_edit_of(path, NOW_MS));
@@ -402,8 +414,7 @@ mod tests {
     #[test]
     fn a_jump_to_a_file_shows_its_folder_too_while_both_fit() {
         type Jump = fn(&mut App, &MemFs, &str);
-        let jumps: [(&str, Jump); 7] = [
-            ("the agent", agent_edits),
+        let jumps: [(&str, Jump); 5] = [
             ("f", |app, fs, path| {
                 agent_edits(app, fs, path);
                 feed(app, "Gf", fs);
@@ -414,7 +425,8 @@ mod tests {
                 feed(app, "Gw", fs);
             }),
             ("a search", |app, fs, path| {
-                feed(app, "/f", fs);
+                // It goes to a match on screen first, so none can be.
+                feed(app, "zMG/f", fs);
                 let found = Found {
                     generation: app.take_search_job().unwrap().generation,
                     paths: vec![Path::new(ROOT).join(path)],
@@ -430,25 +442,13 @@ mod tests {
                 agent_edits(app, fs, path);
                 feed(app, "G<C-w>jl", fs);
             }),
-            ("a prompt", |app, fs, path| {
-                flow_for_event(app, AppEvent::Followed(test_fs::shows("ses_a", ROOT)), fs);
-                let prompts = Followed::Prompts {
-                    root: "ses_a".into(),
-                    prompts: vec![Prompted {
-                        at: NOW_MS,
-                        paths: vec![Path::new(ROOT).join(path)],
-                    }],
-                };
-                flow_for_event(app, AppEvent::Followed(prompts), fs);
-                app.advance(test_fs::now(), fs);
-            }),
         ];
 
         for (name, jump) in jumps {
             // The file is `big`'s row plus one plus its number; eight rows show.
             for (path, shows_folder) in [("big/f05", true), ("big/f06", true), ("big/f07", false)] {
                 let fs = tall_fs();
-                let mut app = tall_app(&fs);
+                let mut app = tall_app_with_big_open(&fs);
 
                 jump(&mut app, &fs, path);
 
@@ -465,28 +465,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_closing_above_the_agents_file_leaves_its_folder_on_screen() {
-        let fs = tall_fs();
-        let mut app = tall_app(&fs);
-        feed(&mut app, "zA", &fs);
-        agent_edits(&mut app, &fs, "big/f00");
-        hear(&mut app, read_of("next/g02", NOW_MS + 1));
-        app.advance(test_fs::now(), &fs);
-        let rows = app.rows().len();
-
-        app.advance(test_fs::now() + Duration::from_secs(60), &fs);
-
-        assert_eq!(app.rows().len(), rows - 10);
-        assert_eq!(relative_cursor_path(&app), Path::new("next/g02"));
-        assert!(app.offset() <= 1, "`next` is above row {}", app.offset());
-    }
-
-    #[test]
     fn a_folder_too_far_above_the_agents_file_to_fit_leaves_the_scroll_alone() {
         let fs = tall_fs();
-        let mut app = tall_app(&fs);
+        let mut app = tall_app_with_big_open(&fs);
 
         agent_edits(&mut app, &fs, "big/f07");
+        feed(&mut app, "f", &fs);
+        app.advance(test_fs::now(), &fs);
 
         // Scrolled up to it from below, with two rows of context.
         assert_eq!(app.offset(), app.cursor() - 2);

@@ -24,6 +24,12 @@ reviewer read the departure as intended.
   state change 150–300 ms. A shimmer runs for as long as its call does, up to `RUN_CAP`. A
   quick call still gets one full pass, or the motion of a changed file's row in its place,
   because the user glances over from the agent's pane and would miss a short flash.
+- **Motion: a touched name glows for eight seconds after its call.** The default gives a
+  routine state change 150–300 ms. Nothing moves during the glow. It only fades, at four
+  frames a second, so that the files of the last few calls show together.
+- **Contrast: what is new in the corner comes up from under the floor.** The default gives
+  text a floor of 4.5:1. New words and signs start at `ROW_ARRIVES_FROM` of their strength
+  and reach their resting colours within 150 ms.
 - **Motion and contrast: a tree on a new root fades in over 360 ms.** The default gives a
   routine state change 150–300 ms, and text a floor of 4.5:1. Each row takes 160 ms, and
   the rest is the delay from the first row to the last, which is what makes the change run

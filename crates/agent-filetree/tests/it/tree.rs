@@ -4,13 +4,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
+use std::num::NonZeroUsize;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::tree::{
     DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NameFilter, NodeId, RealFs,
-    Relisted, Row, ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
+    Relisted, Row, RowKind, ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
 };
 use nix::time::ClockId;
 
@@ -802,7 +803,7 @@ fn row_names(tree: &Tree, rows: &[Row]) -> Vec<(String, usize, bool)> {
     rows.iter()
         .map(|r| {
             let name = tree.node(r.id).name().to_string_lossy().into_owned();
-            (name, r.depth, r.ghost)
+            (name, r.depth, r.is_ghost())
         })
         .collect()
 }
@@ -856,7 +857,7 @@ fn a_file_back_on_disk_is_not_a_ghost() {
 fn a_ghost_keeps_its_node_across_refreshes() {
     let (dir, mut tree) = ghost_tree();
     let deleted = dir.path().join("folder/b");
-    let ghost_id = |rows: Vec<Row>| rows.into_iter().find(|r| r.ghost).unwrap().id;
+    let ghost_id = |rows: Vec<Row>| rows.into_iter().find(Row::is_ghost).unwrap().id;
 
     let first = ghost_id(tree.rows_with_ghosts([deleted.as_path()]));
     let second = ghost_id(tree.rows_with_ghosts([deleted.as_path()]));
@@ -874,7 +875,7 @@ fn a_path_outside_the_root_is_no_ghost() {
     let deleted = outside.path().join("b");
     let rows = tree.rows_with_ghosts([deleted.as_path()]);
 
-    assert!(rows.iter().all(|r| !r.ghost));
+    assert!(!rows.iter().any(Row::is_ghost));
 }
 
 #[test]
@@ -888,7 +889,7 @@ fn an_expanded_folder_under_a_collapsed_one_shows_no_ghost() {
     let deleted = dir.path().join("folder/sub/x");
     let rows = tree.rows_with_ghosts([deleted.as_path()]);
 
-    assert!(rows.iter().all(|r| !r.ghost));
+    assert!(!rows.iter().any(Row::is_ghost));
 }
 
 #[test]
@@ -925,7 +926,7 @@ fn a_ghost_follows_its_folder_when_the_folder_is_listed_anew() {
     let ghost = tree
         .rows_with_ghosts([deleted.as_path()])
         .into_iter()
-        .find(|r| r.ghost)
+        .find(Row::is_ghost)
         .unwrap()
         .id;
     fs::rename(dir.path().join("folder"), dir.path().join("moved")).unwrap();
@@ -1133,4 +1134,274 @@ fn hidden_files_and_folders_are_not_scanned() {
         paths,
         ["src", "src/lib.rs", "top.txt"].map(|path| dir.path().join(path))
     );
+}
+
+/// Files in two crates, for [`Tree::sift`].
+fn crates_tree() -> (tempfile::TempDir, Tree) {
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "crates/app/Cargo.toml",
+        "crates/app/src/ui/feed.rs",
+        "crates/app/src/ui/rail.rs",
+        "crates/app/src/ui/tree.rs",
+        "crates/app/src/main.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/src/store.rs",
+        "docs/guide.md",
+        "README.md",
+    ] {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    let tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+
+    (dir, tree)
+}
+
+fn sift(tree: &mut Tree, path: &str) {
+    tree.sift(Path::new(path), &RealFs).unwrap();
+}
+
+/// Each row's indent and name, a row for what a folder leaves out as `<count> more`.
+fn outline(tree: &Tree) -> Vec<String> {
+    tree.visible_rows()
+        .iter()
+        .map(|row| {
+            let text = match row.kind {
+                RowKind::Rest(count) => format!("{count} more"),
+                _ => tree.row_name(row).to_string_lossy().into_owned(),
+            };
+            format!("{}{text}", "  ".repeat(row.depth))
+        })
+        .collect()
+}
+
+#[test]
+fn a_sifted_folder_shows_the_file_and_counts_the_rest() {
+    let (_dir, mut tree) = crates_tree();
+
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+    assert_eq!(
+        outline(&tree),
+        [
+            "crates/app/src/ui",
+            "  rail.rs",
+            "  2 more",
+            "docs",
+            "README.md"
+        ]
+    );
+
+    sift(&mut tree, "crates/app/src/ui/feed.rs");
+    sift(&mut tree, "crates/app/src/ui/tree.rs");
+    assert_eq!(
+        outline(&tree),
+        [
+            "crates/app/src/ui",
+            "  feed.rs",
+            "  rail.rs",
+            "  tree.rs",
+            "docs",
+            "README.md"
+        ]
+    );
+}
+
+#[test]
+fn sifted_folders_share_a_row_down_to_where_their_files_part() {
+    let (_dir, mut tree) = crates_tree();
+
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+    sift(&mut tree, "crates/app/src/main.rs");
+    assert_eq!(
+        outline(&tree),
+        [
+            "crates/app/src",
+            "  ui",
+            "    rail.rs",
+            "    2 more",
+            "  main.rs",
+            "docs",
+            "README.md"
+        ]
+    );
+
+    sift(&mut tree, "crates/core/src/lib.rs");
+    assert_eq!(
+        outline(&tree),
+        [
+            "crates",
+            "  app/src",
+            "    ui",
+            "      rail.rs",
+            "      2 more",
+            "    main.rs",
+            "  core/src",
+            "    lib.rs",
+            "    1 more",
+            "docs",
+            "README.md"
+        ]
+    );
+}
+
+#[test]
+fn opening_a_sifted_folder_shows_all_of_it_and_closing_it_forgets_the_sift() {
+    let (_dir, mut tree) = crates_tree();
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+    let ui = id(&tree, "crates/app/src/ui");
+
+    tree.expand(ui, &RealFs).unwrap();
+    assert_eq!(
+        outline(&tree),
+        [
+            "crates/app/src/ui",
+            "  feed.rs",
+            "  rail.rs",
+            "  tree.rs",
+            "docs",
+            "README.md"
+        ]
+    );
+
+    let crates = id(&tree, "crates");
+    tree.collapse(crates);
+    tree.expand(crates, &RealFs).unwrap();
+    assert_eq!(
+        outline(&tree),
+        ["crates", "  app", "  core", "docs", "README.md"]
+    );
+}
+
+#[test]
+fn a_file_sifted_in_an_open_folder_leaves_it_open() {
+    let (_dir, mut tree) = crates_tree();
+    tree.reveal(Path::new("crates/app/src/ui/rail.rs"), &RealFs)
+        .unwrap();
+    let whole = outline(&tree);
+
+    sift(&mut tree, "crates/app/src/ui/feed.rs");
+
+    assert_eq!(outline(&tree), whole);
+}
+
+#[test]
+fn revealing_a_file_that_a_sift_left_out_adds_it_alone() {
+    let (_dir, mut tree) = crates_tree();
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+
+    let index = tree
+        .reveal(Path::new("crates/app/src/ui/tree.rs"), &RealFs)
+        .unwrap();
+
+    assert_eq!(index, Some(2));
+    assert_eq!(
+        outline(&tree),
+        [
+            "crates/app/src/ui",
+            "  rail.rs",
+            "  tree.rs",
+            "  1 more",
+            "docs",
+            "README.md"
+        ]
+    );
+}
+
+#[test]
+fn shows_says_whether_every_folder_above_a_path_lets_it_through() {
+    let (_dir, mut tree) = crates_tree();
+    let shows = |tree: &Tree, path: &str| tree.shows(Path::new(path));
+    assert!(shows(&tree, "README.md"));
+    assert!(!shows(&tree, "crates/app/src/ui/rail.rs"));
+
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+
+    assert!(shows(&tree, "crates/app/src/ui/rail.rs"));
+    assert!(!shows(&tree, "crates/app/src/ui/feed.rs"));
+    assert!(!shows(&tree, "crates/app/src/ui/new.rs"));
+}
+
+/// `crates_tree` sifted to `rail.rs`, whose path comes last, once that file is deleted.
+fn tree_without_rail() -> (tempfile::TempDir, Tree, PathBuf) {
+    let (dir, mut tree) = crates_tree();
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+    let rail = dir.path().join("crates/app/src/ui/rail.rs");
+    fs::remove_file(&rail).unwrap();
+    tree.relist(rail.parent().unwrap(), &RealFs).unwrap();
+
+    (dir, tree, rail)
+}
+
+#[test]
+fn a_sifted_folder_still_shows_a_file_deleted_from_it() {
+    let (_dir, mut tree, rail) = tree_without_rail();
+
+    let rows = tree.rows_with_ghosts([rail.as_path()]);
+
+    let ghosts: Vec<_> = rows.iter().filter(|row| row.is_ghost()).collect();
+    assert_eq!(ghosts.len(), 1);
+    assert_eq!(
+        tree.path(ghosts[0].id),
+        tree.root().join("crates/app/src/ui/rail.rs")
+    );
+    let rest = RowKind::Rest(NonZeroUsize::new(2).unwrap());
+    assert!(rows.iter().any(|row| row.kind == rest));
+}
+
+#[test]
+fn a_sifted_file_written_again_after_it_was_deleted_still_shows() {
+    let (_dir, mut tree, rail) = tree_without_rail();
+
+    fs::write(&rail, "").unwrap();
+    tree.relist(rail.parent().unwrap(), &RealFs).unwrap();
+
+    assert!(tree.shows(&rail));
+    assert_eq!(
+        outline(&tree)[..3],
+        ["crates/app/src/ui", "  rail.rs", "  2 more"]
+    );
+}
+
+#[test]
+fn expanding_all_opens_a_sifted_folder_whole() {
+    let (_dir, mut tree) = crates_tree();
+    sift(&mut tree, "crates/core/src/lib.rs");
+
+    tree.expand_all(&RealFs).unwrap();
+
+    assert!(!tree.visible_rows().iter().any(Row::is_rest));
+    assert!(tree.shows(Path::new("crates/core/src/store.rs")));
+}
+
+#[test]
+fn a_row_holds_every_folder_that_shares_it() {
+    let (_dir, mut tree) = crates_tree();
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+    let rows = tree.visible_rows();
+
+    for folder in [
+        "crates",
+        "crates/app",
+        "crates/app/src",
+        "crates/app/src/ui",
+    ] {
+        assert!(tree.is_on_row(&rows[0], id(&tree, folder)), "{folder}");
+    }
+    assert!(!tree.is_on_row(&rows[0], id(&tree, "docs")));
+    assert!(!tree.is_on_row(&rows[2], id(&tree, "crates/app/src/ui")));
+}
+
+#[test]
+fn a_folder_shows_whole_once_nothing_is_left_out() {
+    let (_dir, mut tree) = crates_tree();
+    let docs = id(&tree, "docs");
+    assert!(!tree.shows_whole(docs));
+
+    sift(&mut tree, "docs/guide.md");
+    sift(&mut tree, "crates/core/src/lib.rs");
+
+    assert!(tree.shows_whole(docs));
+    assert!(!tree.shows_whole(id(&tree, "crates/core/src")));
 }

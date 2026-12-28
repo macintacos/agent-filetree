@@ -32,8 +32,9 @@ picks between by the reader's theme. They show a made-up project, `orbit`, in a 
 columns wide:
 
 - `live-dark.gif` and `live-light.gif`, also in `README.md`: one agent turn, with no key
-  pressed. The agent reads a doc, searches, reads and edits `session.rs`, creates
-  `refresh.rs`, edits `middleware.rs`, then runs a test that fails and one that passes.
+  pressed. The agent searches with `rg`, reads `session.rs` with `sed -n` and edits it,
+  creates `refresh.rs`, edits `middleware.rs`, runs a test that fails, corrects
+  `session.rs` with `sed -i`, then runs one that passes.
 - `peek-dark.png` and `peek-light.png`: the tree after a turn, then `w` and `l`, so a peek
   is open on the first change of `middleware.rs`.
 - `activity-dark.png` and `activity-light.png`: a `cargo test` that fails with exit code

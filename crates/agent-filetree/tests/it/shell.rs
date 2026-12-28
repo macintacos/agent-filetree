@@ -1,17 +1,20 @@
 use std::path::{Component, Path, PathBuf};
 
 use agent_filetree::shell::{
-    Access, Effect, Names, Prints, SubCommand, commit_message, commit_sha, parse, written_words,
+    Access, Effect, Glob, Names, Prints, SubCommand, Takes, commit_message, commit_sha, parse,
+    written_words,
 };
 use agent_filetree_core::{GitAction, WriteKind};
 use proptest::prelude::*;
 
-use named::{answering, codegraph, edit, find, grep, grep_in, list, other, read};
+use named::{answering, codegraph, edit, find, grep, grep_in, list, other, read, with_globs};
 
-/// What `command` splits into and does; `names_what_each_program_takes` covers its names.
+/// What `command` splits into and does; `names_what_each_program_takes` covers its names, and the
+/// hook's tests what it surely deletes.
 fn run(command: &str) -> Vec<SubCommand> {
     let mut subs = parse(command, Path::new("/w"));
     for sub in &mut subs {
+        sub.deletes = None;
         sub.names = None;
     }
 
@@ -45,6 +48,7 @@ fn sub(text: &str, runs_git: bool, effects: Vec<Effect>) -> SubCommand {
         runs_git,
         proven_by_exit: true,
         effects,
+        deletes: None,
         names: None,
     }
 }
@@ -352,6 +356,27 @@ fn redirect_rows() -> Vec<Row> {
             vec![plain("a"), plain("b"), out("> out.txt")],
         ),
         (
+            "for f in a b; do make > $f; make &> $f.log; done",
+            vec![
+                SubCommand {
+                    proven_by_exit: false,
+                    ..sub(
+                        "make > $f",
+                        false,
+                        vec![write(None, &["/w/a"]), write(None, &["/w/b"])],
+                    )
+                },
+                SubCommand {
+                    proven_by_exit: false,
+                    ..sub(
+                        "make &> $f.log",
+                        false,
+                        vec![write(None, &["/w/a.log"]), write(None, &["/w/b.log"])],
+                    )
+                },
+            ],
+        ),
+        (
             "make 2>&1 | tee x",
             vec![
                 SubCommand {
@@ -547,7 +572,6 @@ fn claims_only_what_it_can_follow() {
     let commit_none = || vec![git(GitAction::Commit, None)];
     let rows: Vec<EffectRow> = vec![
         ("rm $FILE", None, vec![]),
-        ("rm *.log", None, vec![]),
         ("rm ~/x", None, vec![]),
         (r#"rm "$X""#, None, vec![]),
         ("cd $DIR && rm a", None, vec![]),
@@ -571,7 +595,6 @@ fn claims_only_what_it_can_follow() {
             Some(vec!["cd ${X:-y}", "git commit -m x"]),
             commit_none(),
         ),
-        (r#"for f in *.txt; do rm "$f"; done"#, None, vec![]),
         ("rm `cat list`", None, vec![]),
         (r#"echo "unbalanced && rm a"#, None, vec![]),
         ("cat <<EOF > f", None, vec![]),
@@ -593,13 +616,71 @@ fn claims_only_what_it_can_follow() {
         ("while a; do rm b; cd ..; done; rm c", None, vec![]),
         ("f() { cd x; }; f; rm a", None, vec![]),
         ("{ cd x; } > out.txt", None, vec![]),
-        ("rm {a,b}", None, vec![]),
+        ("rm {a..c}", None, vec![]),
         ("rm a{1..3}", None, vec![]),
         ("rm $'a'", None, vec![]),
         ("rm !(keep)", None, vec![]),
         ("rm @(a|b).rs", None, vec![]),
         ("rm +(x)y", None, vec![]),
         ("until cd /x; do rm a; done; rm b", None, vec![]),
+        (
+            "out=a.txt; test -f x && out=b.txt; echo hi > $out",
+            None,
+            vec![],
+        ),
+        (
+            "out=a; test x && out=b || test y && echo hi > $out",
+            None,
+            vec![],
+        ),
+    ];
+    check_effects(rows);
+}
+
+#[test]
+fn a_delete_says_which_files_and_globs_it_deletes() {
+    let file = |path| write(Some(WriteKind::Deleted), &[path]);
+    let taking = |takes, patterns: &[&str]| {
+        let glob = |pattern: &&str| Glob {
+            pattern: pattern.into(),
+            takes,
+        };
+        Effect::Delete {
+            globs: patterns.iter().map(glob).collect(),
+        }
+    };
+    let globs = |patterns: &[&str]| taking(Takes::Files, patterns);
+    let all = |pattern| taking(Takes::FilesAndFolders, &[pattern]);
+    let rows: Vec<EffectRow> = vec![
+        ("rm *.log", None, vec![globs(&["/w/*.log"])]),
+        (
+            "cd src && rm -f a.rs *.log ../b?.rs",
+            None,
+            vec![file("/w/src/a.rs"), globs(&["/w/src/*.log", "/w/b?.rs"])],
+        ),
+        (
+            r#"for f in *.txt; do rm "$f"; done"#,
+            None,
+            vec![globs(&["/w/*.txt"])],
+        ),
+        ("git rm a.rs", None, vec![file("/w/a.rs")]),
+        ("git -C sub rm -q *.rs", None, vec![globs(&["/w/sub/*.rs"])]),
+        ("rm -r a*", None, vec![all("/w/a*")]),
+        ("rm a* -fR", None, vec![all("/w/a*")]),
+        ("rm --recursive a*", None, vec![all("/w/a*")]),
+        ("git rm -rq a*", None, vec![all("/w/a*")]),
+        ("rm --preserve-root a*", None, vec![globs(&["/w/a*"])]),
+        ("rm -- -r a*", None, vec![file("/w/-r"), globs(&["/w/a*"])]),
+        // A glob that ends in `/` matches only folders.
+        ("rm -rf */", None, vec![taking(Takes::Folders, &["/w/*"])]),
+        ("git rm --cached a.rs *.rs", None, vec![]),
+        ("git rm -n a.rs *.rs", None, vec![]),
+        ("git rm --dry-run a.rs", None, vec![]),
+        // Git reads the pattern itself, and its `*` crosses folders.
+        ("git rm '*.rs'", None, vec![]),
+        // It may never run.
+        ("if a; then rm *.log; fi", None, vec![]),
+        ("a || rm *.log", None, vec![]),
     ];
     check_effects(rows);
 }
@@ -648,7 +729,12 @@ fn follows_the_parts_of_a_compound_command() {
         (
             "for i in 1 2; do rm $i; done; rm é a@{1}",
             Some(vec!["rm $i", "rm é a@{1}"]),
-            vec![deleted("/w/é"), deleted("/w/a@{1}")],
+            vec![
+                deleted("/w/1"),
+                deleted("/w/2"),
+                deleted("/w/é"),
+                deleted("/w/a@{1}"),
+            ],
         ),
         (
             "case $x in a|b) rm a;; *) rm b;; esac",
@@ -689,8 +775,16 @@ mod named {
         Some(Names {
             access,
             paths: paths.iter().map(PathBuf::from).collect(),
+            globs: Vec::new(),
             prints,
             answers_with_exit_1: false,
+        })
+    }
+
+    pub fn with_globs(names: Option<Names>, globs: &[&str]) -> Option<Names> {
+        names.map(|names| Names {
+            globs: globs.iter().map(PathBuf::from).collect(),
+            ..names
         })
     }
 
@@ -773,6 +867,21 @@ fn read_and_edit_rows() -> Vec<NamesRow> {
         ("cat -", vec![read(&[])]),
         ("cat - a.rs", vec![read(&["/w/a.rs"])]),
         ("/bin/cat a.rs", vec![read(&["/w/a.rs"])]),
+        ("cp a b", vec![read(&["/w/a"])]),
+        ("cp -p a b out/", vec![read(&["/w/a", "/w/b"])]),
+        (
+            "cp src/*.rs out/",
+            vec![with_globs(read(&[]), &["/w/src/*.rs"])],
+        ),
+        ("cp -t out a b", vec![read(&["/w/a", "/w/b"])]),
+        ("cp -vt out a", vec![read(&["/w/a"])]),
+        (
+            "cp --target-directory=out a b",
+            vec![read(&["/w/a", "/w/b"])],
+        ),
+        ("cp --target-directory out a", vec![read(&["/w/a"])]),
+        ("cp -S .bak a b", vec![read(&["/w/a"])]),
+        ("cp a", vec![read(&[])]),
         ("diff a b", vec![answering(read(&["/w/a", "/w/b"]))]),
         ("cmp a b", vec![answering(read(&["/w/a", "/w/b"]))]),
         ("sed -i s/a/b/ a.rs", vec![edit(&["/w/a.rs"])]),
@@ -871,10 +980,161 @@ fn other_program_rows() -> Vec<NamesRow> {
         ("touch a", vec![None]),
         ("mv a b", vec![None]),
         ("git mv a b", vec![None]),
-        ("cp a b", vec![None]),
         ("cd a", vec![None]),
         ("pushd a", vec![None]),
         ("popd", vec![None]),
+    ]
+}
+
+fn variable_rows() -> Vec<NamesRow> {
+    vec![
+        (
+            r#"dir=src; cat $dir/a "${dir}/b" "$dir"/c '$dir'/d"#,
+            vec![
+                None,
+                read(&["/w/src/a", "/w/src/b", "/w/src/c", "/w/$dir/d"]),
+            ],
+        ),
+        ("a=x b=$a/y; cat $b", vec![None, read(&["/w/x/y"])]),
+        (
+            "export dir=src && cat $dir/a",
+            vec![other(&["/w/dir=src"]), read(&["/w/src/a"])],
+        ),
+        (
+            "dir=src; cd $dir; cat a",
+            vec![None, None, read(&["/w/src/a"])],
+        ),
+        ("(dir=lib); cat $dir/a", vec![None, read(&[])]),
+        (
+            "dir=src; (dir=lib); cat $dir/a",
+            vec![None, None, read(&["/w/src/a"])],
+        ),
+        // A command's own variables are set after its words are read.
+        ("dir=src cat $dir/a", vec![read(&[])]),
+        (
+            "dir=src; test a || dir=lib; cat $dir/a",
+            vec![None, other(&["/w/a"]), None, read(&[])],
+        ),
+        (
+            "dir=src; test a && dir=lib && cat $dir/a; cat $dir/a",
+            vec![None, other(&["/w/a"]), None, read(&["/w/lib/a"]), read(&[])],
+        ),
+        (
+            "false && dir=lib; cat $dir/a",
+            vec![other(&[]), None, read(&[])],
+        ),
+        (
+            "dir=src && test a; cat $dir/a",
+            vec![None, other(&["/w/a"]), read(&["/w/src/a"])],
+        ),
+        (
+            "dir=src; test a && { dir=lib; }; cat $dir/a",
+            vec![None, other(&["/w/a"]), None, read(&[])],
+        ),
+        (
+            "dir=src; test a && for i in 1; do dir=lib; done; cat $dir/a",
+            vec![None, other(&["/w/a"]), None, read(&[])],
+        ),
+        (
+            "dir=src; read dir; cat $dir/a",
+            vec![None, other(&["/w/dir"]), read(&[])],
+        ),
+        (
+            "dir=src; echo x | read dir; cat $dir/a",
+            vec![None, other(&["/w/x"]), other(&["/w/dir"]), read(&[])],
+        ),
+        // The program could be `read`.
+        ("dir=/src; $A dir; cat $dir/a", vec![None, None, read(&[])]),
+        ("dir=src; dir+=/b; cat $dir/a", vec![None, None, read(&[])]),
+        ("a=1; ((a++)); cat $a", vec![None, None, read(&[])]),
+        ("dir=$(pwd); cat $dir/a", vec![None, read(&[])]),
+        (
+            "dir=src; cat ${dir%c}/a ${dir,} $dir:h $dir[1]",
+            vec![None, read(&[])],
+        ),
+        // bash splits an unquoted value, and zsh does not.
+        (
+            r#"a="b c"; cat $a; cat "$a""#,
+            vec![None, read(&[]), read(&["/w/b c"])],
+        ),
+        ("a='*.rs'; cat $a", vec![None, read(&[])]),
+        ("a=*.rs; cat $a", vec![None, read(&[])]),
+    ]
+}
+
+fn loop_rows() -> Vec<NamesRow> {
+    vec![
+        (
+            "for f in a b; do wc -l $f; done",
+            vec![read(&["/w/a", "/w/b"])],
+        ),
+        (
+            r#"for f in {a,b}; do cat "src/$f.rs"; done"#,
+            vec![read(&["/w/src/a.rs", "/w/src/b.rs"])],
+        ),
+        (
+            "for f in src/*.rs c; do cat $f; done",
+            vec![with_globs(read(&["/w/c"]), &["/w/src/*.rs"])],
+        ),
+        (
+            r#"for f in *.rs; do cat "$f"; done"#,
+            vec![with_globs(read(&[]), &["/w/*.rs"])],
+        ),
+        (
+            r#"for f in a b; do wc -l < $f; cat < "src/$f"; done"#,
+            vec![read(&["/w/a", "/w/b"]), read(&["/w/src/a", "/w/src/b"])],
+        ),
+        (
+            "for f in a b; do [[ -f $f ]] && cat $f; done",
+            vec![other(&["/w/a", "/w/b"]), read(&["/w/a", "/w/b"])],
+        ),
+        (
+            "for f in a b; do [[ $f -nt c ]]; done",
+            vec![other(&["/w/a", "/w/b", "/w/c"])],
+        ),
+        // What the glob matches here may not be there.
+        ("for f in *; do cat src/$f $f.bak; done", vec![read(&[])]),
+        ("for f in a b; do cat x; done", vec![read(&["/w/x"])]),
+        ("for f in $(ls); do cat $f; done", vec![None]),
+        ("for f in a $B; do cat $f; done", vec![None]),
+        ("for f in; do cat a; done", vec![None]),
+        (
+            "for f in a b; do cat $f; done; cat $f",
+            vec![read(&["/w/a", "/w/b"]), read(&[])],
+        ),
+        (
+            "for f in a b; do test -f $f || continue; cat $f; done; cat c",
+            vec![other(&["/w/a", "/w/b"]), None, None, read(&["/w/c"])],
+        ),
+        (
+            "for f in a b; do test -f $f && break; cat $f; done; cat c",
+            vec![other(&["/w/a", "/w/b"]), other(&[]), None, read(&["/w/c"])],
+        ),
+        ("for f in a b; do cat '$f'; done", vec![read(&["/w/$f"])]),
+        (
+            "for f in a b; do for g in c d; do cat $f/$g $g; done; done",
+            vec![read(&["/w/c", "/w/d"])],
+        ),
+        (
+            "for f in a b; do for foo in c d; do cat $foo; done; done",
+            vec![read(&["/w/c", "/w/d"])],
+        ),
+        (
+            "d=src; for f in a b; do cat $d/$f; done",
+            vec![None, read(&["/w/src/a", "/w/src/b"])],
+        ),
+        (
+            "for d in a b; do cd $d; cat x; done; cat y",
+            vec![None, read(&[]), read(&[])],
+        ),
+        (
+            "f=a; for ((f = 0; f < 2; f++)); do cat b; done; cat $f",
+            vec![None, None, read(&[])],
+        ),
+        (
+            "f=a; while read f; do cat b; done; cat $f",
+            vec![None, other(&["/w/f"]), None, read(&[])],
+        ),
     ]
 }
 
@@ -899,13 +1159,28 @@ fn line_rows() -> Vec<NamesRow> {
         ("cat <<< a", vec![read(&[])]),
         ("cat <&3 >&4", vec![read(&[])]),
         ("cat a > b", vec![read(&["/w/a"])]),
-        ("cat *.rs", vec![read(&[])]),
+        (
+            "cat *.rs b",
+            vec![with_globs(read(&["/w/b"]), &["/w/*.rs"])],
+        ),
+        (
+            "sed -i p src/?.rs",
+            vec![with_globs(edit(&[]), &["/w/src/?.rs"])],
+        ),
+        ("cat **/*.rs a[bc] $A/*.rs", vec![read(&[])]),
         (r#"cat ~/a "$B""#, vec![read(&[])]),
         ("cat a || cat b", vec![read(&["/w/a"]), None]),
         ("cat a ||\ncat b", vec![read(&["/w/a"]), None]),
         ("cat a `cat b`", vec![read(&["/w/a"])]),
         (r#"cat "$(pwd)/a" b"#, vec![read(&["/w/b"])]),
-        ("cat {a,b}.rs c", vec![read(&["/w/c"])]),
+        (
+            "cat {a,b}.rs c",
+            vec![read(&["/w/a.rs", "/w/b.rs", "/w/c"])],
+        ),
+        (
+            r"cat '{a,b}' {a..c} {a,{b,c}} {a,{b} {a,b}{c,d}",
+            vec![read(&["/w/{a,b}"])],
+        ),
         (
             "cat > a <<'EOF'\nx\nEOF\ncat b",
             vec![read(&[]), read(&["/w/b"])],
@@ -929,7 +1204,7 @@ fn line_rows() -> Vec<NamesRow> {
         ),
         (
             "for i in 1 2; do cat a; done; cat b",
-            vec![None, read(&["/w/b"])],
+            vec![read(&["/w/a"]), read(&["/w/b"])],
         ),
         ("cat a | { rg needle; }", vec![read(&["/w/a"]), grep(&[])]),
         ("{ rg needle; } < a", vec![grep(&[]), read(&["/w/a"])]),
@@ -971,6 +1246,8 @@ fn names_what_each_program_takes() {
         read_and_edit_rows(),
         search_rows(),
         other_program_rows(),
+        variable_rows(),
+        loop_rows(),
         line_rows(),
     ];
     for (command, expected) in rows.into_iter().flatten() {
@@ -980,6 +1257,57 @@ fn names_what_each_program_takes() {
             .collect();
         assert_eq!(named, expected, "{command}");
     }
+}
+
+#[test]
+fn a_loop_or_braces_with_more_files_than_a_line_should_name_name_none() {
+    let named = |line: String| {
+        let names = parse(&line, Path::new("/w")).remove(0).names;
+        names.map_or(0, |names| names.paths.len())
+    };
+
+    for (count, expected) in [(64, 64), (65, 0)] {
+        let files: Vec<String> = (0..count).map(|n| format!("f{n}")).collect();
+        let loops = format!("for f in {}; do cat $f; done", files.join(" "));
+        let braces = format!("cat {{{}}}", files.join(","));
+
+        assert_eq!(named(loops), expected, "a loop over {count}");
+        assert_eq!(named(braces), expected, "braces around {count}");
+    }
+}
+
+/// How many files the last sub-command of `line` names.
+fn count_last_named(line: &str) -> usize {
+    let last = parse(line, Path::new("/w")).pop();
+    last.and_then(|sub| sub.names)
+        .map_or(0, |names| names.paths.len())
+}
+
+#[test]
+fn a_variable_longer_than_a_path_can_be_is_not_known() {
+    for (doublings, expected) in [(8, 2), (12, 1), (40, 1)] {
+        let line = format!("s=0123456789; {}cat $s b", "s=$s$s; ".repeat(doublings));
+
+        assert_eq!(count_last_named(&line), expected, "{doublings} doublings");
+    }
+}
+
+#[test]
+fn a_line_whose_variables_hold_too_much_text_leaves_the_rest_unknown() {
+    let long = "a".repeat(4_000);
+    let many = |count: usize| {
+        let sets: Vec<String> = (0..count).map(|n| format!("v{n}=$s")).collect();
+        format!("s={long}; {}; cat $v0 $v{}", sets.join("; "), count - 1)
+    };
+    let looped = |count: usize| {
+        let values = "a b ".repeat(count / 2);
+        format!("s={long}; for f in {values}; do cat $s$f c; done")
+    };
+
+    assert_eq!(count_last_named(&many(2)), 2);
+    assert_eq!(count_last_named(&many(20)), 1);
+    assert_eq!(count_last_named(&looped(2)), 3);
+    assert_eq!(count_last_named(&looped(64)), 1);
 }
 
 #[test]
@@ -1158,10 +1486,14 @@ fn check_invariants(command: &str) {
         rest = &rest[at + line.len()..];
         let effect_paths = sub.effects.into_iter().flat_map(|effect| match effect {
             Effect::Write { paths, .. } => paths,
+            Effect::Delete { globs } => globs.into_iter().map(|glob| glob.pattern).collect(),
             Effect::Move { from, to } => vec![from, to],
             Effect::Git { dir, .. } => dir.into_iter().collect(),
         });
-        let named_paths = sub.names.into_iter().flat_map(|names| names.paths);
+        let named_paths = sub
+            .names
+            .into_iter()
+            .flat_map(|names| [names.paths, names.globs].concat());
         for path in effect_paths.chain(named_paths) {
             let shown = path.display();
             assert!(path.is_absolute(), "{command}: {shown}");

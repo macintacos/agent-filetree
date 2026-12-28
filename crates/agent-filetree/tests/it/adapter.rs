@@ -459,10 +459,18 @@ fn a_zero_exit_proves_only_the_trailing_and_chain() {
         ("git push || echo x", vec![git_outcome(None, None, "")]),
         ("git push 2>&1 | tail -3", vec![git_outcome(None, None, "")]),
         ("git commit -m x || true", vec![git_outcome(None, None, "")]),
-        ("rm a; ls", vec![plain_shell()]),
+        // The disk, which holds no `a`, proves the delete that the exit status doesn't.
+        (
+            "rm a; ls",
+            vec![plain_shell(), write_outcome(&[], Some(WriteKind::Deleted))],
+        ),
         (
             "rm a; rm b",
-            vec![write_outcome(&["b"], Some(WriteKind::Deleted))],
+            vec![
+                plain_shell(),
+                write_outcome(&[], Some(WriteKind::Deleted)),
+                write_outcome(&["b"], Some(WriteKind::Deleted)),
+            ],
         ),
     ];
 
@@ -483,6 +491,36 @@ fn a_shell_call_that_repeats_a_step_badges_its_file_by_the_last_one() {
 
     let family = store.family("ses_shell").unwrap();
     assert_eq!(family.badges[&sandbox("a")].badge, Badge::Deleted);
+}
+
+#[test]
+fn a_delete_whose_exit_status_is_lost_badges_the_file_once_it_is_gone() {
+    for (is_gone, badge) in [(true, Some(Badge::Deleted)), (false, None)] {
+        let (_temp, project) = project();
+        let records = tool_records(
+            &project,
+            "shell",
+            &json!({ "command": "rm src/app.rs; ls" }),
+            Some(("session.tool.success", printed("", &json!({ "exit": 0 })))),
+        );
+        let (started, ended): (Vec<_>, Vec<_>) = records
+            .into_iter()
+            .partition(|record| record.activity.phase == Phase::Started);
+
+        let mut activity = resolve_on_disk(started);
+        if is_gone {
+            fs::remove_file(project.join("src/app.rs")).unwrap();
+        }
+        activity.extend(resolve_on_disk(ended));
+
+        let mut store = Store::default();
+        for activity in &activity {
+            store.apply(activity);
+        }
+        let badges = &store.family("ses_tool").unwrap().badges;
+        let app_file = badges.get(&project.join("src/app.rs"));
+        assert_eq!(app_file.map(|file| file.badge), badge, "gone: {is_gone}");
+    }
 }
 
 #[test]

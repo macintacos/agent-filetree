@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::keymap::Action;
-use agent_filetree::tree::Fs;
+use agent_filetree::tree::{Fs, Row};
 use agent_filetree_core::{Activity, Phase};
 
-use super::hands::Next;
-use super::{App, Flow, Notice, RepoView};
+use super::{App, Cause, Flow, LeftAt, Notice, RepoView, Selection};
 
 const FOLLOW_AGENT: Action = Action {
     name: "follow_agent",
@@ -35,7 +34,7 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
 
     if is_followed {
         app.root_at_agent(fs);
-        app.give_to_agent(Next::Current);
+        app.give_to_agent();
     }
     app.notice = Some(Notice::FollowAgent(is_followed));
 
@@ -189,8 +188,7 @@ impl App {
     }
 
     /// How long until the tree goes to the agent's directory, zero when it goes now; `None` while
-    /// no move is due, the cursor or the root is the user's, or something they opened holds the
-    /// tree.
+    /// no move is due, the tree or the root is the user's, or something they opened holds the tree.
     pub(super) fn next_agent_move(&self, now: SystemTime) -> Option<Duration> {
         let is_due = self
             .agent_directory
@@ -207,8 +205,8 @@ impl App {
         self.next_agent_move(now) == Some(Duration::ZERO) && self.root_at_agent(fs)
     }
 
-    /// Roots the tree at the agent's directory, keeping the open folders, the cursor and, within
-    /// a worktree, the branch. Returns whether it re-rooted.
+    /// Roots the tree at the agent's directory, keeping the open folders, where the user left the
+    /// cursor and, within a worktree, the branch. Returns whether it re-rooted.
     fn root_at_agent(&mut self, fs: &impl Fs) -> bool {
         let Some(agent) = &mut self.agent_directory else {
             return false;
@@ -221,7 +219,13 @@ impl App {
         }
 
         self.note_folds();
-        let cursor = self.row_path(self.cursor());
+        self.note_selection();
+        let left_at = self.selection.left_at.clone().or_else(|| {
+            Some(LeftAt {
+                root: self.root().to_path_buf(),
+                path: self.tree.path(self.selection.row?.id()),
+            })
+        });
         let old_project = self.project().to_path_buf();
         let branch = self.repo.as_ref().map(|repo| repo.branch.clone());
 
@@ -235,17 +239,22 @@ impl App {
         self.repo = branch
             .filter(|_| self.project() == old_project)
             .map(|branch| RepoView::new(branch, HashMap::new()));
-        self.restore_folds(cursor.as_deref(), fs);
+        self.restore_folds(fs);
+        self.restore_cursor(left_at, fs);
 
         true
     }
 
     /// Notes the folders open under the root in place of those noted there before, less the ones
-    /// auto-collapse would close.
+    /// auto-collapse would close and those that show only what the agent touched.
     fn note_folds(&mut self) {
         let root = self.root().to_path_buf();
         let mut open = self.tree.shown_folders();
-        open.retain(|folder| *folder != root && !self.is_collapsing(folder));
+        let is_whole = |folder: &PathBuf| {
+            let id = self.tree.find(folder);
+            id.is_some_and(|id| self.tree.shows_whole(id))
+        };
+        open.retain(|folder| !self.is_collapsing(folder) && is_whole(folder));
 
         if let Some(agent) = &mut self.agent_directory {
             // The root's own fold belongs to a root above it.
@@ -256,9 +265,8 @@ impl App {
         }
     }
 
-    /// Opens each noted folder the tree lists, then puts the cursor on `cursor` or its nearest
-    /// ancestor there, else on the first row.
-    fn restore_folds(&mut self, cursor: Option<&Path>, fs: &impl Fs) {
+    /// Opens each noted folder the tree lists. The rows are stale until [`Self::restore_cursor`].
+    fn restore_folds(&mut self, fs: &impl Fs) {
         let folds = self
             .agent_directory
             .as_mut()
@@ -272,9 +280,32 @@ impl App {
         if let Some(agent) = &mut self.agent_directory {
             agent.folds = folds;
         }
+    }
 
-        let keep = cursor.and_then(|path| path.ancestors().find_map(|path| self.tree.find(path)));
-        self.refresh_rows(keep);
+    /// Puts the cursor where the user left it, or on its nearest ancestor in the tree, else on the
+    /// first row, and keeps `left_at` until the user moves the cursor.
+    fn restore_cursor(&mut self, left_at: Option<LeftAt>, fs: &impl Fs) {
+        // The noted folders leave out one that showed only what the agent touched.
+        if let Some(LeftAt { root, path }) = &left_at
+            && root == self.root()
+            && let Err(error) = self.tree.sift(path, fs)
+        {
+            tracing::warn!(path = %path.display(), %error, "showing the cursor's file failed");
+        }
+
+        let node = left_at
+            .iter()
+            .flat_map(|left| left.path.ancestors())
+            .find_map(|path| self.tree.find(path));
+        self.refresh_rows(Cause::User(node));
+
+        // The user didn't choose this row, so it must not pass for their selection.
+        let row = self.rows.get(self.cursor()).map(Row::key);
+        self.selection = Selection {
+            row,
+            noted: row,
+            left_at,
+        };
     }
 
     /// A root the user picked is theirs: the tree stops following the agent.
@@ -307,9 +338,11 @@ mod tests {
     use agent_filetree::shell::{Finish, parse};
     use agent_filetree::tool_paths::{Unresolved, shell_success};
     use agent_filetree_core::{GitAction, Kind};
+    use crossterm::event::MouseEventKind;
+    use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::hands::tests::blur;
+    use crate::app::hands::tests::{blur, mouse};
     use crate::app::outside::tests::{app_in, edit, worktrees_fs};
     use crate::app::preview::tests::cursor_path;
     use crate::app::shimmer::tests::{AUTO_COLLAPSE_ON, docs_opened_by_activity};
@@ -571,7 +604,7 @@ mod tests {
         let id = app.tree.find(path);
         assert!(id.is_some(), "{} is not in the tree", path.display());
 
-        app.refresh_rows(id);
+        app.refresh_rows(Cause::User(id));
     }
 
     #[track_caller]
@@ -629,6 +662,67 @@ mod tests {
 
         assert_open(&app, [docs]);
         assert_eq!(cursor_path(&app), crates);
+    }
+
+    #[test]
+    fn a_return_puts_the_cursor_on_the_file_the_user_left_it_on() {
+        let fs = test_fs::fixture_fs();
+        let file = under_root("README.md");
+
+        for away in [&["crates"][..], &["crates", "docs"]] {
+            let mut app = app_in(ROOT, &fs);
+            put_cursor_on(&mut app, &file);
+
+            for folder in away {
+                move_to(&mut app, under_root(folder), &fs);
+                assert_eq!(app.cursor(), 0, "{away:?}");
+            }
+            move_to(&mut app, ROOT, &fs);
+
+            assert_eq!(cursor_path(&app), file, "{away:?}");
+        }
+    }
+
+    #[test]
+    fn a_return_keeps_the_cursor_the_user_moved_meanwhile() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        put_cursor_on(&mut app, &under_root("README.md"));
+        move_to(&mut app, under_root("crates"), &fs);
+
+        press(&mut app, "G", &fs);
+        move_to(&mut app, ROOT, &fs);
+
+        assert_eq!(cursor_path(&app), under_root("crates/Cargo.toml"));
+    }
+
+    #[test]
+    fn a_return_shows_the_cursors_file_in_a_folder_the_agent_opened() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        let file = under_root("docs/config.md");
+        app.tree.sift(&file, &fs).unwrap();
+        put_cursor_on(&mut app, &file);
+
+        move_to(&mut app, under_root("crates"), &fs);
+        move_to(&mut app, ROOT, &fs);
+
+        assert_eq!(cursor_path(&app), file);
+    }
+
+    #[test]
+    fn a_return_puts_the_cursor_of_a_file_deleted_meanwhile_on_its_folder() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        let docs = under_root("docs");
+        app.tree.sift(&docs.join("config.md"), &fs).unwrap();
+        put_cursor_on(&mut app, &docs.join("config.md"));
+
+        move_to(&mut app, under_root("crates"), &fs);
+        fs.dirs.get_mut(&docs).unwrap().clear();
+        move_to(&mut app, ROOT, &fs);
+
+        assert_eq!(cursor_path(&app), docs);
     }
 
     #[test]
@@ -704,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_waits_while_the_cursor_is_the_users() {
+    fn a_move_waits_while_the_tree_is_the_users() {
         let fs = test_fs::fixture_fs();
         let now = test_fs::now();
         let mut app = app_in(ROOT, &fs);
@@ -758,12 +852,13 @@ mod tests {
         let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
         assert_eq!(app.next_wake(now), Some(10 * SECOND));
 
-        app.hold_cursor(now + 5 * SECOND);
+        app.set_areas(Rect::new(0, 0, 40, 12), None);
+        mouse(&mut app, MouseEventKind::Moved, (20, 1), 3_000);
         work_in(&mut app, under_root("crates"), &fs);
         assert_eq!(app.next_wake(now), Some(5 * SECOND));
 
-        app.hold_cursor(now + 13 * SECOND);
-        assert_eq!(app.next_wake(now + 8 * SECOND), Some(2 * SECOND));
+        mouse(&mut app, MouseEventKind::Moved, (21, 1), 11_000);
+        assert_eq!(app.next_wake(now + 9 * SECOND), Some(SECOND));
     }
 
     #[test]

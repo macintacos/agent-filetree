@@ -4,9 +4,10 @@ use std::mem;
 use std::ops::Range;
 
 use brush_parser::ast::{
-    self, AndOr, AndOrList, Command, CommandPrefixOrSuffixItem as Item, CompoundCommand,
-    CompoundList, CompoundListItem, ExtendedTestExpr, IoFileRedirectKind, IoFileRedirectTarget,
-    IoRedirect, Pipeline, PipelineOperator, SeparatorOperator, SimpleCommand, SourceLocation,
+    self, AndOr, AndOrList, AssignmentName, AssignmentValue, Command,
+    CommandPrefixOrSuffixItem as Item, CompoundCommand, CompoundList, CompoundListItem,
+    ExtendedTestExpr, IoFileRedirectKind, IoFileRedirectTarget, IoRedirect, Pipeline,
+    PipelineOperator, SeparatorOperator, SimpleCommand, SourceLocation,
 };
 use brush_parser::{
     ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str, unquote_str,
@@ -14,6 +15,7 @@ use brush_parser::{
 use tracing::{Dispatch, dispatcher};
 
 use super::programs::Input;
+use super::word::{Form, Variables, Word};
 
 /// The longest line to read. The tokenizer takes time quadratic in what follows a heredoc's tag.
 const MAX_LINE_BYTES: usize = 48 * 1024;
@@ -83,23 +85,6 @@ impl Reach {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Word {
-    pub text: String,
-    pub form: Form,
-}
-
-/// Whether a word's text is what the program receives.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Form {
-    #[default]
-    Literal,
-    /// Its first unquoted glob character is at this byte of the text.
-    Glob(usize),
-    /// The shell puts something else in its place, such as a variable's value.
-    Unknown,
-}
-
 /// The steps of running `line`, none when it is blank. A line that can't be parsed, or that runs
 /// nothing, such as a comment, is one unread segment.
 pub(super) fn read(line: &str) -> Vec<Step> {
@@ -117,7 +102,9 @@ pub(super) fn read(line: &str) -> Vec<Step> {
             line,
             steps: Vec::new(),
             functions: Vec::new(),
+            variables: Variables::default(),
             may_have_left: false,
+            may_have_skipped: false,
         };
         let reach = Reach {
             certainty: Certainty::Proven,
@@ -215,8 +202,11 @@ struct Reader<'a> {
     steps: Vec<Step>,
     /// The names of the functions the line has defined so far.
     functions: Vec<String>,
+    variables: Variables,
     /// Whether the shell may have left the line with a status of 0.
     may_have_left: bool,
+    /// Whether the loop being read may have left out the rest of its round.
+    may_have_skipped: bool,
 }
 
 impl Reader<'_> {
@@ -243,18 +233,30 @@ impl Reader<'_> {
             .iter()
             .rposition(|next| matches!(next, AndOr::Or(_)))
             .map(|at| at + 1);
+        // The first pipeline surely runs, and what it sets stays known. What a later one sets is
+        // known only as far as the `&&`s after it reach.
+        let mut after_first = None;
         for (i, (operator, pipeline)) in list.iter().enumerate() {
+            if i == 1 {
+                after_first = Some(self.variables.clone());
+            }
             let reach = match operator {
                 PipelineOperator::And if last_fallback.is_none_or(|at| i > at) => reach,
                 PipelineOperator::And => reach.capped(Certainty::Runs),
                 PipelineOperator::Or => reach.capped(Certainty::Maybe),
             };
+            let is_fallback = matches!(operator, PipelineOperator::Or);
+            if is_fallback && let Some(after_first) = &after_first {
+                self.variables.keep_unchanged_since(after_first);
+            }
             let start = self.steps.len();
             self.pipeline(pipeline, reach);
-            let is_fallback = matches!(operator, PipelineOperator::Or);
             if is_fallback && may_change_folder(&self.steps[start..]) {
                 self.steps.push(Step::Lost);
             }
+        }
+        if let Some(after_first) = &after_first {
+            self.variables.keep_unchanged_since(after_first);
         }
     }
 
@@ -274,9 +276,17 @@ impl Reader<'_> {
                 input,
                 ..if i == last { reach } else { runs }
             };
+            let mut variables = Variables::default();
+            let moves = self.subshell(|reader| {
+                reader.command(command, reach);
+                variables.clone_from(&reader.variables);
+            });
             // zsh runs the last command in the shell itself, and bash in a subshell.
-            if self.subshell(|reader| reader.command(command, reach)) {
+            if moves {
                 self.steps.push(Step::Lost);
+            }
+            if i == last && variables != self.variables {
+                self.variables.clear();
             }
         }
     }
@@ -288,7 +298,7 @@ impl Reader<'_> {
             Command::Compound(command, Some(redirects)) => {
                 let mut redirected = Segment::new(reach);
                 for redirect in &redirects.0 {
-                    redirected.redirect(redirect);
+                    redirected.redirect(redirect, &self.variables);
                 }
                 let spans = redirects.0.iter().filter_map(|it| self.redirect_span(it));
                 redirected.command = written(self.line, spans);
@@ -329,9 +339,20 @@ impl Reader<'_> {
                 }
             }
             CompoundCommand::ForClause(clause) => {
-                self.repeat(|reader| reader.list(&clause.body.list.0, maybe));
+                let name = &clause.variable_name;
+                let values = clause.values.iter().flatten();
+                let values = values.flat_map(|word| self.variables.words(word)).collect();
+                // A list that the line tells has a value, so the body runs.
+                // shortcut: a body that may `break` still names every value, cap it once a search
+                // loop, which breaks at its first match, can still name what it searched.
+                let is_known = self.variables.set(name, values);
+                let reach = if is_known { runs } else { maybe };
+
+                self.repeat(|reader| reader.list(&clause.body.list.0, reach));
+                self.variables.forget(name);
             }
             CompoundCommand::ArithmeticForClause(clause) => {
+                self.variables.clear();
                 self.repeat(|reader| reader.list(&clause.body.list.0, maybe));
             }
             CompoundCommand::WhileClause(clause) | CompoundCommand::UntilClause(clause) => {
@@ -346,11 +367,16 @@ impl Reader<'_> {
             CompoundCommand::ExtendedTest(test) => {
                 let mut segment = Segment::new(reach);
                 segment.words.push(Word::literal("[["));
-                segment.words.extend(tested_operands(&test.expr));
+                segment
+                    .words
+                    .extend(tested_operands(&test.expr, &self.variables));
                 segment.command = written(self.line, [byte_range(&test.loc)]);
                 self.run(segment);
             }
-            CompoundCommand::Arithmetic(command) => self.unread(Some(&command.loc), reach),
+            CompoundCommand::Arithmetic(command) => {
+                self.variables.clear();
+                self.unread(Some(&command.loc), reach);
+            }
         }
     }
 
@@ -361,14 +387,14 @@ impl Reader<'_> {
         let mut spans = Vec::new();
         for item in prefix {
             if let Item::AssignmentWord(_, word) = item {
-                segment.assignments.push(Word::read(word));
+                segment.assignments.push(self.variables.word(word));
                 spans.extend(word.loc.as_ref().map(byte_range));
             } else {
                 spans.extend(self.item(item, &mut segment));
             }
         }
         if let Some(program) = &command.word_or_name {
-            segment.words.push(Word::read(program));
+            segment.words.push(self.variables.word(program));
             spans.extend(program.loc.as_ref().map(byte_range));
         }
         for item in suffix {
@@ -376,26 +402,61 @@ impl Reader<'_> {
         }
         segment.command = written(self.line, spans);
 
+        self.note_variables(command, &segment);
         self.run(segment);
+    }
+
+    /// Keeps what `command`, read as `segment`, sets variables to. When it may never run, they may
+    /// hold either value, so they are not known.
+    fn note_variables(&mut self, command: &SimpleCommand, segment: &Segment) {
+        let is_certain = self.reach_of(segment).certainty >= Certainty::Runs;
+        let items = match segment.program() {
+            None => command.prefix.as_ref().map(|prefix| &prefix.0),
+            Some((program, _)) if program.is_known_program() => match program.text.as_str() {
+                "export" | "readonly" | "declare" | "typeset" | "local" => {
+                    command.suffix.as_ref().map(|suffix| &suffix.0)
+                }
+                "." | "source" | "eval" | "read" | "mapfile" | "readarray" | "getopts" | "let"
+                | "printf" | "unset" => return self.variables.clear(),
+                _ => return,
+            },
+            Some(_) => return self.variables.clear(),
+        };
+
+        for item in items.into_iter().flatten() {
+            let Item::AssignmentWord(assignment, _) = item else {
+                continue;
+            };
+            let name = assignment.name.base_name();
+            let value = match (&assignment.name, &assignment.value) {
+                (AssignmentName::VariableName(_), AssignmentValue::Scalar(value))
+                    if is_certain && !assignment.append =>
+                {
+                    Some(self.variables.word(value))
+                }
+                _ => None,
+            };
+            // A shell that expands globs does so where the variable is used.
+            let value = value.filter(|value| value.form == Form::Literal);
+            self.variables.set(name, value.into_iter().collect());
+        }
     }
 
     /// Adds `item` to `segment`, and returns where it stands in the line.
     fn item(&self, item: &Item, segment: &mut Segment) -> Option<Range<usize>> {
         match item {
             Item::Word(word) | Item::AssignmentWord(_, word) => {
-                segment.words.push(Word::read(word));
+                segment.words.extend(self.variables.words(word));
                 word.loc.as_ref().map(byte_range)
             }
             Item::IoRedirect(redirect) => {
-                segment.redirect(redirect);
+                segment.redirect(redirect, &self.variables);
                 self.redirect_span(redirect)
             }
             Item::ProcessSubstitution(_, command) => {
                 let span = byte_range(&command.loc);
-                segment.words.push(Word {
-                    text: slice(self.line, span.clone()).to_owned(),
-                    form: Form::Unknown,
-                });
+                let text = slice(self.line, span.clone());
+                segment.words.push(Word::unknown(text));
                 Some(span)
             }
         }
@@ -434,25 +495,41 @@ impl Reader<'_> {
     }
 
     fn run(&mut self, mut segment: Segment) {
-        // What a function does is not followed, so it may leave the line or change folder.
-        let calls_function = segment
-            .program()
-            .is_some_and(|(program, _)| self.functions.contains(&program.text));
-        if self.may_have_left || calls_function {
-            segment.reach = segment.reach.capped(Certainty::Maybe);
-        }
+        // What a function does is not followed, so it may leave the line, change folder or set
+        // variables.
+        let calls_function = self.calls_function(&segment);
+        segment.reach = self.reach_of(&segment);
         self.may_have_left |= calls_function || segment.may_leave();
+        self.may_have_skipped |= segment.skips();
         self.steps.push(Step::Run(segment));
         if calls_function {
+            self.variables.clear();
             self.steps.push(Step::Lost);
+        }
+    }
+
+    fn calls_function(&self, segment: &Segment) -> bool {
+        segment
+            .program()
+            .is_some_and(|(program, _)| self.functions.contains(&program.text))
+    }
+
+    /// The reach of `segment`, given what may have kept the shell from coming to it.
+    fn reach_of(&self, segment: &Segment) -> Reach {
+        if self.may_have_left || self.may_have_skipped || self.calls_function(segment) {
+            segment.reach.capped(Certainty::Maybe)
+        } else {
+            segment.reach
         }
     }
 
     /// Reads what runs in a shell of its own, and returns whether it may change folder there.
     fn subshell(&mut self, read: impl FnOnce(&mut Self)) -> bool {
         let may_have_left = self.may_have_left;
+        let variables = self.variables.clone();
         let moves = self.scope(read);
         self.may_have_left = may_have_left;
+        self.variables = variables;
 
         moves
     }
@@ -481,7 +558,9 @@ impl Reader<'_> {
 
     /// Reads a loop, each round of which starts where the one before it ended.
     fn repeat(&mut self, read: impl FnOnce(&mut Self)) {
+        let may_have_skipped = self.may_have_skipped;
         let mut round = self.collect(read);
+        self.may_have_skipped = may_have_skipped;
         let moves = may_change_folder(&round);
         if moves {
             round.insert(0, Step::Lost);
@@ -535,21 +614,25 @@ impl Segment {
         }
     }
 
-    fn redirect(&mut self, redirect: &IoRedirect) {
+    fn redirect(&mut self, redirect: &IoRedirect, variables: &Variables) {
         match redirect {
             IoRedirect::File(_, kind, IoFileRedirectTarget::Filename(target)) => match kind {
                 IoFileRedirectKind::Read => {
-                    self.read_sources.push(Word::read(target));
+                    self.read_sources.extend(variables.words(target));
                     self.reach.input = Input::Given;
                 }
                 IoFileRedirectKind::Write
                 | IoFileRedirectKind::Append
                 | IoFileRedirectKind::Clobber
-                | IoFileRedirectKind::ReadAndWrite => self.write_targets.push(Word::read(target)),
+                | IoFileRedirectKind::ReadAndWrite => {
+                    self.write_targets.extend(variables.words(target));
+                }
                 IoFileRedirectKind::DuplicateInput | IoFileRedirectKind::DuplicateOutput => {}
             },
             IoRedirect::File(..) => {}
-            IoRedirect::OutputAndError(target, _) => self.write_targets.push(Word::read(target)),
+            IoRedirect::OutputAndError(target, _) => {
+                self.write_targets.extend(variables.words(target));
+            }
             IoRedirect::HereString(..) => self.reach.input = Input::Given,
             IoRedirect::HereDocument(_, document) => {
                 self.reach.input = Input::Given;
@@ -591,6 +674,12 @@ impl Segment {
         })
     }
 
+    /// Whether it can leave out the rest of a loop's round.
+    fn skips(&self) -> bool {
+        self.program()
+            .is_some_and(|(program, _)| matches!(program.text.as_str(), "break" | "continue"))
+    }
+
     /// Whether it can end or replace the shell and the line still exit 0, so that nothing after
     /// it runs.
     fn may_leave(&self) -> bool {
@@ -605,90 +694,8 @@ impl Segment {
     }
 }
 
-impl Word {
-    fn literal(text: &str) -> Self {
-        Self {
-            text: text.to_owned(),
-            form: Form::Literal,
-        }
-    }
-
-    /// Reads `word` in one pass. The parser's own word reader recurses into expansions, and takes
-    /// time exponential in how deep they nest.
-    fn read(word: &ast::Word) -> Self {
-        let mut read = Self::literal("");
-        let mut unquoted = String::new();
-        let mut quote = None;
-        let mut chars = word.value.chars().peekable();
-        if chars.peek() == Some(&'~') {
-            read.form = Form::Unknown;
-        }
-
-        while let Some(char) = chars.next() {
-            match (char, quote) {
-                ('\\', None) => read.text.extend(chars.next().filter(|next| *next != '\n')),
-                ('\\', Some('"')) => match chars.next_if(|next| "$`\"\\\n".contains(*next)) {
-                    Some('\n') => {}
-                    escaped => read.text.push(escaped.unwrap_or(char)),
-                },
-                (_, Some(open)) if char == open => quote = None,
-                ('\'' | '"', None) => quote = Some(char),
-                (_, Some('\'')) => read.text.push(char),
-                _ => {
-                    if starts_expansion(char, chars.peek().copied(), quote.is_some()) {
-                        read.form = Form::Unknown;
-                    }
-                    if quote.is_none() {
-                        unquoted.push(char);
-                        // An unquoted `(` in a word is an extended glob's, as in `!(a)`.
-                        if read.form == Form::Literal && "*?[(".contains(char) {
-                            read.form = Form::Glob(read.text.len());
-                        }
-                    }
-                    read.text.push(char);
-                }
-            }
-        }
-
-        if has_braces(&unquoted) {
-            read.form = Form::Unknown;
-        }
-
-        read
-    }
-
-    /// Whether its text says which program runs.
-    pub fn is_known_program(&self) -> bool {
-        // A lone `[` or `[[` is the test command, not a glob.
-        self.form == Form::Literal || matches!(self.text.as_str(), "[" | "[[")
-    }
-}
-
-/// Whether the shell puts something else in place of `char` and what follows it, outside single
-/// quotes.
-fn starts_expansion(char: char, next: Option<char>, in_double_quotes: bool) -> bool {
-    match char {
-        '`' => true,
-        '$' => next.is_some_and(|next| {
-            next.is_ascii_alphanumeric()
-                || "_{([@*#?-$!".contains(next)
-                || !in_double_quotes && matches!(next, '\'' | '"')
-        }),
-        _ => false,
-    }
-}
-
-/// Whether the shell may make several words of one that holds `unquoted` outside its quotes, as of
-/// `{a,b}`.
-fn has_braces(unquoted: &str) -> bool {
-    unquoted
-        .split_once('{')
-        .and_then(|(_, rest)| rest.rsplit_once('}'))
-        .is_some_and(|(inside, _)| inside.contains(',') || inside.contains(".."))
-}
-
 /// The operands of a `[[ … ]]`, in order.
-fn tested_operands(test: &ExtendedTestExpr) -> Vec<Word> {
+fn tested_operands(test: &ExtendedTestExpr, variables: &Variables) -> Vec<Word> {
     let mut words = Vec::new();
     let mut rest = vec![test];
     while let Some(test) = rest.pop() {
@@ -699,9 +706,13 @@ fn tested_operands(test: &ExtendedTestExpr) -> Vec<Word> {
             ExtendedTestExpr::Not(inner) | ExtendedTestExpr::Parenthesized(inner) => {
                 rest.push(inner);
             }
-            ExtendedTestExpr::UnaryTest(_, operand) => words.push(Word::read(operand)),
+            ExtendedTestExpr::UnaryTest(_, operand) => words.extend(variables.words(operand)),
             ExtendedTestExpr::BinaryTest(_, left, right) => {
-                words.extend([Word::read(left), Word::read(right)]);
+                words.extend(
+                    [left, right]
+                        .into_iter()
+                        .flat_map(|word| variables.words(word)),
+                );
             }
         }
     }

@@ -1,28 +1,57 @@
-//! Which kinds of the agent's calls the feed and the tree show.
+//! Which of the agent's calls the feed and the tree show, by their kind, and whether the tree shows
+//! those on gitignored files.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
-use agent_filetree::tree::{Kind as NodeKind, Node};
+use agent_filetree::keymap::Action;
+use agent_filetree::tree::{Kind as NodeKind, NodeId, Row, RowKind, Tree};
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Outcome, Touch};
 use serde::Deserialize;
 
-use super::App;
 use super::shimmer::in_root;
+use super::{App, Cause, Flow, Notice};
 
-/// `[activity]`: which kinds of call the feed and the tree show.
+const TOGGLE_GITIGNORED: Action = Action {
+    name: "toggle_gitignored",
+    default_keys: &["zg"],
+    description: "show or hide activity on gitignored files",
+};
+/// The key actions this module performs.
+pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_GITIGNORED];
+
+/// Performs `action` when it is this module's: shows the activity on gitignored files in the tree,
+/// or hides it, and says which in the footer.
+pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
+    if action != &TOGGLE_GITIGNORED {
+        return None;
+    }
+    let section = &mut app.sections.activity;
+    section.gitignored = !section.gitignored;
+
+    app.notice = Some(Notice::Gitignored(section.gitignored));
+    // The row of a deleted file comes or goes with its mark.
+    app.refresh_rows(Cause::Agent);
+
+    Some(Flow::Redraw)
+}
+
+/// `[activity]`: which kinds of call the feed and the tree show, and whether those on gitignored
+/// files open folders and light rows.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ActivitySection {
     pub kinds: Vec<Kind>,
+    pub gitignored: bool,
 }
 
 impl Default for ActivitySection {
     fn default() -> Self {
         Self {
             kinds: Kind::ALL.to_vec(),
+            gitignored: false,
         }
     }
 }
@@ -51,12 +80,24 @@ impl ActivitySection {
             Badge::Committed | Badge::Pushed => self.lists(Kind::Write) || self.lists(Kind::Git),
         }
     }
+
+    /// Whether `path` is gitignored in `tree` while activity on such files is hidden.
+    fn leaves_out(&self, tree: &Tree, path: &Path) -> bool {
+        !self.gitignored && tree.is_ignored(path)
+    }
+
+    /// Whether `tree` shows the badge of `file`, at `path`.
+    pub(crate) fn shows_file(&self, tree: &Tree, path: &Path, file: &FileBadge) -> bool {
+        self.shows_badge(file.badge) && !self.leaves_out(tree, path)
+    }
 }
 
 /// The shown family's touches, less those of the calls `[activity] kinds` hides.
 #[derive(Debug)]
 pub struct ShownTouches<'a> {
     pub(crate) root: &'a Path,
+    pub(crate) tree: &'a Tree,
+    pub(crate) activity: &'a ActivitySection,
     /// Every touch, by absolute path, those of hidden calls too.
     pub(crate) rows: &'a BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, hidden ones too.
@@ -65,17 +106,43 @@ pub struct ShownTouches<'a> {
 }
 
 impl ShownTouches<'_> {
-    /// The touches that light the row of `node`, which is at `path`: those on it, or while it is
-    /// a closed folder, those on everything inside it too.
-    pub fn on_row(&self, node: &Node, path: &Path) -> impl Iterator<Item = &Touch> {
+    /// The touches on `row` of the tree, whose node is at `path`, each with the path it touched:
+    /// those on what the row names, and while it is a closed folder, those on everything inside it.
+    /// The row for what a folder leaves out has those on everything left out.
+    pub fn on_row(&self, row: &Row, path: &Path) -> impl Iterator<Item = (&Path, &Touch)> {
+        let node = self.tree.node(row.id);
         let is_closed_folder = matches!(node.kind(), NodeKind::Dir) && !node.is_expanded();
-        let own = self.rows.get(path).filter(|_| !is_closed_folder);
-        let inside = is_closed_folder.then(|| in_root(self.rows, path));
+        let is_rest = row.is_rest();
 
-        own.into_iter()
-            .chain(inside.into_iter().flatten().map(|(_, row)| row))
+        // A closed folder's own touches are among those inside it.
+        let named = match row.kind {
+            RowKind::Entry { joined } => joined + 1,
+            RowKind::Ghost => 1,
+            RowKind::Rest(_) => 0,
+        };
+        let own = path
+            .ancestors()
+            .take(named)
+            .skip(usize::from(is_closed_folder))
+            .filter_map(|named| self.rows.get_key_value(named));
+        let inside = (is_closed_folder || is_rest)
+            .then(|| in_root(self.rows, path))
+            .into_iter()
             .flatten()
-            .filter(|touch| self.shows(touch))
+            .filter(move |(touched, _)| !is_rest || self.is_left_out(row.id, path, touched));
+
+        own.chain(inside)
+            .flat_map(|(path, touches)| touches.iter().map(|touch| (path.as_path(), touch)))
+            .filter(|(_, touch)| self.shows(touch))
+    }
+
+    /// Whether the sifted folder `id`, at `folder`, leaves out what holds `touched`.
+    fn is_left_out(&self, id: NodeId, folder: &Path, touched: &Path) -> bool {
+        touched
+            .strip_prefix(folder)
+            .ok()
+            .and_then(|below| below.components().next())
+            .is_some_and(|name| self.tree.leaves_out(id, name.as_os_str()))
     }
 
     /// The touches shown on `folder` and on every path below it.
@@ -97,10 +164,16 @@ impl ShownTouches<'_> {
         ) && self.shows(touch)
     }
 
-    /// Whether the call behind `touch` lights the rows it touches: not once it was denied, and not
-    /// where a file it moved had been, since the light goes along with the file.
-    pub fn is_lighting(&self, touch: &Touch) -> bool {
-        !self.is_denied(touch) && self.destination(touch).is_none()
+    /// Whether the call behind `touch`, on `path`, lights the rows it touches: not once it was
+    /// denied, not on a gitignored file whose activity is hidden, and not where a file it moved had
+    /// been, since the light goes along with the file.
+    pub fn is_lighting(&self, path: &Path, touch: &Touch) -> bool {
+        !self.is_denied(touch) && self.destination(touch).is_none() && !self.leaves_out(path)
+    }
+
+    /// Whether `path` is gitignored while activity on such files is hidden.
+    pub(super) fn leaves_out(&self, path: &Path) -> bool {
+        self.activity.leaves_out(self.tree, path)
     }
 
     /// Where in the root `touch`'s call moved the file; `None` when it moved it elsewhere or not at
@@ -117,7 +190,7 @@ impl ShownTouches<'_> {
     }
 
     /// The line of the call behind `touch`, while the feed holds it.
-    fn line(&self, touch: &Touch) -> Option<&FeedLine> {
+    pub fn line(&self, touch: &Touch) -> Option<&FeedLine> {
         self.feed.iter().rfind(|line| line.call_id == touch.call_id)
     }
 
@@ -138,18 +211,30 @@ impl ShownTouches<'_> {
 }
 
 impl App {
-    /// The shown family's badges that `[activity] kinds` shows, by absolute path; borrowed while
-    /// it hides none.
-    pub fn shown_badges(&self) -> Option<Cow<'_, BTreeMap<PathBuf, FileBadge>>> {
+    /// Whether `path` is gitignored while activity on such files is hidden.
+    pub(super) fn leaves_out(&self, path: &Path) -> bool {
+        self.sections.activity.leaves_out(&self.tree, path)
+    }
+
+    /// Which of the agent's calls the tree shows.
+    pub fn activity_section(&self) -> &ActivitySection {
+        &self.sections.activity
+    }
+
+    /// The shown family's badges that `[activity]` shows, by absolute path; borrowed while it hides
+    /// none. A frame asks [`ActivitySection::shows_file`] for each row it draws instead.
+    pub(super) fn shown_badges(&self) -> Option<Cow<'_, BTreeMap<PathBuf, FileBadge>>> {
         let badges = &self.shown_family()?.badges;
-        let is_shown = |file: &FileBadge| self.sections.activity.shows_badge(file.badge);
-        if badges.values().all(is_shown) {
+        let is_shown = |(path, file): (&PathBuf, &FileBadge)| {
+            self.sections.activity.shows_file(&self.tree, path, file)
+        };
+        if badges.iter().all(is_shown) {
             return Some(Cow::Borrowed(badges));
         }
 
         let shown = badges
             .iter()
-            .filter(|(_, file)| is_shown(file))
+            .filter(|&badge| is_shown(badge))
             .map(|(path, file)| (path.clone(), file.clone()))
             .collect();
 
@@ -172,6 +257,8 @@ impl App {
 
         Some(ShownTouches {
             root: self.root(),
+            tree: &self.tree,
+            activity: &self.sections.activity,
             rows: &family.touches,
             feed: &family.feed,
             hidden_calls,
@@ -194,7 +281,12 @@ mod tests {
     fn kinds_showing(shows: impl Fn(&ActivitySection) -> bool) -> Vec<Kind> {
         Kind::ALL
             .into_iter()
-            .filter(|&kind| shows(&ActivitySection { kinds: vec![kind] }))
+            .filter(|&kind| {
+                shows(&ActivitySection {
+                    kinds: vec![kind],
+                    ..ActivitySection::default()
+                })
+            })
             .collect()
     }
 

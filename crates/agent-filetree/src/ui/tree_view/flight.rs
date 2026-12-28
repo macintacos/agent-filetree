@@ -10,7 +10,7 @@ use ratatui::style::{Modifier, Style};
 use super::name::ShownName;
 use super::{Columns, TreeView};
 use crate::app::LineAt;
-use crate::ui::{printable, saturate};
+use crate::ui::saturate;
 
 /// How strongly the trail lights the first and the second column of the rows the file has passed.
 const TRAIL: [f32; 2] = [0.4, 0.9];
@@ -42,7 +42,11 @@ impl TreeView<'_> {
         ) else {
             return;
         };
-        let Some(row) = self.rows.iter().position(|row| row.id == id) else {
+        let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| self.tree.is_on_row(row, id))
+        else {
             return;
         };
 
@@ -72,7 +76,7 @@ impl TreeView<'_> {
             return;
         };
         let passed = self.subject(index, &self.rows[index]);
-        let layout = self.layout(&passed, &printable(passed.node.name()), columns);
+        let layout = self.layout(&passed, &passed.name, columns);
 
         for x in 0..layout.columns.facts_end - layout.end.width {
             let cell = &mut buf[(area.x + x, area.y + y)];
@@ -92,8 +96,8 @@ impl TreeView<'_> {
     ) {
         let subject = self.subject(row, &self.rows[row]);
         let room = area.width.saturating_sub(x.saturating_add(ICON_WIDTH));
-        let name = printable(subject.node.name());
-        let name = ShownName::new(&name, room, self.glyphs.ellipsis);
+        let name = &subject.name;
+        let name = ShownName::new(name, room, self.glyphs.ellipsis);
         let (icon, _) = self.type_icon(&subject);
         let text = format!(
             "{icon:<width$}{}",

@@ -6,7 +6,7 @@ use std::ops::Add;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::theme::{self, GLIDES};
-use agent_filetree::tree::NodeId;
+use agent_filetree::tree::RowKey;
 
 use super::App;
 use super::frame_clock::FrameClock;
@@ -79,13 +79,13 @@ impl Coast {
     }
 }
 
-/// The rows a view rests on, by node, because rows can come and go above them.
+/// The rows a view rests on, by key, because rows can come and go above them.
 #[derive(Debug, Clone, Copy)]
 struct Rest {
-    top: NodeId,
+    top: RowKey,
     /// How many lines of the block under `top` have scrolled off with it.
     past_top: usize,
-    cursor: NodeId,
+    cursor: RowKey,
 }
 
 /// How many lines the view shows below where it rests, or above it when negative.
@@ -143,9 +143,7 @@ impl App {
         let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
-            let mut clock = FrameClock::default();
-            clock.start(now - HEAD_START);
-            self.glide.clock = clock;
+            self.glide.clock = FrameClock::started_at(now - HEAD_START);
             self.glide.from = Distance {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
@@ -295,14 +293,10 @@ impl App {
         let top_row = lines.row_to(self.offset());
 
         Some(Rest {
-            top: self.rows.get(top_row)?.id,
+            top: self.rows.get(top_row)?.key(),
             past_top: self.offset().saturating_sub(lines.line_of(top_row)),
-            cursor: self.rows.get(self.shown_cursor())?.id,
+            cursor: self.rows.get(self.shown_cursor())?.key(),
         })
-    }
-
-    fn row_with(&self, id: NodeId) -> Option<usize> {
-        self.rows.iter().position(|row| row.id == id)
     }
 }
 
@@ -328,7 +322,7 @@ mod tests {
     use crate::app::preview::tests::done;
     use crate::app::tests::{app_with_tree, feed};
     use crate::app::touch::tests::swipe;
-    use crate::app::{AppEvent, flow_for_event, flow_for_mouse};
+    use crate::app::{AppEvent, Cause, flow_for_event, flow_for_mouse};
     use crate::{test_fs, ui};
 
     const HEIGHT: usize = 10;
@@ -544,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_fast_scroll_carries_on_as_the_rows_are_refreshed() {
-        let same_rows = |app: &mut App| app.refresh_rows(app.cursor_node());
+        let same_rows = |app: &mut App| app.refresh_rows(Cause::User(app.cursor_node()));
         let above = |app: &mut App| add_files(app, "f001");
         let below = |app: &mut App| add_files(app, "f039");
         for (case, refresh, rest) in [
@@ -581,7 +575,7 @@ mod tests {
         press(&mut app, "G");
         mouse(&mut app, MouseEventKind::Moved, 6);
 
-        app.refresh_rows(app.cursor_node());
+        app.refresh_rows(Cause::User(app.cursor_node()));
 
         app.glide(test_fs::now() + FRAME);
         app.glide(later());
@@ -822,16 +816,21 @@ mod tests {
     }
 
     #[test]
-    fn the_pointed_row_stays_on_its_line_as_files_come_above_it() {
-        let mut app = app();
-        press(&mut app, "5j");
-        settle(&mut app);
-        mouse(&mut app, MouseEventKind::Moved, 6);
+    fn the_cursor_stays_on_its_line_as_files_come_above_it_wherever_the_pointer_rests() {
+        for pointed in [0, 6] {
+            let mut app = app();
+            press(&mut app, "5j");
+            settle(&mut app);
+            mouse(&mut app, MouseEventKind::Moved, pointed);
 
-        add_files_after_the_second(&mut app);
+            add_files_after_the_second(&mut app);
 
-        let frames = frames(&mut app, GLIDES);
-        assert!(frames.iter().all(|&frame| frame == (6, 5)), "{frames:?}");
+            let frames = frames(&mut app, GLIDES);
+            assert!(
+                frames.iter().all(|&frame| frame == (6, 5)),
+                "{pointed}: {frames:?}"
+            );
+        }
     }
 
     #[test]

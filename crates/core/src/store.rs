@@ -23,6 +23,10 @@ pub const MARKS: usize = 64;
 /// The most session families the store keeps; it evicts the least recently used.
 pub const FAMILIES: usize = 20;
 
+/// The most files a record reveals when its call only finds or names them: a search can name
+/// hundreds that the agent never opens.
+pub const FOUND_REVEALED: usize = 10;
+
 /// How long a touch whose call never ended reads as running, so a lost end record never keeps
 /// a row busy.
 pub const RUN_CAP: Duration = Duration::from_millis(RUN_CAP_MS);
@@ -186,8 +190,9 @@ pub struct Touch {
     /// turn ends, or for a call that badges nothing, such as a search, a shell command that only
     /// runs the files it names, or a push, switch, checkout or PR call.
     pub badge: Option<Badge>,
-    /// Whether the call read, changed or committed the file, even if it failed, so a closed
-    /// folder opens to show it.
+    /// Whether a closed folder opens to show the row: the call read, changed or committed the file,
+    /// even if it failed, or the file changed on disk while the call ran, or it is among the first
+    /// [`FOUND_REVEALED`] the call found or named.
     pub reveals: bool,
     /// Where the call moved the file; `None` when it did anything else.
     pub moved_to: Option<PathBuf>,
@@ -326,6 +331,17 @@ impl Store {
     pub fn mark_truncated(&mut self, root_session_id: &str) {
         if let Some(family) = self.families.get_mut(root_session_id) {
             family.truncated = true;
+        }
+    }
+
+    /// Adds `files`, seen to change at `at` while the shown family's call `call_id` ran or just
+    /// after it, to that call. Each gets a touch with no badge, since something else may have changed
+    /// it, which ends with the call, or at once when that has ended. A closed folder opens to show
+    /// each.
+    pub fn files_changed(&mut self, call_id: &str, files: &[PathBuf], at: u64) {
+        let shown = self.shown.as_ref();
+        if let Some(family) = shown.and_then(|root| self.families.get_mut(root)) {
+            family.files_changed(call_id, files, at);
         }
     }
 
@@ -549,6 +565,7 @@ impl Family {
         for (index, path) in activity.paths.iter().enumerate() {
             let badge = badge_on(activity, index);
             let moved_to = moved_to(activity, index);
+            let reveals = badge.is_some() || index < FOUND_REVEALED;
             let held = self
                 .touches
                 .get_mut(path)
@@ -558,7 +575,7 @@ impl Family {
             match held {
                 Some(touch) => {
                     touch.at = touch.at.min(activity.at);
-                    touch.reveals |= badge.is_some();
+                    touch.reveals |= reveals;
                     if activity.phase != Phase::Started && badge.is_some() {
                         touch.moved_to = moved_to.cloned();
                     }
@@ -575,7 +592,7 @@ impl Family {
                 None if replayed_start => {}
                 None => self.touches.entry(path.clone()).or_default().push(Touch {
                     badge,
-                    reveals: badge.is_some(),
+                    reveals,
                     moved_to: moved_to.cloned(),
                     ..Touch::started(activity.at, activity.call_id.clone())
                 }),
@@ -590,6 +607,29 @@ impl Family {
             if let Some(row) = self.touches.get_mut(path) {
                 drop_ended(row);
             }
+        }
+    }
+
+    /// See [`Store::files_changed`].
+    fn files_changed(&mut self, call_id: &str, files: &[PathBuf], at: u64) {
+        let mut newest_first = self.feed.iter_mut().rev();
+        let Some(line) = newest_first.find(|line| line.call_id == call_id) else {
+            return;
+        };
+
+        for file in files {
+            if line.paths.contains(file) {
+                continue;
+            }
+            line.paths.push(file.clone());
+
+            let row = self.touches.entry(file.clone()).or_default();
+            row.push(Touch {
+                reveals: true,
+                ended: (line.outcome != Outcome::InProgress).then_some(at),
+                ..Touch::started(at, call_id.to_owned())
+            });
+            drop_ended(row);
         }
     }
 
@@ -622,13 +662,42 @@ impl Family {
         }
     }
 
-    /// Folds a succeeded record into the badges. A record older than the newest mark, or one
-    /// that moves a mark already held, refolds every mark in time order; one already marked
-    /// last among its time's records changes nothing.
+    /// The files and folders that `call_id` started to delete.
+    // shortcut: scans every touch, index touches by call id if profiling shows it.
+    fn started_deletes(&self, call_id: &str) -> Vec<PathBuf> {
+        let is_started_delete = |touch: &Touch| {
+            // A file the call moved away has the badge too, but was not deleted.
+            touch.call_id == call_id
+                && touch.badge == Some(Badge::Deleted)
+                && touch.moved_to.is_none()
+        };
+
+        self.touches
+            .iter()
+            .filter(|(_, row)| row.iter().any(is_started_delete))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// Folds a succeeded record into the badges, one that [says its call's started deletes
+    /// happened](Activity::ends_started_deletes) with their paths. A record older than the newest
+    /// mark, or one that moves a mark already held, refolds every mark in time order; one already
+    /// marked last among its time's records changes nothing.
     fn mark(&mut self, activity: &Activity) {
         if activity.phase != Phase::Succeeded {
             return;
         }
+
+        let delete_with_paths;
+        let activity = if activity.ends_started_deletes() {
+            delete_with_paths = Activity {
+                paths: self.started_deletes(&activity.call_id),
+                ..activity.clone()
+            };
+            &delete_with_paths
+        } else {
+            activity
+        };
 
         match self.marks.place(activity) {
             Placed::Repeat => {}

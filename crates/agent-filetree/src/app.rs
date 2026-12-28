@@ -8,6 +8,7 @@ mod changed;
 mod columns;
 mod context;
 mod corner;
+mod corner_motion;
 mod feed;
 mod flight;
 mod folds;
@@ -30,6 +31,7 @@ mod marks;
 mod menu;
 pub(crate) mod mouse;
 mod navigate;
+mod on_disk;
 mod outside;
 mod page;
 mod palette;
@@ -43,6 +45,7 @@ mod references;
 mod row_lines;
 mod search;
 mod shimmer;
+pub mod signs;
 mod sort;
 mod step;
 mod tally;
@@ -57,7 +60,8 @@ pub use activity::{ActivitySection, ShownTouches};
 pub use cascade::Cascades;
 pub use changed::{FileToVisit, NEXT_CHANGED};
 pub use columns::{ColumnChoice, TreeSection};
-pub use corner::AgentState;
+pub use corner::{AgentState, LONG_CALL};
+pub use corner_motion::{CornerIcon, CornerRest};
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::{Grep, HitLine, HitList};
@@ -106,7 +110,7 @@ use agent_filetree::search::Found;
 use agent_filetree::theme::{
     GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
 };
-use agent_filetree::tree::{Fs, NodeId, Relisted, Row, ScanDone, ScanJob, Tree};
+use agent_filetree::tree::{Fs, NodeId, Relisted, Row, RowKey, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -150,11 +154,12 @@ pub struct Sections {
 pub struct App {
     tree: Tree,
     /// `tree.rows_with_ghosts(…)` over the shown family's deleted files whose badges
-    /// `[activity] kinds` shows; refresh with `refresh_rows` after anything that changes which
+    /// `[activity]` shows; refresh with `refresh_rows` after anything that changes which
     /// nodes show, their order, depth or git status (`Row::dimmed`), or which family shows and
     /// what it deleted.
     rows: Vec<Row>,
     view: view::View,
+    selection: Selection,
     /// The system it runs on, which decides what the row's menu offers.
     os: Os,
     pending: Pending,
@@ -198,11 +203,14 @@ pub struct App {
     exited: Option<Agent>,
     /// The call the corner last named, if any.
     named: Option<corner::Named>,
+    corner_motion: corner_motion::CornerMotion,
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
     /// The shown session's newest prompt that named files, until the next `App::advance`.
     prompted: Option<Prompted>,
+    /// What changed on disk since the last `App::advance` that a command may light.
+    on_disk: on_disk::OnDisk,
     references: references::References,
     git_need: GitNeed,
     watcher_health: watcher_health::WatcherHealth,
@@ -329,6 +337,37 @@ impl CursorState {
     }
 }
 
+/// Who changed the tree's rows, which decides where the cursor goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The user, whose cursor goes to this node: `App::cursor_node` leaves it on what they
+    /// selected, and `None` at its index.
+    User(Option<NodeId>),
+    /// The agent, git or the disk, which leave the cursor on what the user selected, and its row on
+    /// its line of the screen.
+    Agent,
+}
+
+/// What the user last put the cursor on, or, once the tree followed the agent elsewhere, the row
+/// that stands in for it, with their own place in `left_at`. The cursor's row can come to be another
+/// without them: a folder's joins that of one below it, or goes with its file.
+#[derive(Debug, Default)]
+struct Selection {
+    row: Option<RowKey>,
+    /// The cursor's row since the last input, or since the agent last changed the rows.
+    noted: Option<RowKey>,
+    /// Where the user left the cursor, once the tree followed the agent away from there.
+    left_at: Option<LeftAt>,
+}
+
+/// A path the user put the cursor on, which the tree may not show now.
+#[derive(Debug, Clone)]
+struct LeftAt {
+    /// The tree's root at the time.
+    root: PathBuf,
+    path: PathBuf,
+}
+
 /// The focused session and the directory its relative paths resolve against.
 #[derive(Debug)]
 struct Focused {
@@ -347,6 +386,7 @@ impl App {
             project: tree.root().to_path_buf(),
             tree,
             view: view::View::new(),
+            selection: Selection::default(),
             os: Os::HOST,
             pending: Pending::default(),
             help: None,
@@ -385,9 +425,11 @@ impl App {
             connection: None,
             exited: None,
             named: None,
+            corner_motion: corner_motion::CornerMotion::default(),
             session: None,
             agent_directory: None,
             prompted: None,
+            on_disk: on_disk::OnDisk::default(),
             references: references::References::default(),
             git_need: GitNeed::Read,
             watcher_health: watcher_health::WatcherHealth::default(),
@@ -715,22 +757,24 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers or its counts run up, a moved file flies, a menu opens or a tree
-    /// comes up on a new root at `now`, which is what arms the frame tick. A faster one is armed by
-    /// `App::is_gliding` and `App::is_stroking`. Never off screen.
+    /// Whether a row shimmers or its counts run up, a moved file flies, a menu opens, the corner
+    /// changes or a tree comes up on a new root at `now`, which is what arms the frame tick. A
+    /// faster one is armed by `App::is_gliding` and `App::is_stroking`. Never off screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.is_shown()
-            && (self.any_lit(now)
+            && (self.any_moving(now)
                 || self.is_row_moving(now)
                 || self.is_menu_opening(now)
+                || self.is_corner_moving(now)
                 || self.is_arriving(now))
     }
 
-    /// Whether a name is written or struck, a moved file flies or counts run up at `now`, all of
-    /// them so quick that the glide's faster frames show them. Never off screen.
+    /// Whether a name is written or struck, a moved file flies, counts run up or the corner changes
+    /// at `now`, all of them so quick that the glide's faster frames show them. Never off screen.
     pub fn is_stroking(&self, now: SystemTime) -> bool {
         self.is_shown()
             && (self.is_row_moving(now)
+                || self.is_corner_moving(now)
                 || self.any_light(now, |light, _| {
                     light.is_some_and(|light| light.is_stroking())
                 }))
@@ -742,10 +786,11 @@ impl App {
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// the tree's due move to the agent's directory, the agent's next file, the end of a
-    /// resting pointer's hover, the end of a tap's wait for a second, a change in what the corner or
-    /// a running call's row says, or a page saying that it is loading; `None` while none waits,
-    /// and off screen, where all of them wait for the pane to show again or for an event.
+    /// the tree's due move to the agent's directory, a folder that waits to open, the next frame of
+    /// rows that cool, the end of a resting pointer's hover, the end of a tap's wait for a second, a
+    /// change in what the corner or a running call's row says, or a page saying that it is loading;
+    /// `None` while none waits, and off screen, where all of them wait for the pane to show again or
+    /// for an event.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         if !self.is_shown() {
             return None;
@@ -754,7 +799,8 @@ impl App {
         [
             self.next_collapse(now),
             self.next_agent_move(now),
-            self.next_follow(now),
+            self.next_reveal(now),
+            self.next_cooling(now),
             self.next_hover_end(now),
             self.next_tap_end(now),
             self.next_agent_change(now),
@@ -802,6 +848,7 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| toggles::perform(self, action))
             .or_else(|| hidden::perform(self, action))
+            .or_else(|| activity::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
@@ -819,7 +866,26 @@ impl App {
         self.rows.get(self.view.cursor()).map(|row| row.id)
     }
 
+    /// The row that names `id`.
+    fn row_of_node(&self, id: NodeId) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| self.tree.is_on_row(row, id))
+    }
+
+    fn row_with(&self, key: RowKey) -> Option<usize> {
+        self.rows.iter().position(|row| row.key() == key)
+    }
+
+    /// The path `row` names; `None` on the row for what a folder leaves out.
     fn row_path(&self, row: usize) -> Option<PathBuf> {
+        let id = self.rows.get(row)?.entry()?;
+
+        Some(self.tree.path(id))
+    }
+
+    /// [`Self::row_path`], or the folder's on the row for what it leaves out.
+    fn row_or_folder_path(&self, row: usize) -> Option<PathBuf> {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
@@ -841,7 +907,7 @@ impl App {
         (lines.line_of(folder) < top).then(|| self.tree.path(self.rows[folder].id))
     }
 
-    /// The marked paths, or the cursor row's when nothing is marked.
+    /// The marked paths, or the one the cursor's row names when nothing is marked.
     fn picked_paths(&self) -> Vec<PathBuf> {
         if self.marks.is_empty() {
             self.row_path(self.cursor()).into_iter().collect()
@@ -850,45 +916,79 @@ impl App {
         }
     }
 
+    /// Takes the cursor's row as the user's selection when it is another than was last noted. Every
+    /// input ends with this, so a cursor that moved since was moved by the user.
+    fn note_selection(&mut self) {
+        let row = self.rows.get(self.view.cursor()).map(Row::key);
+        if row != self.selection.noted {
+            self.selection = Selection {
+                row,
+                noted: row,
+                left_at: None,
+            };
+        }
+    }
+
     /// Refreshes `rows` from the tree and the shown family's deleted files whose badges
-    /// `[activity] kinds` shows, puts the cursor on `keep` or its nearest visible ancestor, and
-    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows. When the
-    /// cursor stays on its node, the row under the pointer stays there instead, and a view the
-    /// wheel scrolled stays where it is.
-    fn refresh_rows(&mut self, keep: Option<NodeId>) {
-        let moves_cursor = keep.is_some() && keep != self.cursor_node();
+    /// `[activity]` shows, and puts the cursor where `cause` says, or on its nearest visible
+    /// ancestor. A cursor sent to another node scrolls into view. When it stays on what the user
+    /// selected, one row holds its line of the screen: the one under the pointer after a change of
+    /// the user's, and after any other the cursor's, or the pointer's while the cursor is off
+    /// screen. With neither, a view the wheel scrolled stays where it is.
+    fn refresh_rows(&mut self, cause: Cause) {
+        self.note_selection();
+        let (selected, goes_to) = match cause {
+            Cause::User(node) if node != self.cursor_node() => (None, node),
+            Cause::User(_) | Cause::Agent => (self.selection.row, None),
+        };
         let has_jumped = self.has_jumped();
         let lines = self.tree_lines();
-        let pointed = self
-            .row_under_pointer()
-            .map(|row| (self.rows[row].id, lines.line_of(row) - self.drawn_offset()));
+        let place_on_screen = |row: usize| {
+            let line = lines.line_of(row).checked_sub(self.drawn_offset())?;
+            let is_shown = line < self.view.height().get();
+            is_shown.then_some((self.rows.get(row)?.key(), line))
+        };
+        let cursor = Some(self.view.cursor());
+        let anchor = cursor
+            .filter(|&row| cause == Cause::Agent && place_on_screen(row).is_some())
+            .or_else(|| self.row_under_pointer());
+        let held = anchor.and_then(place_on_screen);
+        let holds_cursor = anchor == cursor;
 
-        let deleted = self.store.shown().into_iter().flat_map(|family| {
-            family
-                .badges
-                .iter()
-                .filter(|(_, file)| {
-                    use agent_filetree_core::Badge;
-                    matches!(
-                        file.badge,
-                        Badge::Deleted | Badge::Committed | Badge::Pushed
-                    ) && self.sections.activity.shows_badge(file.badge)
-                })
-                .map(|(path, _)| path.as_path())
-        });
+        let deleted: Vec<&Path> = self
+            .store
+            .shown()
+            .into_iter()
+            .flat_map(|family| &family.badges)
+            .filter(|(path, file)| {
+                use agent_filetree_core::Badge;
+                matches!(
+                    file.badge,
+                    Badge::Deleted | Badge::Committed | Badge::Pushed
+                ) && self.sections.activity.shows_file(&self.tree, path, file)
+            })
+            .map(|(path, _)| path.as_path())
+            .collect();
         self.rows = self.tree.rows_with_ghosts(deleted);
         self.search.note_rows(&self.tree, &self.rows);
 
-        let row = std::iter::successors(keep, |&id| self.tree.parent(id))
-            .find_map(|id| self.rows.iter().position(|row| row.id == id))
+        let keep = goes_to.or(selected.map(RowKey::id));
+        let row = selected
+            .and_then(|key| self.row_with(key))
+            // A deleted file's row is a new one, which has its path alone in common with the old.
+            .or_else(|| self.row_of(&self.tree.path(keep?)))
+            .or_else(|| {
+                std::iter::successors(keep, |&id| self.tree.parent(id))
+                    .find_map(|id| self.row_of_node(id))
+            })
             .unwrap_or(self.view.cursor());
         let lines = self.tree_lines();
-        if moves_cursor {
+        if goes_to.is_some() {
             self.view.move_to(row, lines);
         } else {
             self.view.keep(row, lines);
-            if let Some((id, line)) = pointed
-                && let Some(row) = self.rows.iter().position(|row| row.id == id)
+            if let Some((key, line)) = held
+                && let Some(row) = self.row_with(key).or(holds_cursor.then_some(row))
             {
                 let is_held = self.hold_row(row, line);
                 self.carry_coast();
@@ -896,6 +996,9 @@ impl App {
                     self.keep_rest();
                 }
             }
+        }
+        if cause == Cause::Agent {
+            self.selection.noted = self.rows.get(self.view.cursor()).map(Row::key);
         }
         self.close_stale_menu();
     }
@@ -947,7 +1050,6 @@ impl App {
         folders: &'a BTreeSet<PathBuf>,
         fs: &impl Fs,
     ) -> Vec<(&'a Path, Relisted)> {
-        let keep = self.cursor_node();
         let mut relisted = Vec::new();
         for folder in folders {
             match self.tree.relist(folder, fs) {
@@ -964,7 +1066,7 @@ impl App {
         }
 
         if !relisted.is_empty() {
-            self.refresh_rows(keep);
+            self.refresh_rows(Cause::Agent);
             self.end_look_at_gone_file();
         }
 
@@ -993,6 +1095,8 @@ pub enum Notice {
     FollowAgent(bool),
     /// Dotfiles were shown (`true`) or hidden.
     Dotfiles(bool),
+    /// Whether the tree now shows activity on gitignored files.
+    Gitignored(bool),
     /// A key asked for a path the tree hides by its name.
     HiddenName,
     /// The shown family wrote its first file outside its project.
@@ -1070,14 +1174,14 @@ impl From<Relisted> for Flow {
 }
 
 /// A key press does what a waiting tap asks, clears the hover and the notice, and goes to
-/// `flow_for_key`; losing focus clears the hover, dims the cursor and hands it back to the agent;
-/// gaining it lights the cursor, has Rex asked what device the pane is on and requests the
+/// `flow_for_key`; losing focus clears the hover, dims the cursor and hands the tree back to
+/// the agent; gaining it lights the cursor, has Rex asked what device the pane is on and requests the
 /// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, has
 /// Rex asked that too, asks again for a shown diff its pager drew to the old width, and opens or
 /// closes the look the new width is for; anything else, mouse events included (the loop sends those
 /// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
-    match input {
+    let flow = match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             let tap_flow = app.act_on_tap(fs);
             let hint_flow = app.move_pointer(None);
@@ -1104,7 +1208,10 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             Flow::Redraw
         }
         _ => Flow::Continue,
-    }
+    };
+    app.note_selection();
+
+    flow
 }
 
 /// While the keys sheet is open, it takes the press; while the name search's prompt is open,
@@ -1136,8 +1243,8 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
 }
 
-/// The actions that leave the cursor with whoever has it: giving it away, and ways to look that
-/// move nothing.
+/// The actions that leave the tree with whoever has it: giving it to the agent, and ways to look
+/// that move nothing.
 const KEEP_HOLDER: [&Action; 6] = [
     &HELP,
     &hands::GO_TO_AGENT_FILE,
@@ -1155,6 +1262,7 @@ fn shows_in_tree(action: &Action) -> bool {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        activity::ACTIONS,
         marks::ACTIONS,
         &[&navigate::NAVIGATE_UP],
     ]
@@ -1164,7 +1272,7 @@ fn shows_in_tree(action: &Action) -> bool {
 }
 
 /// Performs `fired` as whatever holds the keys does: the feed, else the tree and the page. Every
-/// action but `KEEP_HOLDER`'s makes the cursor the user's.
+/// action but `KEEP_HOLDER`'s makes the tree the user's.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     if !KEEP_HOLDER.contains(&fired.action) {
         app.give_to_user();
@@ -1201,6 +1309,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        activity::ACTIONS,
         look::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
@@ -1979,6 +2088,12 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
+            "toggle_gitignored",
+            "",
+            "zg",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Gitignored(true)",
+        ),
+        (
             "toggle_auto_collapse",
             "",
             "zA",
@@ -2650,7 +2765,7 @@ mod tests {
         let crates = format!("{ROOT}/crates");
         let folder = app.tree().find(Path::new("crates")).unwrap();
         app.expand(folder, &fs);
-        app.refresh_rows(app.tree().find(Path::new("crates/Cargo.toml")));
+        app.refresh_rows(Cause::User(app.tree().find(Path::new("crates/Cargo.toml"))));
         fs.dirs
             .get_mut(Path::new(&crates))
             .unwrap()

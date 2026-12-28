@@ -52,7 +52,7 @@ impl App {
             return None;
         }
 
-        let old_row = from.ancestors().find_map(|path| self.row_of(path))?;
+        let old_row = self.row_standing_for(from)?;
         let lines = [old_row, to.row].map(|row| self.tree_lines().line_of(row));
         let first = self.view.offset();
         let last = first + self.view.height().get() - 1;
@@ -80,7 +80,7 @@ mod tests {
     use super::*;
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::shimmer::tests::touch;
-    use crate::app::tests::{app, app_with_config, relative_cursor_path};
+    use crate::app::tests::{app, app_with_config};
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
     use crate::ui::tests::{render_after, van_helsing_shades};
 
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn the_old_row_of_a_moved_file_is_struck_and_keeps_its_types_icon() {
         let mut app = moved(app(), &[["README.md", "crates/moved.md"]]);
-        let resting = drawn(&mut app, 5_000);
+        let resting = drawn(&mut app, 10_000);
         let is_struck = |cell: &&Cell| cell.modifier.contains(Modifier::CROSSED_OUT);
         let old = (0..24).find(|&y| is_struck(&&resting[(4, y)])).unwrap();
 
@@ -227,13 +227,6 @@ mod tests {
         let (_, new) = lines_with(&resting, "moved.md");
         let green = Color::Rgb(0x8a, 0xff, 0x80);
         assert_eq!(name_cells(&resting, new[0], "moved.md")[0].fg, green);
-    }
-
-    #[test]
-    fn the_cursor_goes_along_with_a_moved_file() {
-        let app = moved(app(), &[["README.md", "crates/moved.md"]]);
-
-        assert_eq!(relative_cursor_path(&app), Path::new("crates/moved.md"));
     }
 
     #[test]

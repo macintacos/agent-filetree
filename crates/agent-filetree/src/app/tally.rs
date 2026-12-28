@@ -232,6 +232,7 @@ mod tests {
     use ratatui::style::Modifier;
 
     use super::*;
+    use crate::app::Cause;
     use crate::app::git::tests::hear_git;
     use crate::app::hands::tests::{blur, creation_of, fs_with, rescan};
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
@@ -450,7 +451,7 @@ mod tests {
         let folder = Path::new(ROOT).join("crates");
         let id = app.tree.find(&folder).unwrap();
         app.tree.collapse(id);
-        app.refresh_rows(None);
+        app.refresh_rows(Cause::User(None));
 
         read_git(&mut app, &[("crates", lines(180, 42))], 300);
 
@@ -498,7 +499,7 @@ mod tests {
 
         let mut covered = shown;
         let id = covered.tree.find(&Path::new(ROOT).join("modified.rs"));
-        covered.refresh_rows(id);
+        covered.refresh_rows(Cause::User(id));
         feed(&mut covered, "<CR>", &test_fs::fixture_fs());
         assert!(covered.is_page_covering());
         assert!(!covered.is_stroking(at(500)), "under a page");
@@ -516,8 +517,6 @@ mod tests {
         app.set_shades(&van_helsing_shades());
         read_git(&mut app, &[], 0);
         touch(&mut app, read_of("README.md", NOW_MS - 600_000));
-        // Moving the cursor makes it the user's, so the tree does not scroll to the agent's file.
-        feed(&mut app, "gg", &test_fs::fixture_fs());
         hear(&mut app, ended_edit_of("modified.rs", NOW_MS));
 
         read_git(&mut app, &[("modified.rs", lines(180, 42))], 300);

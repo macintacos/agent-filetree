@@ -5,7 +5,7 @@ expression: terminal.backend()
 "agent-filetree                    "
 "/age                      4 more v"
 "l       open, peek, page          "
-"f       follow the agent          "
+"f       the agent's file          "
 "w       next changed file         "
 "b       prior changed file        "
 "a       give to the agent         "

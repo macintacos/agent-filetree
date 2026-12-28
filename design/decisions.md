@@ -6,6 +6,104 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-28: The corner changes quickly and quietly
+
+- **Asked:** "the activity line at the bottom, i want the animations there to be subtle
+  but quick and tasteful".
+- **Compared:** on paper, against the rule that a frequent change barely moves. The corner
+  changes several times a minute.
+  - **Each sign flies** from its old place to its new one. A command's words push the
+    signs up to 20 cells, so they would cross the footer twice for each command.
+  - **A light crosses** the new words, as on a touched row. The tree already says which
+    file is worked on, and two lights would compete.
+  - **What is new comes up in place,** and the older signs slide one slot at most.
+- **Won:** the last. A new sign and new words come up from the ground, an older sign
+  slides out from behind the new one, and an icon that stays turns to its new colour. All
+  of it takes 150 ms, on the curve of a jump.
+- **Left still:** the seconds. A count that grows a digit shifts the signs by a cell,
+  without a slide.
+
+## 2026-12-28: The tree stays lit with the agent's last calls
+
+- **Asked:** "i want the tree to light up with activity while an agent works".
+- **Won:** a glow where the light has been. Once a call ends, its files' names keep 40% of
+  the light's ground, which fades over eight seconds.
+- **Why:** a light that goes out with its call leaves the tree dark between calls. A glow
+  shows the last few calls together, and moves nothing.
+- **Adds to:** "Courier, the motion of a changed file", below. Each change keeps its own
+  motion, and the glow follows it.
+- **Costs:** a pane on screen draws four frames a second while a name glows.
+
+## 2026-12-28: Gitignored files stay quiet
+
+- **Asked:** "you can ignore updates to gotignored files, and give an option to the user
+  to show those updates or something".
+- **Won:** activity on them lights nothing, opens nothing and leaves no badge. `zg` turns
+  it on until the companion quits, and `[activity] gitignored` for good.
+- **Replaces:** the light, the badge and the opened folders that such a file got, as any
+  other did.
+- **Why:** a build writes hundreds of files that nobody reviews.
+
+## 2026-12-28: The selection stays where the user left it
+
+- **Asked:** "the activity updates in the tree should not affect the location of the
+  current selection. the current selection should be predictable, where the user last left
+  it".
+- **Won:** only the user's own input moves the cursor. Folders open around it, and its row
+  keeps its line on the screen. `f` goes to the agent's file. A file named with `@` in a
+  prompt is shown, and the cursor stays.
+- **Replaces:** "The cursor belongs to the agent until the user takes it", below, for the
+  cursor. The agent's directory still moves the tree only while the user leaves it alone.
+  Such a move places the cursor on what the user last selected or the nearest folder above
+  it, else on the first row. When the tree comes back, so does the cursor.
+- **The pointer gives way:** when the agent changes the rows, the cursor's row keeps its
+  line even while the pointer rests on another. The pointer's row keeps its line only when
+  the cursor is off screen, or when the user changes the rows.
+- **Costs:** with the cursor below the agent's files, folders that open above it push
+  those files up, sometimes off screen. The corner then names the file, and `f` goes
+  there.
+
+## 2026-12-28: A sign for each tool
+
+- **Asked:** "nicer indicators when different types of operations are being run, like wrk
+  tasks or rex commands or rex-tools commands or git commands or grep or sed or codegraph
+  or whatever", "using icons and color to convey meaning". Later, for the bottom of the
+  tree, "a collapsed icons and whatnot for git commands and sed and awk and whatever
+  else".
+- **Won:** each common tool has an icon. It shows on the row of a file while the tool
+  works on it and until its glow fades, in the feed, and in the corner, where the turn's
+  last four calls stand in a strip, the newest last. `[theme.tools]` adds signs for the
+  user's own tools.
+- **Colour:** a sign takes the colour of the badge its call leaves, because that says what
+  happened to the file. Otherwise it is cyan, the working colour. `git`, `gh` and `rex`
+  have a colour of their own.
+- **Replaces:** the badge or the file's own icon on the row of a running call.
+- **Why:** the shape says which tool, and the colour still says what it did.
+
+## 2026-12-28: Sift, how a folder opens for the agent
+
+- **Asked:** "show more activity, revealing folder structure if necessary (minimum
+  necessary to just show the files that are being read / written / updated / deleted /
+  whatever".
+- **Compared:** three animated mockups on the preview board, in Van Helsing and Alucard.
+  - **Unfold:** every folder above a touched file opens whole, so its neighbours show too.
+  - **Sift:** a folder opens to its touched files alone, and a quiet row counts the rest.
+  - **Trail:** folders stay closed, and each lists the touched files under it by path.
+- **Won:** Sift: "This one reads the clearest to me I think".
+- **Asked of the build:** "we should make sure to collapse folders so that many shared
+  parents can be condensed to a single line". Folders that lead to one place share a row,
+  the one at the top included.
+- **A shared row closes whole:** closing `crates/core` closes both folders, so the row
+  becomes `crates`, and opening that shows all of `crates`.
+- **Searches open folders too,** for their first ten files. This replaces "Searches by the
+  agent" in "What a fresh look at the built redesign changed", below. That entry kept them
+  closed because an opened folder moved the row under the cursor, which now stays put, and
+  showed every file in it, which Sift doesn't.
+- **Costs:** a sifted folder hides files until the user opens the row that counts them. On
+  a shared row, that count covers the last folder alone, so nothing says how much the
+  folders before it leave out. The user sees that only by closing the row and opening it
+  again.
+
 ## 2026-12-27: Courier, the motion of a changed file
 
 - **Asked:** which library could follow the agent's activity and "animate them as theyre

@@ -60,7 +60,9 @@ name alone doesn't say which `mod.rs` it is.
 
 | State | Icon | Name | Ground |
 | --- | --- | --- | --- |
-| a call is running | the badge the call leaves, or the file's own icon | bold, shimmering | none |
+| a call is running | the sign of the call's tool, or else its badge, or else the glyph of its kind | bold, shimmering | none |
+| a call ended in the last eight seconds | the same sign, in the colour of the badge | as its state | a glow that fades |
+| counts what a folder opened for the agent leaves out | none | `Ink::Dim`, as `12 more` | none |
 | changed this turn | badge in its colour | the badge's colour | none |
 | read, or changed in an earlier turn | badge in its colour | the text colour, or `Ink::Dim` if deleted | none |
 | moved away | the file's own icon, `Ink::Dim` | struck, `Ink::Dim` | none |
@@ -116,6 +118,9 @@ row, for as long as it flies.
   own motion, below, takes its place, so a quick call is still seen. After the first pass
   the light fades where it is when the call ends, and the name settles into the colour it
   rests in.
+- **The glow** stays on the ground where a light has been and fades over eight seconds, so
+  the files of the last few calls are lit together. The row's last cell stays unlit, so a
+  round end keeps its ground.
 - **A new file** is written in: a narrower light goes along the row once, and the letters
   it has yet to reach aren't there. The glow stays for a moment and fades.
 - **A deleted file** is struck out by the same light, from the last letter back to the
@@ -137,13 +142,22 @@ row, for as long as it flies.
   down the tree. Moves don't fly together, because two names in flight can't both be
   followed.
 - **Two calls on one row** both draw, the newer on top.
-- **Cyan** marks a call that leaves no badge: a search, a shell command that only runs the
-  files it names, such as `sh check.sh`, a tool the companion doesn't know, or a call that
-  failed. A shell read or in-place edit takes its badge's colour, as the agent's own read
-  and edit tools do.
-- **A closed folder** shimmers for a call inside it. Only a call that reads, changes or
-  commits a file opens the folder, even when it fails. Any other call lights the nearest
-  folder on screen and opens none, because it can name many files the agent never opened.
+- **Cyan** marks a call that leaves no badge and whose tool has no colour of its own, or
+  has the text colour: a search, a shell command that only runs the files it names, such
+  as `sh check.sh`, a tool the companion doesn't know, or a call that failed. A shell
+  read, in-place edit or delete takes its badge's colour, as the agent's own read and edit
+  tools do.
+- **A folder opens to the touched files alone.** `Tree::sift` lets them through, joins
+  folders that lead to one place into one row, and counts the rest in a last row. A call
+  that reads, changes or commits files opens the folder of each, even when it fails. Any
+  other call opens those of its first ten. A folder that stays closed shimmers itself.
+- **A shared row closes whole.** Closing it closes every folder on it, so `crates/core`
+  becomes `crates`, which then opens to everything in it. The row that counts the rest
+  counts only what the last folder on the shared row leaves out. Copying, giving to the
+  agent and naming in the prompt skip that row, because it stands for no file.
+- **A file that changes on disk** while a command runs is lit as that command's
+  (`app/on_disk.rs`), opens its folder, and takes no badge.
+- **A gitignored file** gets no light and no badge, unless the user asks for them.
 - **A commit of several files** starts each row a little after the row above
   (`app/cascade.rs`), so one light runs down the tree.
 - **A denied call** loses its light at once, first pass included, so a refusal never looks
@@ -203,8 +217,9 @@ turn, fast and then slower.
 - **With `[shimmer] enabled = false`,** every scroll shows each row at once.
 
 The light on a row the agent touches, what it does to a changed file's row, a menu
-opening, a tree on a new root, a jump's glide and a fast scroll's slowing are the only
-animations. Nothing else moves unless the user moves it, apart from counts of seconds.
+opening, a tree on a new root, a jump's glide, a fast scroll's slowing and a change in the
+corner are the only animations. Nothing else moves unless the user moves it, apart from
+counts of seconds.
 
 ## Header
 
@@ -274,8 +289,10 @@ prompt has the whole row. A search kept with `<CR>` shrinks to its text and coun
 ## Corner
 
 `ui/corner.rs` draws the right end of the footer: one icon in the last column, which opens
-and closes the activity, and words beside it only for what the tree can't show. The first
-state that holds wins:
+and closes the activity, and words beside it only for what the tree can't show. Before the
+words stand the signs of the turn's last four calls, the newest last and each older one
+fainter. They show while the turn lasts, unless the words are about trouble or a file off
+screen. The first state that holds wins:
 
 | State | Words |
 | --- | --- |
@@ -285,18 +302,23 @@ state that holds wins:
 | no agent, or it has exited | `waiting for Claude Code`, `Claude Code has exited` |
 | OpenCode's service is down, or being found again | `OpenCode isn't running`, `reconnecting to OpenCode` |
 | a call failed in the last five seconds, or the last call did | `cargo test · exit 101` |
-| the agent works off screen and the user has the cursor | the arrow, badge and name of its file, and `f` |
-| a command has run for two seconds | `cargo nextest run · 14s · 1 subagent` |
+| a call runs on a file off screen | the arrow, badge and name of its file, and `f` |
+| a command or an MCP tool runs | `cargo nextest run`, and from two seconds `· 14s`, then `· 1 subagent` |
 | the agent is working | none, or `2 subagents`; the icon turns cyan |
 | the turn ended, and the user has not acted since | `4 files changed  w` |
 | the agent has made no call yet | `Claude Code ready`, or its version and `untested` |
 | the agent is idle | none |
 
-A failure gives way to a command that reaches two seconds after it. Words that name a call
-stay for at least 1.5 s, so they can be read. A click on them opens the activity at that
-call, and a click on the other words does what they say. Red is for the failure alone. The
-words fall back to shorter forms, then go; the icon stays. The icon never moves, so a
-second click undoes the first.
+A failure gives way to a command or an MCP tool that starts after it. Words that name a
+call stay for at least 1.5 s, so they can be read. A click on them opens the activity at
+that call, and a click on the other words does what they say. Red is for the failure
+alone. The words fall back to shorter forms, then the signs go, then the words; the icon
+stays. The icon never moves, so a second click undoes the first.
+
+`app/corner_motion.rs` takes the corner from one state to the next in 150 ms. What is new
+comes up from the ground in place. A sign that stays slides over, by one slot at most,
+from behind what is new, and turns to its new colour. The seconds, a resized pane and the
+pointer's hint change at once.
 
 An open page changes none of this, so the corner still says what the agent does. The file
 the agent works on has no arrow there, because no row shows to point at, and no words when
@@ -305,9 +327,11 @@ the page is that file's own.
 ## Activity feed
 
 `ui/feed.rs` draws a bare rule, then one line for each call, newest at the bottom: the
-glyph, the name, the side text and the age. The glyph says what happened, in the badge's
-colour, in cyan while the call runs and in red when it failed or was denied. There is no
-verb.
+glyph, the name, the side text and the age. The glyph is the sign of the call's tool. It
+says what happened instead when the tool has no sign, and for a commit, a push or trouble.
+It takes the badge's colour, or the tool's own when the call leaves no badge. While the
+call runs it is in the tool's own colour or cyan, and it is red when the call failed or
+was denied. There is no verb.
 
 - **Name:** the last part of the path, a command from its start, or a commit's subject. A
   path or a command too long loses its middle, as in the tree, and a subject its end,

@@ -3,21 +3,21 @@
 use std::ffi::OsStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Glyphs, signs::Signs};
 use agent_filetree_core::{FeedLine, Outcome};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::feed::{glyph, glyph_style, trouble};
+use super::feed::{sign, trouble};
 use super::tree_view::format_age;
 use super::{cut_end, printable};
 
-/// Each of `calls` as its glyph and its age in `quiet`, or `now` in the working colour while it
+/// Each of `calls` as its sign and its age in `quiet`, or `now` in the working colour while it
 /// runs, less the oldest that do not fit `width` cells.
 pub(super) fn trail(
     calls: &[&FeedLine],
     width: usize,
-    glyphs: &Glyphs,
+    signs: Signs<'_>,
     quiet: Style,
     now: SystemTime,
 ) -> Line<'static> {
@@ -30,10 +30,7 @@ pub(super) fn trail(
             let at = UNIX_EPOCH + Duration::from_millis(call.at);
             (format_age(at, now), quiet)
         };
-        let part = [
-            Span::styled(glyph(call, glyphs), glyph_style(call)),
-            Span::styled(format!(" {age}"), style),
-        ];
+        let part = [sign(call, signs), Span::styled(format!(" {age}"), style)];
 
         let gap = if parts.is_empty() { 0 } else { 2 };
         used += part.iter().map(Span::width).sum::<usize>() + gap;
@@ -79,6 +76,7 @@ mod tests {
 
     use super::*;
     use crate::test_fs::{self, NOW_MS, activity};
+    use crate::ui::tests::built_in_signs;
 
     fn call(id: &str, phase: Phase, minutes_ago: u64) -> FeedLine {
         let at = NOW_MS - minutes_ago * 60_000;
@@ -121,8 +119,8 @@ mod tests {
             call("3", Phase::Started, 0),
         ];
         let calls: Vec<&FeedLine> = lines.iter().collect();
-        let glyphs = GlyphSet::Text.glyphs();
-        let text = |width| trail(&calls, width, glyphs, Style::new(), test_fs::now()).to_string();
+        let signs = built_in_signs(GlyphSet::Text);
+        let text = |width| trail(&calls, width, signs, Style::new(), test_fs::now()).to_string();
 
         let whole = text(30);
         assert!(whole.contains("14m") && whole.ends_with("now"), "{whole}");

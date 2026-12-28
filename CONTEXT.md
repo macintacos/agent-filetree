@@ -25,7 +25,7 @@ read. _Avoid_: Disconnect, missed events
 is taken to have ended. _Avoid_: Turn boundary, stop
 
 **Mention**: A file the user named with `@` in a prompt to the root session, which the
-tree reveals and puts its cursor on. _Avoid_: Attachment, reference
+tree reveals. _Avoid_: Attachment, reference
 
 **Reference**: A line of an existing file that the agent named as `file:line` in a reply
 in the root session, which `gr` lists. _Avoid_: Link, citation, mention
@@ -86,9 +86,9 @@ file, such as read, edited, created, deleted, committed or pushed, drawn in the 
 the file's icon. A closed folder ends its row with the badge that sums up those below it.
 _Avoid_: Tag, status icon
 
-**Ghost row**: A row whose name is struck through, standing in for a file the session
-family deleted, with its badge, or moved elsewhere in the tree, with its type's icon,
-until a file is back at that path. _Avoid_: Tombstone, phantom row
+**Ghost row**: A row whose name is struck through, standing in for a file or folder the
+session family deleted, with its badge, or a file it moved elsewhere in the tree, with its
+type's icon, until something is back at that path. _Avoid_: Tombstone, phantom row
 
 **This turn**: Everything since the agent's latest turn began, until its next one does.
 Only a file changed this turn keeps its badge's colour in its name. _Avoid_: Current turn,
@@ -101,11 +101,11 @@ of a file deleted in an earlier turn. The row's counts and age rest in that grey
 _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
-the badge its call leaves, or cyan for a call that leaves none: a light that crosses the
-row's icon and name, pass after pass, and lifts the ground under them. Once a call has
+the badge its call leaves, else by its tool's own colour, else cyan: a light that crosses
+the row's icon and name, pass after pass, and lifts the ground under them. Once a call has
 changed the file, the same light writes the name in, strikes it out, carries it to its new
 row or presses on it, once. It stops at once when the call is denied. _Avoid_: Ripple,
-highlight, glow
+highlight, glow (the glow is what stays for eight seconds after it)
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
@@ -178,9 +178,10 @@ shows its state. _Avoid_: Button
 **Hint**: The text a control shows while the pointer is on it, saying what a click does
 and its key: under the header for a toggle, in place for the corner. _Avoid_: Tooltip, tip
 
-**Corner**: The icon at the footer's right end, which opens and closes the feed, and the
-words before it: what the agent is doing, or where its file is while that is off screen.
-_Avoid_: Status line, badge (Badge is already a term)
+**Corner**: The icon at the footer's right end, which opens and closes the feed, the signs
+of the turn's last four calls, and the words before it: what the agent is doing, or where
+its file is while that is off screen. _Avoid_: Status line, badge (Badge is already a
+term)
 
 **Details**: The tree's Modified, Lines and Size columns, less any that `[tree] columns`
 leaves out. `I` shows or hides them together. _Avoid_: Metadata
@@ -195,8 +196,9 @@ gitignored files, `.git/`, `node_modules/` and `target/`, and shows blank when t
 can't be listed or after three timed-out tries. A visible file is scanned the same way,
 for its own bytes and lines. _Avoid_: Folder walk, du
 
-**Reveal**: Expanding every folder above a path so its row shows, as activity, search and
-Mentions do. _Avoid_: Jump, focus (Focus is already a term)
+**Reveal**: Opening every folder above a path so its row shows, as activity, search and
+Mentions do. For activity and Mentions, each closed folder opens to the touched or named
+files alone. _Avoid_: Jump, focus (Focus is already a term)
 
 **Hidden name**: A file or folder name the tree leaves out of its rows, with everything
 below it. A name is hidden when `[tree] ignore` lists it, or when it starts with a dot and

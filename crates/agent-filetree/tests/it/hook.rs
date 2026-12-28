@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::claude::hook::{Env, Payload, Place, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
 use agent_filetree::tool_paths::{Unresolved, resolve_on_disk};
-use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, RUN_CAP, WriteKind};
+use agent_filetree::tree::{RealFs, SortOrder, Tree};
+use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, RUN_CAP, Store, WriteKind};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -883,6 +884,156 @@ fn a_file_edited_and_committed_by_one_bash_call_keeps_the_badge_of_the_last_step
 
         assert_eq!(left, Some(badge), "{command}");
     }
+}
+
+/// The rows marked deleted among those of the project and its `src`, once a Bash call ran `command`,
+/// which left the project without `gone`, and ended with `response`. `src` holds `app.rs`,
+/// `feed.rs` and `deep/x.rs` at the start.
+fn struck_rows(command: &str, gone: &[&str], response: Value) -> Vec<String> {
+    let temp = tools_project();
+    let project = fs::canonicalize(temp.path()).unwrap();
+    let src = project.join("src");
+    fs::create_dir(src.join("deep")).unwrap();
+    fs::write(src.join("deep/x.rs"), "").unwrap();
+    let input = json!({ "command": command });
+    let start = run_in(&project, pre("Bash", input.clone()));
+    let end = run_in(&project, post("Bash", input, response));
+
+    // One session file, with `gone` removed between the two hooks.
+    let state = tempfile::tempdir().unwrap();
+    for (at, payload) in [(1, start), (2, end)] {
+        if at == 2 {
+            for path in gone.iter().map(|path| project.join(path)) {
+                if path.is_dir() {
+                    fs::remove_dir_all(path).unwrap();
+                } else {
+                    fs::remove_file(path).unwrap();
+                }
+            }
+        }
+        let env = Env {
+            project_dir: Some(&project),
+            ..env(
+                state.path(),
+                SystemTime::UNIX_EPOCH + Duration::from_secs(at),
+            )
+        };
+        handle(payload.to_string().as_bytes(), &env).unwrap();
+    }
+    let id = SessionId::try_from("s1".to_owned()).unwrap();
+    let written = fs::read_to_string(session_file(&sessions_dir(state.path()), &id)).unwrap();
+
+    let mut store = Store::default();
+    for activity in activities_in(&written) {
+        store.apply(&activity);
+    }
+    let badges = &store.family("s1").unwrap().badges;
+    let deleted = badges
+        .iter()
+        .filter(|(_, file)| file.badge == Badge::Deleted)
+        .map(|(path, _)| path.as_path());
+    let root = if src.exists() { &src } else { &project };
+    let mut tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
+
+    let mut struck: Vec<String> = tree
+        .rows_with_ghosts(deleted)
+        .iter()
+        .filter(|row| row.is_ghost())
+        .map(|row| {
+            let path = tree.path(row.id);
+            let path = path.strip_prefix(&project).unwrap();
+            path.to_str().unwrap().to_owned()
+        })
+        .collect();
+    struck.sort_unstable();
+
+    struck
+}
+
+#[test]
+fn a_delete_through_a_wildcard_leaves_each_files_row_marked_deleted() {
+    let ended = json!({ "stdout": "", "interrupted": false });
+    let interrupted = json!({ "stdout": "", "interrupted": true });
+    let both = ["src/app.rs", "src/feed.rs"];
+
+    for command in [
+        "rm src/*.rs",
+        "for f in src/*.rs; do rm $f; done",
+        "rm src/*.rs; ls",
+        "cat src/*.rs && rm src/*.rs",
+        "rm src/app.rs src/f*.rs",
+        "git rm -q src/*.rs",
+        // It leaves `src/deep`, which `rm` takes only with `-r`.
+        "for f in src/*; do rm $f; done",
+    ] {
+        let struck = struck_rows(command, &both, ended.clone());
+        assert_eq!(struck, both, "{command}");
+
+        let struck = struck_rows(command, &both, interrupted.clone());
+        assert_eq!(struck, [""; 0], "{command}, interrupted");
+    }
+
+    // The loop's exit status is its last round's, so a file that is left disproves it.
+    let one_left = struck_rows("for f in src/*.rs; do rm $f; done", &["src/app.rs"], ended);
+    assert_eq!(one_left, [""; 0]);
+}
+
+#[test]
+fn a_recursive_delete_through_a_wildcard_leaves_one_row_for_each_folder_it_matches() {
+    let ended = json!({ "stdout": "", "interrupted": false });
+    let all = ["src/app.rs", "src/deep", "src/feed.rs"];
+
+    for (command, gone) in [
+        ("rm -rf sr*", &["src"][..]),
+        ("rm -r src/*", &all),
+        ("for f in src/*; do rm -rf $f; done", &all),
+        ("git rm -rq src/*", &all),
+        ("rm -rf src/*/", &["src/deep"]),
+    ] {
+        assert_eq!(struck_rows(command, gone, ended.clone()), gone, "{command}");
+    }
+
+    let files = ["src/app.rs", "src/feed.rs"];
+    let folder_left = struck_rows("for f in src/*; do rm -rf $f; done", &files, ended);
+    assert_eq!(folder_left, [""; 0]);
+}
+
+#[test]
+fn a_delete_of_plain_names_is_marked_once_its_exit_or_the_disk_proves_it() {
+    let ended = json!({ "stdout": "", "interrupted": false });
+    let app = &["src/app.rs"][..];
+    let both = &["src/app.rs", "src/feed.rs"][..];
+
+    for (command, gone) in [
+        ("rm src/app.rs && ls", app),
+        ("rm src/app.rs; ls", app),
+        ("rm src/app.rs || true", app),
+        ("rm src/app.rs | cat", app),
+        ("f=src/app.rs; rm $f; ls", app),
+        ("git rm -q src/app.rs; ls", app),
+        ("for f in src/app.rs src/feed.rs; do rm $f; done", both),
+        ("rm src/{app,feed}.rs; ls", both),
+        ("rm src/app.rs; rm src/f*.rs; ls", both),
+        ("rm -rf src; ls", &["src"]),
+        // It leaves `src/deep`, which `rm` takes only with `-r`.
+        ("rm src/app.rs src/deep; ls", app),
+    ] {
+        assert_eq!(struck_rows(command, gone, ended.clone()), gone, "{command}");
+    }
+
+    for (command, gone) in [
+        // It may never have run.
+        ("if test a; then rm src/app.rs; fi", app),
+        ("true || rm src/app.rs", app),
+        // A quoted wildcard names one file, which was never there.
+        ("rm 'src/*.rs'; ls", both),
+    ] {
+        let struck = struck_rows(command, gone, ended.clone());
+        assert_eq!(struck, [""; 0], "{command}");
+    }
+
+    let interrupted = json!({ "stdout": "", "interrupted": true });
+    assert_eq!(struck_rows("rm src/app.rs; ls", app, interrupted), [""; 0]);
 }
 
 #[test]

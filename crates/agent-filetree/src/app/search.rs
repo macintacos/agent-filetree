@@ -13,7 +13,7 @@ use crossterm::event::KeyEvent;
 use super::preview::PageAside;
 use super::prompt::{self, Edit, Prompt, Query};
 use super::step::Direction;
-use super::{App, Flow};
+use super::{App, Cause, Flow};
 
 pub(super) const SEARCH: Action = Action {
     name: "search",
@@ -130,8 +130,9 @@ impl Search {
 
         let left_out = rows
             .iter()
-            .filter(|row| matcher.is_match(&tree.node(row.id).name().to_string_lossy()))
-            .map(|row| tree.path(row.id))
+            .filter_map(Row::entry)
+            .filter(|&id| matcher.is_match(&tree.node(id).name().to_string_lossy()))
+            .map(|id| tree.path(id))
             .filter(|path| is_searched(self.folder(), path))
             .filter(|path| !self.walk.matches.contains(path))
             .collect();
@@ -157,7 +158,7 @@ pub(super) fn perform(
             let page = app.set_page_aside();
             app.clear_search();
             app.search.prompt.open();
-            app.search.start = app.row_path(app.cursor()).map(|cursor| Start {
+            app.search.start = app.row_or_folder_path(app.cursor()).map(|cursor| Start {
                 cursor,
                 top: app.tree_lines().row_from(app.offset()),
                 opened: Vec::new(),
@@ -342,7 +343,7 @@ impl App {
                     self.tree.collapse(id);
                 }
             }
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::User(self.cursor_node()));
         }
         if let Some(row) = self.row_of(&cursor) {
             let lines = self.tree_lines();
@@ -559,6 +560,19 @@ mod tests {
         feed(&mut app, "<Esc>", &fs);
 
         assert_eq!((cursor_path(&app), app.offset(), app.rows().len()), before);
+    }
+
+    #[test]
+    fn the_row_for_what_a_folder_leaves_out_is_no_match_of_its_own() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.tree.collapse_all();
+        app.tree.sift(Path::new("crates/core/lib.rs"), &fs).unwrap();
+        app.refresh_rows(Cause::User(None));
+
+        search_for(&mut app, "/core", &[]);
+
+        assert_eq!(app.search().match_count(), 1);
     }
 
     #[test]

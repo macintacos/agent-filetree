@@ -56,7 +56,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `l` | expand, or peek, then page, then window | `open` |
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
-| `f` | follow the agent | `go_to_agent_file` |
+| `f` | go to the agent's file | `go_to_agent_file` |
 | `w` | next file the agent changed | `next_changed` |
 | `b` | previous file the agent changed | `prev_changed` |
 | `]c` | next change, then the next changed file | `next_change` |
@@ -72,6 +72,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
+| `zg` | show or hide activity on gitignored files | `toggle_gitignored` |
 | `ga` | go to the agent's pane | `go_to_agent` |
 
 More: [Moving and folding](behaviour.md#moving-and-folding),
@@ -298,7 +299,14 @@ These replace a file's icon, and mark its lines in the feed. Until then the icon
 | commit | your text colour | committed | `●` | `C` |
 | arrow up | your text colour | pushed | `↑` | `P` |
 
-The feed also marks other calls:
+A row whose file a call is working on shows [the sign of its tool](#the-tools) in place of
+these, until the call's [light and glow](behaviour.md#shimmer) are gone, about eight
+seconds after it ends. When the tool has no sign, the row shows the badge the call leaves,
+or else the sign for its kind of call from the table below.
+
+The feed marks a call that failed, was denied, committed or pushed with the sign for that.
+Any other call takes the sign of its tool, and where its tool has none, the badge for the
+file it wrote, or else one of these:
 
 | Sign | Means | `plain` | `text` |
 | --- | --- | --- | --- |
@@ -308,11 +316,39 @@ The feed also marks other calls:
 | cog | any other tool | `•` | `*` |
 | cross in a circle, red | a call that failed | `✗` | `x` |
 | no-entry sign, red | a call that was denied | `⊘` | `!` |
-| arrow out of a box | an edit [outside the project](behaviour.md#edits-outside-the-project) | `↗` | `!` |
+| arrow out of a box, before the call's own sign | an edit [outside the project](behaviour.md#edits-outside-the-project) | `↗` | `!` |
 
-A running call is cyan, and counts its seconds. A command that read files or edited them
-in place keeps its sign, in the colour of the badge it leaves: blue after `cat`, yellow
-after `sed -i`.
+In the feed and the corner, a running call is cyan, or its tool's own colour. Once it
+ends, its sign takes the colour of the badge it leaves: blue after `cat`, yellow after
+`sed -i`. On a file's row, the sign has the badge's colour from the start.
+
+### The tools
+
+A sign is an icon and its colour. A tool's sign shows on the row of a file the tool works
+on, in the feed and in [the corner](#the-corner). These need a Nerd Font, so `plain` and
+`text` have none of them. [`theme.tools`](config.md#tool-signs) adds signs or replaces
+these.
+
+| Sign | Tools | Own colour |
+| --- | --- | --- |
+| magnifier | `rg`, `grep`, `egrep`, `fgrep`, `ag`, and Claude Code's `Grep` | none |
+| magnifier on a folder | `ls`, `find`, `fd`, `tree`, `eza`, and the agents' `Glob` | none |
+| dot and star, `.*` | `sed`, `awk`, `gawk`, `perl` | none |
+| braces | `jq`, `yq` | none |
+| graph | `codegraph` | none |
+| Git's logo | `git` | your text colour |
+| GitHub's logo | `gh` | your text colour |
+| split window | `rex` | magenta |
+| Rust's logo | `cargo`, `rustc`, `rustfmt`, `rustup` | none |
+| Python's logo | `python`, `python3`, `uv`, `uvx`, `pytest`, `ruff` | none |
+| Node's logo | `node`, `npm`, `npx`, `pnpm`, `yarn`, `bun`, `bunx`, `deno` | none |
+| Go's logo | `go`, `gofmt` | none |
+| globe | `curl`, `wget`, and the agents' web tools | none |
+| robot | the agents' subagent tools | none |
+| wand | the agents' skill tools | none |
+
+A command line that runs several tools takes the sign of the first that has one. On a
+file's row, it takes the sign of the command that names the file.
 
 ### At the end of a row
 
@@ -345,13 +381,16 @@ wins:
 | the agent's session ended while the tree stays open, as when you started the tree by hand; the tree and the feed stay as they were | `Claude Code has exited` |
 | OpenCode's service is not running | `OpenCode isn't running` |
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
-| a call failed in the last 5 seconds, or the agent's last call did; a command that reaches 2 seconds after the failure replaces it | `cargo test · exit 101` |
-| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](behaviour.md#following-the-agents-files) | `↑ ✎ session.rs  f`, or `✎ session.rs  f` over another file's page |
-| a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
-| the agent made a call in the last 10 seconds | the icon alone, in cyan |
+| a call failed in the last 5 seconds, or the agent's last call did; a command or an MCP tool that starts after it replaces it | `cargo test · exit 101` |
+| a call runs on a file off screen; a click on the words, or `f`, [goes there](behaviour.md#following-the-agents-files) | `↑ ✎ session.rs  f`, or `✎ session.rs  f` over another file's page |
+| a command or an MCP tool runs; its time shows from 2 seconds, and `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
+| any other call runs, or the agent made one in the last 10 seconds | the icon, in cyan, with `2 subagents` when some are at work |
 | the agent's turn has ended and it changed files, until your next key or click or its next call; a click on the words, or `w`, goes to the next of them | `4 files changed  w` |
 | the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
 | the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
+
+While the agent's turn lasts, the signs of its last four calls stand before the words, the
+newest last, unless the words are about a failure or a file off screen.
 
 [The corner](behaviour.md#the-corner) says what a click on the words does, and how long
 each one stays.

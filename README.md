@@ -13,14 +13,14 @@ runs. It works with OpenCode and Claude Code, inside
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.gif">
-    <img src="docs/images/live-light.gif" width="300" alt="The file tree during one turn. The cursor moves from file to file as the agent reads, creates and edits them. A failed test run shows in the bottom right corner, and at the end the corner says 3 files changed.">
+    <img src="docs/images/live-light.gif" width="300" alt="The file tree during one turn. Folders open to the files the agent works on, which light up as it finds, reads, creates and edits them. The bottom right corner shows an icon for each of its last calls and a failed test run, and at the end it says 3 files changed.">
   </picture>
 </p>
 
 With it you can:
 
-- **Watch.** The cursor goes to each file the agent works on, a light crosses the name
-  until the call ends, and the corner shows the running command.
+- **Watch.** Folders open to the files the agent works on, a light crosses each name until
+  the call ends, and an icon shows the tool. The corner shows the running command.
 - **Review.** Step through every change with one key, in the tree, on a page of its own or
   across the whole window.
 - **Ask.** Add files to your prompt, give them to the agent as context, and open the lines

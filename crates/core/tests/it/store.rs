@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree_core::{
-    Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, MARKS, Outcome,
-    Phase, RUN_CAP, Store, Touch, WriteKind,
+    Activity, Agent, Badge, FAMILIES, FEED_LINES, FOUND_REVEALED, FileBadge, GitAction, Kind,
+    MARKS, Outcome, Phase, RUN_CAP, Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -467,10 +467,123 @@ fn a_started_touch_runs_until_its_call_ends() {
 }
 
 #[test]
+fn a_call_that_only_finds_files_reveals_the_first_of_them() {
+    let names: Vec<String> = (0..FOUND_REVEALED + 2)
+        .map(|i| format!("/w/f{i}"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let revealed = |kind| {
+        let store = fold(&[Activity {
+            kind,
+            paths: paths(&names),
+            ..record("r", "c1", Phase::Succeeded)
+        }]);
+        let reveals = |name: &&&str| touch_of(&store, "r", name).reveals;
+        names.iter().filter(reveals).count()
+    };
+
+    for kind in [Kind::Search, Kind::Shell, Kind::Other] {
+        assert_eq!(revealed(kind), FOUND_REVEALED, "{kind:?}");
+    }
+    assert_eq!(revealed(Kind::Read), names.len());
+}
+
+#[test]
+fn every_file_a_command_changes_on_disk_is_revealed() {
+    let names: Vec<String> = (0..FOUND_REVEALED + 2)
+        .map(|i| format!("/w/f{i}"))
+        .collect();
+    let files: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+    let mut store = fold(&[Activity {
+        kind: Kind::Shell,
+        ..record("r", "c1", Phase::Started)
+    }]);
+    store.show("r");
+
+    store.files_changed("c1", &files, 1);
+
+    for name in &names {
+        assert!(touch_of(&store, "r", name).reveals, "{name}");
+    }
+}
+
+/// The start of a call that deletes `list`, at 1.
+fn starts_deleting(list: &[&str]) -> Activity {
+    Activity {
+        write_kind: Some(WriteKind::Deleted),
+        paths: paths(list),
+        ..started_write("r", "rm", "", 1)
+    }
+}
+
+/// The record at 3 that says the call's started deletes happened.
+fn deletes_happened() -> Activity {
+    ended(&starts_deleting(&[]), 3)
+}
+
+#[test]
+fn a_calls_started_deletes_badge_their_files_once_it_says_they_happened() {
+    let start = starts_deleting(&["/w/a", "/w/b"]);
+    let plain_end = Activity {
+        kind: Kind::Shell,
+        write_kind: None,
+        ..deletes_happened()
+    };
+
+    let unproven = fold(&[start.clone(), plain_end.clone()]);
+    assert!(family(&unproven).badges.is_empty());
+
+    let proven = fold(&[start, plain_end, deletes_happened()]);
+    for path in ["/w/a", "/w/b"] {
+        assert_eq!(badge_of(&proven, path), (Badge::Deleted, 3), "{path}");
+    }
+}
+
+#[test]
+fn a_late_or_repeated_delete_folds_in_time_order() {
+    let start = starts_deleting(&["/w/a", "/w/b"]);
+    let other = Activity {
+        call_id: "other".into(),
+        ..starts_deleting(&["/w/c"])
+    };
+    // `a` is written again before the delete's end arrives.
+    let records = [start, other, write("/w/a", 4), deletes_happened()];
+
+    let mut store = fold(&records);
+    let badges = family(&store).badges.clone();
+    for record in &records {
+        store.apply(record);
+    }
+
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Edited, 4));
+    assert_eq!(badge_of(&store, "/w/b"), (Badge::Deleted, 3));
+    assert_eq!(badges.len(), 2, "{badges:?}");
+    assert_eq!(family(&store).badges, badges);
+}
+
+#[test]
+fn a_moved_file_keeps_where_it_went_when_its_call_also_deletes() {
+    let moved = Activity {
+        paths: paths(&["/w/from", "/w/to"]),
+        write_kind: Some(WriteKind::Moved),
+        ..deletes_happened()
+    };
+
+    let store = fold(&[starts_deleting(&["/w/a"]), moved, deletes_happened()]);
+
+    let from = &family(&store).badges[Path::new("/w/from")];
+    assert_eq!(from.moved_to.as_deref(), Some(Path::new("/w/to")));
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Deleted, 3));
+}
+
+#[test]
 fn a_call_that_reads_and_searches_a_file_reveals_it_in_either_order() {
+    // Past the files a search alone reveals.
+    let mut named_paths = vec!["/w/b"; FOUND_REVEALED];
+    named_paths.push("/w/a");
     let named = |kind| Activity {
         kind,
-        paths: paths(&["/w/a"]),
+        paths: paths(&named_paths),
         ..record("r", "c1", Phase::Started)
     };
     for (kinds, reveals) in [

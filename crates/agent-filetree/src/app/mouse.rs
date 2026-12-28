@@ -295,6 +295,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         MouseEventKind::ScrollUp => app.turn(at, Direction::Up, now),
         _ => Flow::Continue,
     };
+    app.note_selection();
 
     tap_flow.max(flow)
 }
@@ -724,7 +725,7 @@ impl App {
 
         target
             .row()
-            .and_then(|row| self.row_path(row))
+            .and_then(|row| self.row_or_folder_path(row))
             .map(Shown::Path)
     }
 
@@ -1038,7 +1039,7 @@ impl App {
     /// Tells a click on `row` from the second of a double-click.
     fn pair_click(&mut self, row: usize, now: SystemTime) -> Click {
         let (Some(path), Some(y)) = (
-            self.row_path(row),
+            self.row_or_folder_path(row),
             self.mouse.pointer.map(|pointer| pointer.y),
         ) else {
             return Click::FirstOnFile;
@@ -1186,14 +1187,25 @@ impl App {
         Flow::Redraw
     }
 
+    /// The row that stands for `path`: its own, else the one for what a folder leaves out when it is
+    /// among that, else the nearest folder's.
+    pub(super) fn row_standing_for(&self, path: &Path) -> Option<usize> {
+        self.row_of(path)
+            .or_else(|| {
+                let mut rows = self.rows.iter();
+                rows.position(|row| self.tree.is_in_rest(row, path))
+            })
+            .or_else(|| path.ancestors().find_map(|folder| self.row_of(folder)))
+    }
+
     /// The index of the row showing `path`, if one does.
     pub(super) fn row_of(&self, path: &Path) -> Option<usize> {
         match self.tree.find(path) {
-            Some(id) => self.rows.iter().position(|row| row.id == id),
+            Some(id) => self.row_of_node(id),
             // A deleted file's row stands outside its folder's listing. Names are compared first,
             // because a commit can hold thousands of deleted files, each looked up here.
             None => self.rows.iter().position(|row| {
-                row.ghost
+                row.is_ghost()
                     && path.file_name() == Some(self.tree.node(row.id).name())
                     && self.tree.path(row.id) == path
             }),
@@ -1243,10 +1255,10 @@ pub(crate) mod tests {
     use agent_filetree::tree::{SortOrder, Tree};
 
     use crate::app::preview::tests::{done, launched_edit};
-    use crate::app::shimmer::tests::{ended_edit_of, touch};
+    use crate::app::shimmer::tests::{ended_edit_of, sifted_to, touch};
     use crate::app::tests::{app, app_with_tree, feed, is_open, marked, relative_cursor_path};
     use crate::app::touch::tests::{swipe, tap_at};
-    use crate::app::{AppEvent, Notice, flow_for_event, flow_for_input, look};
+    use crate::app::{AppEvent, Cause, Notice, flow_for_event, flow_for_input, look};
     use crate::test_fs;
 
     pub(in crate::app) const TREE: Rect = Rect::new(0, 1, 40, 5);
@@ -1457,14 +1469,18 @@ pub(crate) mod tests {
         };
         touch(&mut app, deleted);
         app.advance(test_fs::now(), &test_fs::fixture_fs());
+        feed(&mut app, "G", &test_fs::fixture_fs());
+        for millis in [0, 1_000] {
+            app.advance(after(millis), &test_fs::fixture_fs());
+        }
         draw_rows(&mut app);
         let gone = app.cursor();
         assert_eq!(relative_cursor_path(&app), Path::new("gone.rs"));
 
-        send(&mut app, PRESS, (NAME, 5), 0);
-        send(&mut app, DRAG, (NAME, 2), 10);
+        send(&mut app, PRESS, (NAME, 5), 2_000);
+        send(&mut app, DRAG, (NAME, 2), 2_010);
         assert_eq!(marked(&app), [gone - 3, gone - 2, gone - 1, gone]);
-        send(&mut app, DRAG, (NAME, 4), 20);
+        send(&mut app, DRAG, (NAME, 4), 2_020);
 
         assert_eq!(marked(&app), [gone - 1, gone]);
     }
@@ -1656,6 +1672,20 @@ pub(crate) mod tests {
 
         assert_eq!(app.pressed_icon(), Some(Rect::new(0, 2, 2, 1)));
         assert_eq!(app.shown_cursor(), 0);
+    }
+
+    #[test]
+    fn clicks_alone_reach_what_the_first_folder_of_a_shared_row_leaves_out() {
+        let mut app = sifted_to("crates/core/lib.rs", &test_fs::fixture_fs());
+        app.set_areas(Rect { height: 20, ..TREE }, None);
+        let shared = app.row_of(&app.root().join("crates/core")).unwrap();
+        let y = TREE.y + u16::try_from(shared).unwrap();
+
+        for click in 0..3 {
+            click_at(&mut app, (NAME, y), click * 1_000);
+        }
+
+        assert!(app.row_of(&app.root().join("crates/Cargo.toml")).is_some());
     }
 
     #[test]
@@ -1963,13 +1993,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_row_stays_under_the_pointer_while_rows_come_and_go_above_it() {
+    fn a_row_stays_under_the_pointer_while_rows_come_above_it_and_the_cursor_is_off_screen() {
         let mut app = mouse_app();
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 4), 0);
+        draw_rows(&mut app);
         send(&mut app, MouseEventKind::Moved, (NAME, 4), 0);
         let pointed = app.row_path(app.hovered_row().unwrap());
 
         add_a_folder_at_the_top(&mut app);
         app.note_shift(after(1_000));
+        draw_rows(&mut app);
+
+        assert_eq!(app.row_path(app.hovered_row().unwrap()), pointed);
+    }
+
+    #[test]
+    fn a_change_the_user_makes_holds_the_pointed_row_rather_than_the_cursors() {
+        let mut fs = test_fs::flat_fs(20);
+        let mut app = flat_mouse_app(&fs);
+        send(&mut app, MouseEventKind::Moved, (NAME, 4), 0);
+        let pointed = app.row_path(app.hovered_row().unwrap());
+
+        let listing = fs.dirs.get_mut(Path::new("/w")).unwrap();
+        listing.push(test_fs::file("f000-1", 1, 1));
+        app.tree.relist(Path::new("/w"), &fs).unwrap();
+        app.refresh_rows(Cause::User(app.cursor_node()));
         draw_rows(&mut app);
 
         assert_eq!(app.row_path(app.hovered_row().unwrap()), pointed);
@@ -1997,7 +2045,7 @@ pub(crate) mod tests {
 
         fs.dirs = test_fs::flat_fs(5).dirs;
         app.tree.relist(Path::new("/w"), &fs).unwrap();
-        app.refresh_rows(app.cursor_node());
+        app.refresh_rows(Cause::User(app.cursor_node()));
         app.note_shift(after(1_000));
         draw_rows(&mut app);
 

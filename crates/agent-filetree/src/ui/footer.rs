@@ -231,6 +231,8 @@ fn say(notice: Notice) -> Said {
         Notice::FollowAgent(false) => news("not following the agent"),
         Notice::Dotfiles(true) => news("dotfiles shown"),
         Notice::Dotfiles(false) => news("dotfiles hidden"),
+        Notice::Gitignored(true) => news("gitignored activity on"),
+        Notice::Gitignored(false) => news("gitignored activity off"),
         Notice::WroteOutside => news("wrote outside the tree"),
         Notice::MarkLimit => Said::Trouble(format!("at most {MAX_MARKS} marks")),
         Notice::NoSession => trouble("no session for context"),
@@ -327,8 +329,8 @@ mod tests {
         silence(&mut app, &mut fs);
 
         for (width, expected) in [
-            (41, "?  no file events - 2 marked            ^"),
-            (28, "?  no file events          ^"),
+            (41, "?  no file events - 2 marked         E  ^"),
+            (28, "?  no file events       E  ^"),
         ] {
             assert_eq!(footer(&mut app, width).trim_end(), expected, "{width}");
         }
@@ -339,10 +341,10 @@ mod tests {
         let mut app = counting();
         for (width, expected) in [
             (41, "?  2 marked - 3 in context - 1 outside  ^"),
-            (40, "?  2 marked - 3 in context             ^"),
-            (28, "?  2 marked                ^"),
+            (40, "?  2 marked - 3 in context          E  ^"),
+            (28, "?  2 marked             E  ^"),
             (14, "?  2 marked  ^"),
-            (13, "?           ^"),
+            (13, "?        E  ^"),
             (4, "?  ^"),
             (1, "^"),
         ] {
@@ -527,6 +529,8 @@ mod tests {
             (Notice::FollowAgent(false), news("not following the agent")),
             (Notice::Dotfiles(true), news("dotfiles shown")),
             (Notice::Dotfiles(false), news("dotfiles hidden")),
+            (Notice::Gitignored(true), news("gitignored activity on")),
+            (Notice::Gitignored(false), news("gitignored activity off")),
             (Notice::HiddenName, trouble("hidden by its name")),
             (Notice::WroteOutside, news("wrote outside the tree")),
             (Notice::NoAgentPane, trouble("no agent pane to go to")),
@@ -558,7 +562,7 @@ mod tests {
         );
 
         press(&mut app, "<CR>");
-        assert_eq!(footer(&mut app, 28), "/docs . 0  2 marked        ^");
+        assert_eq!(footer(&mut app, 28), "/docs . 0  2 marked     E  ^");
     }
 
     #[test]

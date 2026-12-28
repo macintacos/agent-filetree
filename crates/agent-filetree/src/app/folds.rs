@@ -1,9 +1,9 @@
 //! Opening and closing folders vim's fold way.
 
 use agent_filetree::keymap::Action;
-use agent_filetree::tree::{Fs, Kind};
+use agent_filetree::tree::{Fs, Kind, NodeId};
 
-use super::{App, Flow};
+use super::{App, Cause, Flow};
 
 const FOLD_CLOSE: Action = Action {
     name: "fold_close",
@@ -51,12 +51,12 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
                 tracing::warn!(%root, %error, "listing a folder failed while expanding all");
             }
             app.claim_all_folds();
-            app.refresh_rows(app.cursor_node());
+            app.refresh_rows(Cause::User(app.cursor_node()));
         }
         a if a == &COLLAPSE_ALL => {
             app.tree.collapse_all();
             app.claim_all_folds();
-            app.refresh_rows(app.cursor_node());
+            app.refresh_rows(Cause::User(app.cursor_node()));
         }
         _ => return None,
     }
@@ -65,7 +65,22 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
 }
 
 impl App {
-    /// Collapses the expanded folder under the cursor, or else its parent folder, moving to it.
+    /// Collapses every folder on the row of the folder `id`, and returns the topmost, whose row is
+    /// left.
+    pub(super) fn collapse_row_of(&mut self, id: NodeId) -> NodeId {
+        let folders: Vec<NodeId> = self
+            .row_of_node(id)
+            .map_or_default(|row| self.tree.nodes_on(&self.rows[row]).collect());
+        for &folder in &folders {
+            self.tree.collapse(folder);
+            self.claim_fold(folder);
+        }
+
+        folders.last().copied().unwrap_or(id)
+    }
+
+    /// Collapses the expanded folder under the cursor, or else its parent folder, and those that
+    /// share its row, moving to it.
     fn close_fold(&mut self) {
         let Some(id) = self.cursor_node() else { return };
         let fold = if self.tree.node(id).is_expanded() {
@@ -77,31 +92,30 @@ impl App {
         };
         let Some(fold) = fold else { return };
 
-        self.tree.collapse(fold);
-        self.claim_fold(fold);
-        self.refresh_rows(Some(fold));
+        let top = self.collapse_row_of(fold);
+        self.refresh_rows(Cause::User(Some(top)));
     }
 
-    /// Opens the folder on `row`, or closes it when it is open, leaving the cursor on its node
-    /// unless that hides it.
+    /// Opens the folder on `row`, or closes it and those that share its row when all of it shows,
+    /// leaving the cursor on its node unless that hides it.
     pub(super) fn flip_fold(&mut self, row: usize, fs: &impl Fs) {
         let Some(id) = self.rows.get(row).map(|row| row.id) else {
             return;
         };
-        if self.tree.node(id).is_expanded() {
-            self.tree.collapse(id);
+        if self.tree.shows_whole(id) {
+            self.collapse_row_of(id);
         } else {
             self.expand(id, fs);
+            self.claim_fold(id);
         }
 
-        self.claim_fold(id);
-        self.refresh_rows(self.cursor_node());
+        self.refresh_rows(Cause::User(self.cursor_node()));
     }
 
     fn toggle_fold(&mut self, fs: &impl Fs) {
         let Some(id) = self.cursor_node() else { return };
         match self.tree.node(id).kind() {
-            Kind::Dir if !self.tree.node(id).is_expanded() => self.open(fs),
+            Kind::Dir if !self.tree.shows_whole(id) => self.open(fs),
             _ => self.close_fold(),
         }
     }

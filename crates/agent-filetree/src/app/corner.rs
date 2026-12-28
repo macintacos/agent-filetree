@@ -4,16 +4,18 @@ use std::time::{Duration, SystemTime};
 
 use agent_filetree::follow::ConnectionState;
 use agent_filetree::opencode::TESTED_VERSION;
-use agent_filetree_core::{Agent, Family, FeedLine, Outcome};
+use agent_filetree_core::{Agent, Family, FeedLine, Kind, Outcome};
 
-use super::App;
 use super::shimmer::age_at;
+use super::{App, signs};
 
 const MINUTE: Duration = Duration::from_mins(1);
 const HOUR: Duration = Duration::from_hours(1);
 
-/// How long a command runs before the corner names it.
-const LONG_COMMAND: Duration = Duration::from_secs(2);
+/// How long a call runs before the corner says for how long.
+pub const LONG_CALL: Duration = Duration::from_secs(2);
+/// The most calls whose signs the corner shows.
+const RECENT_CALLS: usize = 4;
 /// How long the corner names a failed call that others follow.
 const FAILURE_FOR: Duration = Duration::from_secs(5);
 /// The shortest time the corner names a call for, so the words can be read.
@@ -32,7 +34,7 @@ pub enum AgentState<'a> {
     ServiceDown,
     /// The stream from `OpenCode`'s service broke.
     Reconnecting,
-    /// This command has run for [`LONG_COMMAND`] or longer, or just ended after that.
+    /// This command or MCP tool runs, or just ended.
     Running(&'a FeedLine),
     Working,
     /// This call failed just now, or is the agent's last.
@@ -90,6 +92,37 @@ impl App {
         }
     }
 
+    /// The newest calls of a turn that has not ended, oldest first but for the one the corner names,
+    /// which is last.
+    pub fn recent_calls(&self, now: SystemTime) -> Vec<&FeedLine> {
+        let named = match self.agent_state(now) {
+            AgentState::Running(line) => Some(line),
+            AgentState::Working | AgentState::Idle => None,
+            _ => return Vec::new(),
+        };
+        let Some(family) = self.shown_family() else {
+            return Vec::new();
+        };
+
+        let turn_start = family.last_turn_end();
+        let is_named = |line: &FeedLine| named.is_some_and(|named| named.call_id == line.call_id);
+        let newest_first = self
+            .feed_filter()
+            .shown_lines(&family.feed)
+            .rev()
+            .map(|(_, line)| line)
+            .filter(|line| turn_start.is_none_or(|start| line.started_at > start))
+            .filter(|line| !is_named(line));
+        let mut recent: Vec<&FeedLine> = named
+            .into_iter()
+            .chain(newest_first)
+            .take(RECENT_CALLS)
+            .collect();
+        recent.reverse();
+
+        recent
+    }
+
     /// Records which call the corner names at `now`, which it then does for [`NAMED_FOR`].
     pub(super) fn note_named(&mut self, now: SystemTime) {
         let (AgentState::Running(line) | AgentState::Stopped(line)) = self.agent_state(now) else {
@@ -123,8 +156,8 @@ impl App {
             .filter(|line| line.outcome == Outcome::InProgress || !self.has_shown(line))
     }
 
-    /// The call that last gave cause to name it at `now`: a command that reached [`LONG_COMMAND`]
-    /// and still runs, or a call that failed within [`FAILURE_FOR`], unless the feed has shown it.
+    /// The call that last gave cause to name it at `now`: a command or an MCP tool that runs, or a
+    /// call that failed within [`FAILURE_FOR`], unless the feed has shown it.
     fn newest_to_name<'a>(&self, family: &'a Family, now: SystemTime) -> Option<&'a FeedLine> {
         let failed = family
             .feed
@@ -132,15 +165,12 @@ impl App {
             .filter(|line| is_failure(line) && !self.has_shown(line))
             .map(|line| (age_at(line.at, now), line))
             .filter(|&(age, _)| age < FAILURE_FOR);
-        let long = running(family)
-            .filter(|line| !line.commands.is_empty())
-            .filter_map(|line| {
-                let age = age_at(line.started_at, now).checked_sub(LONG_COMMAND)?;
-                Some((age, line))
-            });
+        let running = running(family)
+            .filter(|line| has_name(line))
+            .map(|line| (age_at(line.started_at, now), line));
 
         failed
-            .chain(long)
+            .chain(running)
             .min_by_key(|&(age, _)| age)
             .map(|(_, line)| line)
     }
@@ -185,17 +215,17 @@ impl App {
             .filter(|line| is_failure(line) && !self.has_shown(line))
     }
 
-    /// How long until what the corner or the open feed says changes without an event: a command's
+    /// How long until what the corner or the open feed says changes without an event: a call's
     /// seconds, the end of a name's time or of the agent's work, or a line's age. `None` while
     /// nothing waits.
     pub(super) fn next_agent_change(&self, now: SystemTime) -> Option<Duration> {
         let family = self.shown_family()?;
         let ages = self.is_feed_shown().then(|| next_age_change(family, now));
-        let commands = running(family)
-            .filter(|line| !line.commands.is_empty())
+        let seconds = running(family)
+            .filter(|line| has_name(line))
             .map(|line| {
                 let age = age_at(line.started_at, now);
-                time_left(LONG_COMMAND, age).unwrap_or_else(|| next_count(age))
+                time_left(LONG_CALL, age).unwrap_or_else(|| next_count(age))
             })
             .min();
 
@@ -209,7 +239,7 @@ impl App {
 
         [
             ages.flatten(),
-            commands,
+            seconds,
             failures,
             held,
             settles_in(family, now),
@@ -231,6 +261,12 @@ impl Named {
 /// What is left of `whole` at `age`; `None` once nothing is.
 fn time_left(whole: Duration, age: Duration) -> Option<Duration> {
     whole.checked_sub(age).filter(|left| !left.is_zero())
+}
+
+/// Whether the corner has a name for what `line`'s call runs: a command, or an MCP server's tool.
+fn has_name(line: &FeedLine) -> bool {
+    !line.commands.is_empty()
+        || line.kind == Kind::Other && signs::server_and_tool(&line.tool).is_some()
 }
 
 fn running(family: &Family) -> impl Iterator<Item = &FeedLine> {
@@ -296,7 +332,7 @@ fn is_failure(line: &FeedLine) -> bool {
 #[cfg(test)]
 mod tests {
     use agent_filetree::follow::Followed;
-    use agent_filetree_core::{Activity, Kind, Phase};
+    use agent_filetree_core::{Activity, Phase};
     use crossterm::event::{
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
@@ -363,24 +399,64 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_named_once_it_has_run_two_seconds() {
-        let app = after([call("1", Kind::Shell, Phase::Started, 0)]);
+    fn a_command_or_a_tool_with_a_sign_is_named_as_long_as_it_runs() {
+        let tool = |tool: &str| {
+            Followed::Activity(vec![Activity {
+                tool: tool.into(),
+                at: NOW_MS,
+                ..test_fs::activity("1", Kind::Other, Phase::Started)
+            }])
+        };
+        for (started, named) in [
+            (call("1", Kind::Shell, Phase::Started, 0), true),
+            (tool("mcp__codegraph__codegraph_explore"), true),
+            (tool("AskUserQuestion"), false),
+            (call("1", Kind::Read, Phase::Started, 0), false),
+        ] {
+            let message = format!("{started:?}");
+            let app = after([started]);
+            let expected = if named { "running 1" } else { "working" };
 
-        assert_eq!(state(&app, 1_999), "working");
-        assert_eq!(state(&app, 2_000), "running 1");
-        assert_eq!(state(&app, 600_000), "running 1");
+            assert_eq!(state(&app, 0), expected, "{message}");
+            assert_eq!(state(&app, 100_000), expected, "{message}");
+        }
     }
 
     #[test]
-    fn the_newest_long_command_is_named() {
+    fn the_last_four_calls_of_the_turn_are_recent_with_the_named_one_last() {
+        let read = |id, ms| call(id, Kind::Read, Phase::Succeeded, ms);
+        let app = after([
+            read("0", 0),
+            turn_end(10),
+            read("1", 20),
+            read("2", 30),
+            call("3", Kind::Shell, Phase::Started, 40),
+            read("4", 50),
+            read("5", 60),
+        ]);
+        let ids = |app: &App, ms| -> Vec<String> {
+            let calls = app.recent_calls(at(ms));
+            calls.iter().map(|line| line.call_id.clone()).collect()
+        };
+        assert_eq!(ids(&app, 100), ["2", "4", "5", "3"]);
+
+        let mut next_turn = after([read("0", 0), turn_end(10), read("1", 20)]);
+        for ms in [100, 60_000] {
+            assert_eq!(ids(&next_turn, ms), ["1"], "{ms}");
+        }
+        follow(&mut next_turn, turn_end(30));
+        assert_eq!(ids(&next_turn, 100), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn the_newest_running_command_is_named() {
         let app = after([
             call("1", Kind::Shell, Phase::Started, 0),
             call("2", Kind::Shell, Phase::Started, 3_000),
             call("3", Kind::Read, Phase::Started, 3_500),
         ]);
 
-        assert_eq!(state(&app, 4_000), "running 1");
-        assert_eq!(state(&app, 5_000), "running 2");
+        assert_eq!(state(&app, 4_000), "running 2");
     }
 
     #[test]
@@ -425,13 +501,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_gives_way_to_a_command_that_reaches_two_seconds_after_it() {
+    fn a_failure_gives_way_to_a_command_that_starts_after_it() {
         let failed_at = |ms| call("1", Kind::Shell, Phase::Failed, ms);
         let next = after([failed_at(0), call("2", Kind::Shell, Phase::Started, 1_000)]);
         let beside = after([call("2", Kind::Shell, Phase::Started, 0), failed_at(2_500)]);
 
-        assert_eq!(state(&next, 2_999), "stopped 1");
-        assert_eq!(state(&next, 3_000), "running 2");
+        assert_eq!(state(&next, 1_000), "running 2");
         assert_eq!(state(&beside, 7_499), "stopped 1");
         assert_eq!(state(&beside, 7_500), "running 2");
     }
@@ -449,9 +524,9 @@ mod tests {
                 "working",
             ),
             (
-                vec![ran("2", Phase::Started, 0), ran("1", Phase::Failed, 1_900)],
+                vec![ran("1", Phase::Failed, 1_900)],
                 1_900,
-                call("3", Kind::Read, Phase::Succeeded, 1_950),
+                ran("2", Phase::Started, 1_950),
                 3_399,
                 "stopped 1",
                 "running 2",
@@ -476,14 +551,12 @@ mod tests {
 
     #[test]
     fn a_commands_failure_takes_the_place_of_its_time_at_once_and_stays_as_long() {
-        let mut app = after([
-            call("1", Kind::Shell, Phase::Started, 0),
-            call("2", Kind::Shell, Phase::Started, 500),
-        ]);
+        let mut app = after([call("1", Kind::Shell, Phase::Started, 0)]);
         app.advance(at(2_000), &test_fs::fixture_fs());
 
         follow(&mut app, call("1", Kind::Shell, Phase::Failed, 2_100));
         app.advance(at(2_100), &test_fs::fixture_fs());
+        follow(&mut app, call("2", Kind::Shell, Phase::Started, 2_200));
 
         assert_eq!(state(&app, 2_100), "stopped 1");
         assert_eq!(state(&app, 3_599), "stopped 1");
@@ -676,7 +749,7 @@ mod tests {
         let started = || call("1", Kind::Shell, Phase::Started, 0);
         let read = || call("1", Kind::Read, Phase::Succeeded, 0);
         for (event, ms, wake_ms) in [
-            // Named at two seconds, then counted by the second, the minute and the hour.
+            // Timed from two seconds, then counted by the second, the minute and the hour.
             (started(), 500, Some(1_500)),
             (started(), 2_000, Some(1_000)),
             (started(), 14_300, Some(700)),

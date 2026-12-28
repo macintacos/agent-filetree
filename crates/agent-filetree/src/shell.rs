@@ -9,10 +9,12 @@ use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
 
 mod line;
 mod programs;
+mod word;
 mod written;
 
-use line::{Certainty, Form, Segment, Step, Word};
+use line::{Certainty, Segment, Step};
 use programs::Call;
+use word::{Form, Word};
 pub(crate) use written::is_assignment;
 pub use written::{commit_message, written_words};
 
@@ -28,6 +30,8 @@ pub struct SubCommand {
     pub proven_by_exit: bool,
     /// What it is known to do, in order; empty when nothing can be determined.
     pub effects: Vec<Effect>,
+    /// What it takes of the paths it deletes; `None` when it deletes nothing or may never have run.
+    pub deletes: Option<Takes>,
     /// What it names; `None` when it may never have run, could not be read, only does what
     /// `effects` says, or only changes folder.
     pub names: Option<Names>,
@@ -46,6 +50,9 @@ pub struct Names {
     pub access: Access,
     /// Against the folder it ran in, unchecked: an option's value may be among them.
     pub paths: Vec<PathBuf>,
+    /// The globs among what it reads, edits or runs, against the folder it ran in. A search has the
+    /// folder that its glob starts from among `paths` instead.
+    pub globs: Vec<PathBuf>,
     pub prints: Prints,
     /// Whether exit 1 is an answer, such as no match, rather than a failure.
     pub answers_with_exit_1: bool,
@@ -86,8 +93,26 @@ pub enum Effect {
         paths: Vec<PathBuf>,
         kind: Option<WriteKind>,
     },
+    /// A delete of what these globs stand for before it runs, unless it may never run.
+    Delete { globs: Vec<Glob> },
     /// A move of `from`, to `to` or into it: only the disk says whether `to` is a folder.
     Move { from: PathBuf, to: PathBuf },
+}
+
+/// A glob, and which of its matches the program it is given to takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Glob {
+    /// Absolute.
+    pub pattern: PathBuf,
+    pub takes: Takes,
+}
+
+/// Which of the paths a command names, or its glob matches, count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    Files,
+    Folders,
+    FilesAndFolders,
 }
 
 /// Splits `command`, run in `workdir`, into sub-commands and what each is known to do.
@@ -142,9 +167,9 @@ pub struct Finish<'a> {
 
 /// The Activities a finished shell call is known to have produced, each built from `base`, its
 /// plain Activity at its workdir: one per write or git action of `subs`, in order, with the index
-/// of its sub-command. An [`Effect::Move`] is left out, because the finish alone can't place it. A
-/// commit counts when it printed its SHA; anything else only when its sub-command
-/// [is proven](SubCommand::is_proven_by).
+/// of its sub-command. An [`Effect::Delete`] or [`Effect::Move`] is left out, because the finish
+/// alone doesn't name its paths. A commit counts when it printed its SHA; anything else only when
+/// its sub-command [is proven](SubCommand::is_proven_by).
 pub(crate) fn proven_activities(
     base: &Activity,
     subs: &[SubCommand],
@@ -216,7 +241,7 @@ pub(crate) fn proven_activities(
                     paths: paths.clone(),
                     ..base.clone()
                 }),
-                Effect::Move { .. } => None,
+                Effect::Delete { .. } | Effect::Move { .. } => None,
             };
 
             activity.map(|activity| (sub_index, activity))
@@ -254,6 +279,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
         runs_git: false,
         proven_by_exit: segment.reach.certainty == Certainty::Proven,
         effects: Vec::new(),
+        deletes: None,
         names: None,
     };
     let Some((program, args)) = segment.program() else {
@@ -280,6 +306,8 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     sub.effects.extend(writes(&program.text, args, dir));
     sub.effects.extend(redirected_writes(segment, dir));
     if segment.reach.certainty >= Certainty::Runs {
+        sub.effects.extend(globbed_delete(&program.text, args, dir));
+        sub.deletes = deleted_words(&program.text, args, dir).map(|deleted| deleted.takes);
         sub.names = names(segment, program, args, dir);
     }
 
@@ -315,6 +343,7 @@ fn redirected_reads(segment: &Segment, dir: Option<&Path>) -> Option<Names> {
     reads_files.then(|| Names {
         access: Access::Read,
         paths: resolve_all(dir, &segment.read_sources),
+        globs: Vec::new(),
         prints: Prints::Nothing,
         answers_with_exit_1: false,
     })
@@ -351,6 +380,15 @@ fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
     }
 
     join_text(dir, &word.text)
+}
+
+/// `word` as a glob in `dir`; `None` when it is none, or one that shells read in different ways.
+fn glob(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
+    let is_simple = matches!(word.form, Form::Glob(_))
+        && !word.text.contains(['[', '(', '|', '~', '#', '^'])
+        && !word.text.contains("**");
+
+    is_simple.then(|| join_text(dir, &word.text)).flatten()
 }
 
 /// Each of `words` that [`resolve`] can resolve.
@@ -446,7 +484,15 @@ fn writes(program: &str, args: &[Word], dir: Option<&Path>) -> Vec<Effect> {
             .collect()
     };
     match program {
-        "rm" => each(|_| true, Some(WriteKind::Deleted)),
+        "rm" | "git" if let Some(deleted) = deleted_words(program, args, dir) => deleted
+            .words
+            .into_iter()
+            .filter_map(|word| resolve(deleted.dir.as_deref(), word))
+            .map(|path| Effect::Write {
+                paths: vec![path],
+                kind: Some(WriteKind::Deleted),
+            })
+            .collect(),
         "mkdir" => each(
             |o| matches!(o, "-p" | "-v" | "--parents" | "--verbose"),
             Some(WriteKind::Created),
@@ -465,6 +511,80 @@ fn writes(program: &str, args: &[Word], dir: Option<&Path>) -> Vec<Effect> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// What an `rm` or a `git rm` is told to delete.
+struct DeletedWords<'a> {
+    words: Vec<&'a Word>,
+    /// What it takes of whatever `words` match: without `-r`, it leaves each folder in place.
+    takes: Takes,
+    dir: Option<PathBuf>,
+}
+
+/// What `program` deletes when run in `dir`; `None` when it deletes nothing on disk.
+fn deleted_words<'a>(
+    program: &str,
+    args: &'a [Word],
+    dir: Option<&Path>,
+) -> Option<DeletedWords<'a>> {
+    let taken_with = |flags: &[&str]| {
+        let is_recursive = |flag: &&str| match flag.strip_prefix("--") {
+            Some(long) => long == "recursive",
+            None => flag.contains(['r', 'R']),
+        };
+        if flags.iter().any(is_recursive) {
+            Takes::FilesAndFolders
+        } else {
+            Takes::Files
+        }
+    };
+
+    if program == "rm" {
+        let (flags, words) = options(args, |_| true)?;
+        return Some(DeletedWords {
+            words,
+            takes: taken_with(&flags),
+            dir: dir.map(Path::to_path_buf),
+        });
+    }
+
+    let git = (program == "git").then(|| git_call(args, dir)).flatten()?;
+    if git.subcommand != "rm" {
+        return None;
+    }
+    let deletes_files = |flag: &str| match flag.strip_prefix("--") {
+        Some(long) => !matches!(long, "cached" | "dry-run"),
+        None => !flag.contains('n'),
+    };
+    let (flags, mut words) = options(git.args, deletes_files)?;
+    // Git matches a quoted pattern itself, and its `*` crosses folders.
+    words.retain(|word| word.form != Form::Literal || !word.text.contains(['*', '?', '[', ':']));
+
+    Some(DeletedWords {
+        words,
+        takes: taken_with(&flags),
+        dir: git.dir,
+    })
+}
+
+/// The delete of what the globs among the operands of `program` match.
+fn globbed_delete(program: &str, args: &[Word], dir: Option<&Path>) -> Option<Effect> {
+    let deleted = deleted_words(program, args, dir)?;
+    let globs: Vec<Glob> = deleted
+        .words
+        .into_iter()
+        .filter_map(|word| {
+            let pattern = glob(deleted.dir.as_deref(), word)?;
+            // `pattern` has lost a last `/`, which makes a glob match only folders.
+            let takes = match deleted.takes {
+                Takes::FilesAndFolders if word.text.ends_with('/') => Takes::Folders,
+                takes => takes,
+            };
+            Some(Glob { pattern, takes })
+        })
+        .collect();
+
+    (!globs.is_empty()).then_some(Effect::Delete { globs })
 }
 
 /// What an `mv` with option letters `cluster` moves.

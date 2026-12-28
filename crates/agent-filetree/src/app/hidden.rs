@@ -4,7 +4,7 @@ use std::path::Path;
 
 use agent_filetree::keymap::Action;
 
-use super::{App, Flow, Notice};
+use super::{App, Cause, Flow, Notice};
 
 const TOGGLE_DOTFILES: Action = Action {
     name: "toggle_dotfiles",
@@ -26,7 +26,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     filter.hides_dotfiles = !will_show;
     app.tree.set_name_filter(filter);
 
-    app.refresh_rows(keep);
+    app.refresh_rows(Cause::User(keep));
     app.repeat_search();
     app.notice = Some(Notice::Dotfiles(will_show));
 

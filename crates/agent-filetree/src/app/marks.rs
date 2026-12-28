@@ -209,7 +209,8 @@ impl App {
                     anchor_row - i
                 }
             })
-            .map(|r| tree.path(rows[r].id));
+            .filter_map(|r| rows[r].entry())
+            .map(|id| tree.path(id));
         let result = self.marks.set_span(span);
         self.after_marking(row, result);
     }

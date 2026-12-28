@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
+use regex::Regex;
 use serde_json::Value;
 
 use crate::mentions::{Unlogged, locate, path_in};
-use crate::shell::{self, Access, Effect, Finish, Names, Prints, SubCommand, join_normalized};
+use crate::shell::{
+    self, Access, Effect, Finish, Glob, Names, Prints, SubCommand, Takes, join_normalized,
+};
 use crate::tree::RealFs;
 use crate::watch::{project_of, repository_of};
 
@@ -30,10 +33,11 @@ pub struct Unresolved {
     /// The absolute paths the call itself names, looked up whatever the limits say; only a search
     /// may name a folder.
     pub named: Vec<PathBuf>,
-    /// What its input or output may name, looked up only inside the project and the limits, or
-    /// where its move landed, looked up inside the limits.
+    /// What its input or output may name, looked up only inside the project and the limits, or what
+    /// its deletes take or its move moved, looked up inside the limits.
     pub found: Found,
-    /// Kept even when no path is left; false for a record that only adds paths to its call.
+    /// Kept even when no path is left; false for a record that only adds paths to its call. Ignored
+    /// for [`Found::Gone`], whose targets alone decide.
     pub stands_alone: bool,
 }
 
@@ -46,12 +50,25 @@ pub enum Found {
         from: PathBuf,
         to: PathBuf,
     },
+    /// What is at these targets, of the kind each takes.
+    Matches(Vec<Target>),
+    /// None: nothing that these targets take may be left, or the record is dropped.
+    Gone(Vec<Target>),
     /// A search's output, and each folder searched with the paths it was given.
     Lines {
         output: Unlogged,
         searches: Vec<Searched>,
     },
     Text(Vec<Text>),
+}
+
+/// What a word of a command stands for on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Looked up only inside the project.
+    Glob(Glob),
+    /// One absolute path, whatever characters it holds, looked up wherever it is.
+    Path { path: PathBuf, takes: Takes },
 }
 
 /// One search whose output starts each line with a file.
@@ -82,6 +99,8 @@ pub enum Entry {
 pub struct World<'a> {
     /// What is at a path; `None` when nothing is.
     pub entry: &'a dyn Fn(&Path) -> Option<Entry>,
+    /// The names in a folder, sorted; none when it can't be listed.
+    pub names: &'a dyn Fn(&Path) -> Vec<String>,
     pub clock: &'a dyn Fn() -> Instant,
     /// The project's folders, for a session's home and a record's location.
     pub projects: &'a dyn Fn(&Path, &Path) -> Vec<PathBuf>,
@@ -106,8 +125,9 @@ impl Unresolved {
 }
 
 /// Each record of `batch` with the paths it had, then those of its named and found ones that
-/// exist, without the records that only add paths and have none. A record that finds more than
-/// [`FOUND_LIMIT`] paths, or is still looking after [`RECOGNITION_LIMIT`], keeps none it found.
+/// exist, without the records that only add paths and have none, or whose [`Found::Gone`] does not
+/// hold. A record that finds more than [`FOUND_LIMIT`] paths, or is still looking after
+/// [`RECOGNITION_LIMIT`], keeps none it found.
 #[must_use]
 pub fn resolve(batch: Vec<Unresolved>, world: &World) -> Vec<Activity> {
     let mut lookup = Lookup::new(world);
@@ -130,6 +150,7 @@ pub fn resolve_on_disk(batch: Vec<Unresolved>) -> Vec<Activity> {
         batch,
         &World {
             entry: &entry_on_disk,
+            names: &names_on_disk,
             clock: &Instant::now,
             projects: &projects_on_disk,
         },
@@ -143,6 +164,16 @@ fn entry_on_disk(path: &Path) -> Option<Entry> {
     } else {
         meta.is_file().then_some(Entry::File)
     }
+}
+
+fn names_on_disk(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort_unstable();
+
+    names
 }
 
 /// The worktree holding `home`, then the one holding `location` when it is another of the same
@@ -169,6 +200,8 @@ struct Lookup<'a> {
     // show only what their commands name; give each call its own deadline if that shows.
     deadline: Instant,
     entries: RefCell<HashMap<PathBuf, Option<Entry>>>,
+    /// The names in each folder a glob looked in.
+    names: RefCell<HashMap<PathBuf, Vec<String>>>,
     /// The project's folders, by a session's home and a record's location.
     projects: HashMap<(PathBuf, PathBuf), Vec<PathBuf>>,
 }
@@ -179,14 +212,19 @@ impl<'a> Lookup<'a> {
             world,
             deadline: (world.clock)() + RECOGNITION_LIMIT,
             entries: RefCell::default(),
+            names: RefCell::default(),
             projects: HashMap::new(),
         }
     }
 
     fn resolve(&mut self, record: Unresolved) -> Option<Activity> {
+        if let Found::Gone(targets) = &record.found {
+            let projects = self.projects_of(&record);
+            return self.are_gone(targets, &projects).then_some(record.activity);
+        }
+
         let found = self.found(&record);
         let mut activity = record.activity;
-
         let takes_folders = activity.kind == Kind::Search;
         let named = record.named.into_iter().filter(|path| {
             let entry = self.entry(path);
@@ -206,10 +244,19 @@ impl<'a> Lookup<'a> {
         }
 
         match &record.found {
-            Found::Nothing => Vec::new(),
+            Found::Nothing | Found::Gone(_) => Vec::new(),
             Found::Move { from, to } => self
                 .landed(from, to)
                 .map_or_default(|landed| vec![from.clone(), landed]),
+            Found::Matches(targets) => {
+                let projects = self.projects_of(record);
+                self.within_limits(
+                    targets
+                        .iter()
+                        .flat_map(|target| self.taken(target, &projects))
+                        .take_while(|_| !self.is_late()),
+                )
+            }
             Found::Lines { output, searches } => {
                 let projects = self.projects_of(record);
                 self.within_limits(
@@ -237,6 +284,79 @@ impl<'a> Lookup<'a> {
                 )
             }
         }
+    }
+
+    /// Whether none of `targets` has anything left that it takes; false when time ran out first.
+    fn are_gone(&self, targets: &[Target], projects: &[PathBuf]) -> bool {
+        let mut left = targets
+            .iter()
+            .flat_map(|target| self.taken(target, projects));
+        let is_any_left = left.next().is_some();
+
+        targets.is_empty() || !is_any_left && !self.is_late()
+    }
+
+    /// The paths that `target` takes, a glob's only in `projects`, as far as time allows.
+    fn taken(&self, target: &Target, projects: &[PathBuf]) -> Vec<PathBuf> {
+        let is_taken = |takes, entry| match takes {
+            Takes::Files => entry == Entry::File,
+            Takes::Folders => entry == Entry::Folder,
+            Takes::FilesAndFolders => true,
+        };
+
+        match target {
+            Target::Glob(Glob { pattern, takes }) => {
+                let mut paths = self.matches(pattern);
+                paths.retain(|path| {
+                    self.find(path, projects)
+                        .is_some_and(|entry| is_taken(*takes, entry))
+                });
+                paths
+            }
+            Target::Path { path, takes } => (!self.is_late())
+                .then(|| self.entry(path))
+                .flatten()
+                .filter(|&entry| is_taken(*takes, entry))
+                .map(|_| path.clone())
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The paths that the shell puts in place of `pattern`, as far as time allows.
+    fn matches(&self, pattern: &Path) -> Vec<PathBuf> {
+        let mut matched = vec![PathBuf::new()];
+        for part in pattern.components() {
+            let part = part.as_os_str().to_string_lossy();
+            matched = if let Some(pattern) = wildcard(&part) {
+                let is_match = |name: &str| {
+                    pattern.is_match(name) && (part.starts_with('.') || !name.starts_with('.'))
+                };
+                matched
+                    .iter()
+                    .take_while(|_| !self.is_late())
+                    .flat_map(|folder| self.names_where(folder, is_match))
+                    .collect()
+            } else {
+                matched.iter().map(|path| path.join(&*part)).collect()
+            };
+        }
+
+        matched
+    }
+
+    /// The paths in `folder` whose names `is_match` takes.
+    fn names_where(&self, folder: &Path, is_match: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+        let mut listed = self.names.borrow_mut();
+        let names = listed
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| (self.world.names)(folder));
+
+        names
+            .iter()
+            .filter(|name| is_match(name))
+            .map(|name| folder.join(name))
+            .collect()
     }
 
     /// The folders of the project `record` belongs to.
@@ -299,6 +419,16 @@ impl<'a> Lookup<'a> {
     fn is_late(&self) -> bool {
         (self.world.clock)() >= self.deadline
     }
+}
+
+/// What the names that `part` of a glob matches look like; `None` when it matches only itself.
+fn wildcard(part: &str) -> Option<Regex> {
+    let escaped = regex::escape(part);
+    let pattern = escaped.replace(r"\*", ".*").replace(r"\?", ".");
+
+    (pattern != escaped)
+        .then(|| Regex::new(&format!("(?s)^{pattern}$")).ok())
+        .flatten()
 }
 
 fn push_new(paths: &mut Vec<PathBuf>, path: PathBuf) {
@@ -388,17 +518,98 @@ fn is_numbered_source(line: &str) -> bool {
 }
 
 /// The records of a shell call with no output to read: `plain`, which names the call in the feed,
-/// then what `subs` name.
+/// then, while it starts, what it surely deletes, then what `subs` name.
 #[must_use]
 pub fn shell_call(plain: Unresolved, subs: &[SubCommand]) -> Vec<Unresolved> {
     let accesses = [Access::Read, Access::Edit, Access::Search, Access::Run];
     let named = shell_records(&plain, subs, &accesses, None);
+    // Once the call has ended, what is still there was not deleted.
+    let deletes = (plain.activity.phase == Phase::Started)
+        .then(|| sure_deletes(subs))
+        .filter(|deletes| !deletes.is_empty())
+        .map(|deletes| {
+            let targets = deletes.into_iter().map(|(_, target)| target);
+            deleting(&plain, Found::Matches(targets.collect()))
+        });
 
-    std::iter::once(plain).chain(named).collect()
+    // The deletes lead, because a touch keeps the first badge that its call starts with.
+    std::iter::once(plain).chain(deletes).chain(named).collect()
 }
 
-/// The records of a shell call that ended as `finish` says: its proven writes, git actions and
-/// in-place edits in the order of `subs`, so a file's last change decides its badge, then what
+/// What each of `subs` that surely runs deletes, with its index.
+fn sure_deletes(subs: &[SubCommand]) -> Vec<(usize, Target)> {
+    let targets_of = |effect: &Effect, takes: Takes| -> Vec<Target> {
+        match effect {
+            Effect::Delete { globs } => globs.iter().cloned().map(Target::Glob).collect(),
+            Effect::Write {
+                paths,
+                kind: Some(WriteKind::Deleted),
+            } => paths
+                .iter()
+                .map(|path| Target::Path {
+                    path: path.clone(),
+                    takes,
+                })
+                .collect(),
+            Effect::Git { .. } | Effect::Write { .. } | Effect::Move { .. } => Vec::new(),
+        }
+    };
+
+    subs.iter()
+        .enumerate()
+        .filter_map(|(sub_index, sub)| Some((sub_index, sub, sub.deletes?)))
+        .flat_map(|(sub_index, sub, takes)| {
+            let targets = sub
+                .effects
+                .iter()
+                .flat_map(move |effect| targets_of(effect, takes));
+            targets.map(move |target| (sub_index, target))
+        })
+        .collect()
+}
+
+/// A delete by `plain`'s call of what `found` says.
+fn deleting(plain: &Unresolved, found: Found) -> Unresolved {
+    Unresolved {
+        activity: Activity {
+            kind: Kind::Write,
+            write_kind: Some(WriteKind::Deleted),
+            ..plain.activity.clone()
+        },
+        home: plain.home.clone(),
+        named: Vec::new(),
+        found,
+        stands_alone: false,
+    }
+}
+
+/// The record that says all the deletes that `subs` started happened, with the index of the last
+/// that needs it; `None` when none does or the call did not exit `0`. A plain name that the exit
+/// status proves needs none, because its write says so. The disk must prove the deletes whose exit
+/// status is lost, such as a loop's, by holding nothing they take.
+fn ended_deletes(
+    plain: &Unresolved,
+    subs: &[SubCommand],
+    finish: &Finish,
+) -> Option<(usize, Unresolved)> {
+    let is_proven = |sub_index: usize| subs[sub_index].is_proven_by(finish);
+    let mut deletes = sure_deletes(subs);
+    let &(last_index, _) = deletes
+        .iter()
+        .rfind(|(sub_index, target)| matches!(target, Target::Glob(_)) || !is_proven(*sub_index))
+        .filter(|_| finish.exited_cleanly)?;
+    // The record speaks for every path the call started to delete, so a plain name that a later
+    // command wrote again must hold it back even when its delete is proven.
+    deletes.retain(|(sub_index, target)| {
+        matches!(target, Target::Path { .. }) || !is_proven(*sub_index)
+    });
+    let targets = deletes.into_iter().map(|(_, target)| target).collect();
+
+    Some((last_index, deleting(plain, Found::Gone(targets))))
+}
+
+/// The records of a shell call that ended as `finish` says: its proven writes, deletes, git actions
+/// and in-place edits in the order of `subs`, so a file's last change decides its badge, then what
 /// else `subs` name and the output lists. The first record is `plain`, or a proven write or git
 /// action at `plain`'s own location.
 #[must_use]
@@ -408,6 +619,7 @@ pub fn shell_success(plain: Unresolved, subs: &[SubCommand], finish: &Finish) ->
         edit.into_iter().map(move |edit| (sub_index, edit))
     });
     let mut changes: Vec<(usize, Unresolved)> = proven(&plain, subs, finish)
+        .chain(ended_deletes(&plain, subs, finish))
         .chain(unsettled_moves(&plain, subs, finish))
         .chain(edits)
         .collect();
@@ -513,8 +725,8 @@ fn led_by(plain: Unresolved, changes: Vec<Unresolved>) -> Vec<Unresolved> {
     }
 }
 
-/// One record per kind of access in `accesses` that `subs` make, cloned from `plain`; `output`
-/// only when the call succeeded.
+/// One record per kind of access in `accesses` that `subs` make, and one for the globs of each,
+/// cloned from `plain`; `output` only when the call succeeded.
 fn shell_records(
     plain: &Unresolved,
     subs: &[SubCommand],
@@ -523,7 +735,7 @@ fn shell_records(
 ) -> Vec<Unresolved> {
     accesses
         .iter()
-        .filter_map(|&access| {
+        .flat_map(|&access| {
             let of_access: Vec<&Names> = subs
                 .iter()
                 .filter_map(|sub| sub.names.as_ref())
@@ -541,17 +753,35 @@ fn shell_records(
                 .cloned()
                 .collect();
             let found = output.map_or(Found::Nothing, |output| printed(&of_access, output));
+            let globs: Vec<Target> = of_access
+                .iter()
+                .flat_map(|names| &names.globs)
+                .map(|pattern| {
+                    Target::Glob(Glob {
+                        pattern: pattern.clone(),
+                        takes: Takes::Files,
+                    })
+                })
+                .collect();
+            let globbed = if globs.is_empty() {
+                Found::Nothing
+            } else {
+                Found::Matches(globs)
+            };
 
-            (!named.is_empty() || found != Found::Nothing).then(|| Unresolved {
-                activity: Activity {
-                    kind,
-                    ..plain.activity.clone()
-                },
-                home: plain.home.clone(),
-                named,
-                found,
-                stands_alone: false,
-            })
+            [(named, found), (Vec::new(), globbed)]
+                .into_iter()
+                .filter(|(named, found)| !named.is_empty() || *found != Found::Nothing)
+                .map(move |(named, found)| Unresolved {
+                    activity: Activity {
+                        kind,
+                        ..plain.activity.clone()
+                    },
+                    home: plain.home.clone(),
+                    named,
+                    found,
+                    stands_alone: false,
+                })
         })
         .collect()
 }
@@ -683,6 +913,7 @@ mod tests {
     struct Disk {
         entries: Vec<&'static str>,
         lookups: RefCell<Vec<PathBuf>>,
+        listings: RefCell<Vec<PathBuf>>,
         project_lookups: Cell<usize>,
     }
 
@@ -691,6 +922,7 @@ mod tests {
             Self {
                 entries: entries.to_vec(),
                 lookups: RefCell::default(),
+                listings: RefCell::default(),
                 project_lookups: Cell::new(0),
             }
         }
@@ -706,6 +938,18 @@ mod tests {
             })
         }
 
+        fn names(&self, folder: &Path) -> Vec<String> {
+            self.listings.borrow_mut().push(folder.to_path_buf());
+            let listed = self.entries.iter().map(Path::new);
+            let inside = listed.filter(|path| path.parent() == Some(folder));
+            let mut names: Vec<String> = inside
+                .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+                .collect();
+            names.sort_unstable();
+
+            names
+        }
+
         fn resolve_at(
             &self,
             batch: Vec<Unresolved>,
@@ -716,6 +960,7 @@ mod tests {
                 batch,
                 &World {
                     entry: &|path| self.entry(path),
+                    names: &|folder| self.names(folder),
                     clock,
                     projects: &|_, _| {
                         self.project_lookups.set(self.project_lookups.get() + 1);
@@ -836,6 +1081,172 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn a_glob_lights_the_files_it_matches_by_what_the_command_does() {
+        let disk = Disk::new(&[
+            "/w/src/",
+            "/w/src/a.rs",
+            "/w/src/b.rs",
+            "/w/src/.c.rs",
+            "/w/src/notes.md",
+            "/w/src/dir.rs/",
+            "/w/lib/",
+            "/w/lib/a.rs",
+        ]);
+        let a_and_b = || vec!["/w/src/a.rs".to_owned(), "/w/src/b.rs".to_owned()];
+
+        for (command, kind, expected) in [
+            ("wc -l src/*.rs", Kind::Read, a_and_b()),
+            (
+                "for f in src/*.rs; do wc -l $f; done",
+                Kind::Read,
+                a_and_b(),
+            ),
+            ("sed -i s/a/b/ src/?.rs", Kind::Write, a_and_b()),
+            ("sh -x src/[ab].rs src/?.rs", Kind::Shell, a_and_b()),
+            ("cat src/.*.rs", Kind::Read, vec!["/w/src/.c.rs".to_owned()]),
+            (
+                "cat */a.rs",
+                Kind::Read,
+                vec!["/w/lib/a.rs".to_owned(), "/w/src/a.rs".to_owned()],
+            ),
+        ] {
+            let lit = lit(&disk.resolve(shell(command, "")));
+            assert_eq!(lit, [(kind, expected)], "{command}");
+        }
+
+        let crowd = numbered_files(FOUND_LIMIT);
+        for (command, kind) in [
+            ("cat src/*", Kind::Read),
+            ("sed -i s/a/b/ src/*", Kind::Write),
+        ] {
+            let lit = lit(&Disk::new(&crowd).resolve(shell(command, "")));
+            assert_eq!(lit.len(), 1, "{command}");
+            assert_eq!((lit[0].0, lit[0].1.len()), (kind, crowd.len()), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_started_delete_names_the_files_its_globs_match_and_no_other_phase_does() {
+        let disk = Disk::new(&["/w/src/", "/w/src/a.rs", "/w/src/b.md"]);
+        let in_phase = |phase| {
+            let mut plain = plain(Kind::Shell, PROJECT);
+            plain.activity.phase = phase;
+            let subs = parse("cat src/a.rs && rm src/*.rs", Path::new(PROJECT));
+            let activities = disk.resolve(shell_call(plain, &subs));
+            let lit = activities.iter().map(|it| (it.write_kind, paths(it)));
+            lit.filter(|(_, paths)| !paths.is_empty())
+                .collect::<Vec<_>>()
+        };
+
+        let a = || vec!["/w/src/a.rs".to_owned()];
+        // The delete comes first, since a touch keeps the first badge its call starts with.
+        assert_eq!(
+            in_phase(Phase::Started),
+            [(Some(WriteKind::Deleted), a()), (None, a())]
+        );
+        assert_eq!(in_phase(Phase::Failed), [(None, a())]);
+    }
+
+    #[test]
+    fn a_started_delete_names_a_folder_only_when_it_is_recursive() {
+        let disk = Disk::new(&["/w/src/", "/w/src/a.rs", "/w/src/deep/", "/w/src/deep/x.rs"]);
+
+        for (command, expected) in [
+            ("rm -r src", &["/w/src"][..]),
+            ("rm src src/a.rs", &["/w/src/a.rs"]),
+            ("rm -rf sr*", &["/w/src"]),
+            ("rm -r src/*", &["/w/src/a.rs", "/w/src/deep"]),
+            ("rm -r src/*/", &["/w/src/deep"]),
+            ("rm src/*", &["/w/src/a.rs"]),
+        ] {
+            let mut plain = plain(Kind::Shell, PROJECT);
+            plain.activity.phase = Phase::Started;
+            let subs = parse(command, Path::new(PROJECT));
+
+            let activities = disk.resolve(shell_call(plain, &subs));
+
+            assert_eq!(paths(&activities[1]), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn an_ended_delete_counts_once_its_exit_or_the_disk_proves_it() {
+        let is_delete_proven = |command: &str, entries: &[&'static str]| {
+            let activities = Disk::new(entries).resolve(succeeded(command, ""));
+            let mut deletes = activities
+                .iter()
+                .filter(|it| it.write_kind == Some(WriteKind::Deleted));
+            deletes.any(|it| it.paths.is_empty())
+        };
+        let looped = "for f in src/*.rs; do rm $f; done";
+        let left = numbered_files(FOUND_LIMIT + 1);
+
+        assert!(is_delete_proven("rm src/*.rs", &["/w/src/new.rs"]));
+        assert!(is_delete_proven(looped, &["/w/src/b.md"]));
+        assert!(!is_delete_proven(looped, &["/w/src/a.rs"]));
+        assert!(!is_delete_proven(looped, &left));
+        // Only a recursive one takes the folder.
+        let with_folder = &["/w/src/deep/"];
+        assert!(is_delete_proven("rm src/*; ls", with_folder));
+        assert!(!is_delete_proven("rm -r src/*; ls", with_folder));
+        // One that is left leaves the whole call unproven.
+        assert!(!is_delete_proven(
+            &format!("{looped}; rm *.md"),
+            &["/w/src/a.rs"]
+        ));
+        assert!(!is_delete_proven("rm a.rs", &[]));
+        // A plain name that is still there, or there again, holds the record back.
+        let left = &["/w/a.rs", "/w/src/deep/"];
+        for command in [
+            "rm a.rs; ls",
+            "rm a.rs; echo x > a.rs",
+            "rm a.rs && echo x > a.rs && rm *.md",
+            "rm -r src/deep; ls",
+        ] {
+            assert!(!is_delete_proven(command, left), "{command}");
+        }
+        // A plain name may lie outside the project.
+        assert!(is_delete_proven("rm /tmp/a.rs; ls", &[]));
+        assert!(!is_delete_proven("rm /tmp/a.rs; ls", &["/tmp/a.rs"]));
+    }
+
+    #[test]
+    fn a_delete_the_disk_must_prove_is_not_claimed_past_the_deadline() {
+        let start = Instant::now();
+        let is_started = Cell::new(false);
+        let clock = || {
+            if is_started.replace(true) {
+                start + RECOGNITION_LIMIT
+            } else {
+                start
+            }
+        };
+        let records = succeeded("rm src/*.rs; ls", "");
+
+        let activities = Disk::new(&[]).resolve_at(records, PROJECT, &clock);
+
+        assert!(activities.iter().all(|it| it.write_kind.is_none()));
+    }
+
+    #[test]
+    fn a_folder_is_listed_once_however_many_globs_look_in_it() {
+        let disk = Disk::new(&["/w/src/", "/w/src/a.rs", "/w/src/b.md"]);
+        let mut batch = shell("cat src/*.rs", "");
+        batch.extend(shell("cat src/*.md", ""));
+
+        let activities = disk.resolve(batch);
+
+        assert_eq!(
+            lit(&activities),
+            [
+                (Kind::Read, vec!["/w/src/a.rs".to_owned()]),
+                (Kind::Read, vec!["/w/src/b.md".to_owned()]),
+            ]
+        );
+        assert_eq!(*disk.listings.borrow(), [Path::new("/w/src")]);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::tree::Fs;
 
-use super::{App, Flow};
+use super::{App, Cause, Flow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Direction {
@@ -66,7 +66,7 @@ impl App {
         if dropped.is_empty() {
             (Flow::Continue, dropped)
         } else {
-            self.refresh_rows(self.cursor_node());
+            self.refresh_rows(Cause::User(self.cursor_node()));
             (Flow::Redraw, dropped)
         }
     }
@@ -80,7 +80,7 @@ impl App {
             return false;
         }
 
-        self.refresh_rows(self.cursor_node());
+        self.refresh_rows(Cause::User(self.cursor_node()));
         let Some(row) = self.row_of(path) else {
             return false;
         };

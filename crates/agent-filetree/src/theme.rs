@@ -2,6 +2,7 @@
 
 pub mod flight;
 pub mod shimmer;
+pub mod signs;
 pub use shimmer::Light;
 
 use std::collections::BTreeMap;
@@ -12,15 +13,18 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 use serde::Deserialize;
 
+use self::signs::{Sign, ToolSigns};
 use crate::config::Section;
 use crate::tree::GitStatus;
 
-/// `[theme]`: the glyph set views draw with, and the colours that replace the terminal's.
+/// `[theme]`: the glyph set views draw with, the colours that replace the terminal's, and the signs
+/// of the user's own tools.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
     pub glyphs: GlyphChoice,
     pub palette: SlotOverrides,
+    pub tools: ToolSigns,
 }
 
 impl Section for Theme {
@@ -259,6 +263,9 @@ pub struct Glyphs {
     pub corner: Corner,
     badges: Badges,
     kinds: Kinds,
+    /// Names of programs, tools and MCP servers, then the sign they share. A tool with none shows
+    /// what its call does.
+    tools: &'static [(&'static [&'static str], Sign<'static>)],
     /// File name or extension, then its icon and the colour that icon rests in. Never red, which
     /// says trouble. `docs/config.md` lists the types each slot colours; keep the two in step.
     file_types: &'static [(&'static str, &'static str, Color)],
@@ -360,6 +367,19 @@ impl Glyphs {
     }
 }
 
+/// The sign of a tool whose calls take the colour of what they do.
+const fn sign(icon: &str) -> Sign<'_> {
+    Sign { icon, colour: None }
+}
+
+/// The sign of a tool with a colour of its own.
+const fn coloured(icon: &str, colour: Color) -> Sign<'_> {
+    Sign {
+        icon,
+        colour: Some(colour),
+    }
+}
+
 static NERD: Glyphs = Glyphs {
     folder_closed: "\u{f07b}", // nf-fa-folder
     folder_open: "\u{f07c}",   // nf-fa-folder_open
@@ -433,9 +453,63 @@ static NERD: Glyphs = Glyphs {
     kinds: Kinds {
         search: "\u{f002}", // nf-fa-search
         shell: "\u{f489}",  // nf-oct-terminal
-        git: "\u{e725}",    // nf-dev-git_branch
+        git: "\u{e702}",    // nf-dev-git
         other: "\u{f013}",  // nf-fa-cog
     },
+    tools: &[
+        // nf-fa-search
+        (
+            &["rg", "grep", "egrep", "fgrep", "ag", "Grep"],
+            sign("\u{f002}"),
+        ),
+        // nf-md-folder_search
+        (
+            &["ls", "find", "fd", "tree", "eza", "Glob", "glob"],
+            sign("\u{f0968}"),
+        ),
+        // nf-md-regex
+        (&["sed", "awk", "gawk", "perl"], sign("\u{f0451}")),
+        // nf-md-code_json
+        (&["jq", "yq"], sign("\u{f0626}")),
+        // nf-md-graph_outline
+        (&["codegraph"], sign("\u{f104a}")),
+        // nf-dev-git
+        (&["git"], coloured("\u{e702}", Color::Reset)),
+        // nf-fa-github
+        (&["gh"], coloured("\u{f09b}", Color::Reset)),
+        // nf-cod-split_horizontal
+        (&["rex"], coloured("\u{eb56}", Color::Magenta)),
+        // nf-dev-rust
+        (&["cargo", "rustc", "rustfmt", "rustup"], sign("\u{e7a8}")),
+        // nf-dev-python
+        (
+            &["python", "python3", "uv", "uvx", "pytest", "ruff"],
+            sign("\u{e73c}"),
+        ),
+        // nf-dev-nodejs_small
+        (
+            &["node", "npm", "npx", "pnpm", "yarn", "bun", "bunx", "deno"],
+            sign("\u{e718}"),
+        ),
+        // nf-seti-go
+        (&["go", "gofmt"], sign("\u{e627}")),
+        // nf-fa-globe
+        (
+            &[
+                "curl",
+                "wget",
+                "WebFetch",
+                "WebSearch",
+                "webfetch",
+                "websearch",
+            ],
+            sign("\u{f0ac}"),
+        ),
+        // nf-md-robot
+        (&["Agent", "Task", "task"], sign("\u{f06a9}")),
+        // nf-fa-magic
+        (&["Skill", "skill"], sign("\u{f0d0}")),
+    ],
     file_types: &[
         ("Cargo.toml", "\u{e7a8}", Color::Magenta), // nf-dev-rust
         ("Cargo.lock", "\u{e7a8}", Color::Magenta), // nf-dev-rust
@@ -540,6 +614,7 @@ static PLAIN: Glyphs = Glyphs {
         git: "\u{2387}",    // alternative key symbol, a branch
         other: "\u{2022}",  // bullet
     },
+    tools: &[],
     file_types: &[],
 };
 
@@ -619,6 +694,7 @@ static TEXT: Glyphs = Glyphs {
         git: "@",
         other: "*",
     },
+    tools: &[],
     file_types: &[],
 };
 
@@ -891,6 +967,37 @@ impl Shades {
         Some(Color::from(mix(background, colour, percent)))
     }
 
+    /// `colour` as it draws `percent` of the way from the colour `from`, or up from the background
+    /// without one. `None` while the terminal's colours are unknown.
+    #[must_use]
+    pub fn turned(&self, from: Option<Color>, colour: Color, percent: u16) -> Option<Color> {
+        if from == Some(colour) {
+            return from;
+        }
+        let plain = self.shade(Ground::Plain, Ground::Plain)?;
+        let full = |colour| shimmer::rgb(plain.text(colour, plain), plain.text);
+
+        Some(Color::from(mix(
+            from.map_or(plain.ground, full),
+            full(colour),
+            percent,
+        )))
+    }
+
+    /// What the sign of the call `age` calls before the newest draws in: `colour`, closer to the
+    /// background for each, but never under a shape's 3:1.
+    #[must_use]
+    pub fn receded(&self, colour: Color, age: usize) -> Color {
+        let Some(plain) = self.shade(Ground::Plain, Ground::Plain).filter(|_| age > 0) else {
+            return colour;
+        };
+        let full = shimmer::rgb(plain.text(colour, plain), plain.text);
+        let strength = RECEDES[age.min(RECEDES.len() - 1)];
+        let steps = (strength..=100).map(|percent| mix(plain.ground, full, percent));
+
+        first_readable(steps, plain.ground, Ink::Faint.contrast()).map_or(colour, Color::from)
+    }
+
     /// How text of `colour` draws where it matches the search, on a row that lies on `ground`.
     /// `None` while the terminal's colours are unknown.
     #[must_use]
@@ -912,6 +1019,10 @@ impl Shades {
         )
     }
 }
+
+/// How strongly the sign of the newest call draws, then of each call before it, in percent of its
+/// colour.
+const RECEDES: [u16; 4] = [100, 80, 60, 45];
 
 /// How far a search match lies above its row's ground, in percent of the way to the text colour.
 const MATCH_PERCENT: u16 = 18;
@@ -1090,7 +1201,8 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
     1000 - left.pow(3) / 1000_u64.pow(2)
 }
 
-/// How long the tree's scroll and its cursor take to reach where a jump sent them.
+/// How long the tree's scroll and its cursor take to reach where a jump sent them, and the corner to
+/// change.
 pub const GLIDES: Duration = Duration::from_millis(150);
 
 /// How much of its way a glide has gone at `age`, in thousandths.
@@ -1119,7 +1231,7 @@ const ROW_ARRIVES: Duration = Duration::from_millis(160);
 /// How long the whole tree takes.
 pub const TREE_ARRIVES: Duration = ROWS_SPREAD.saturating_add(ROW_ARRIVES);
 
-/// How far up each row starts, in percent, so that no name is missing from the first frame.
+/// How far up text starts, in percent, so that none is missing from the first frame.
 const ROW_ARRIVES_FROM: u16 = 25;
 
 /// How far up row `row` has come `age` after a new tree of `rows` rows first drew, in percent. Each
@@ -1127,8 +1239,19 @@ const ROW_ARRIVES_FROM: u16 = 25;
 #[must_use]
 pub fn row_arrived(age: Duration, row: u16, rows: u16) -> u16 {
     let delay = ROWS_SPREAD * u32::from(row) / u32::from(rows.max(1));
-    let way_in_thousandths = ease_out(age.saturating_sub(delay), ROW_ARRIVES);
-    let way_in_percent = u16::try_from(way_in_thousandths / 10).unwrap_or(100);
+
+    risen_to(ease_out(age.saturating_sub(delay), ROW_ARRIVES))
+}
+
+/// How far up what is new in the corner has come `age` after it first drew, in percent.
+#[must_use]
+pub fn come_up(age: Duration) -> u16 {
+    risen_to(glided(age))
+}
+
+/// How strong text is, in percent, once it has come `way` thousandths of its way up.
+fn risen_to(way: u64) -> u16 {
+    let way_in_percent = u16::try_from(way / 10).unwrap_or(100);
 
     ROW_ARRIVES_FROM + (100 - ROW_ARRIVES_FROM) * way_in_percent / 100
 }
@@ -1169,9 +1292,9 @@ pub fn stroke_step(rows: usize) -> Duration {
     step_down(rows, STROKE_STEP, STROKE_SPREAD)
 }
 
-/// The colour a call shimmers in: its badge's colour, and [`WORKING`] for a call that leaves
-/// none, such as a search, a shell command that only runs the files it names, or an edit that
-/// failed or was denied.
+/// The colour a call takes from its badge, and [`WORKING`] for a call that leaves none, such as
+/// a search, a shell command that only runs the files it names, or an edit that failed or was
+/// denied.
 #[must_use]
 pub fn call_color(badge: Option<Badge>) -> Color {
     badge.map_or(WORKING, badge_color)
@@ -1310,6 +1433,58 @@ mod tests {
     fn a_missing_glyph_choice_is_nerd() {
         assert_eq!(theme("").glyphs, GlyphChoice::Nerd);
         assert_eq!(theme("[theme]\n").glyphs, GlyphChoice::Nerd);
+    }
+
+    #[test]
+    fn each_tool_has_one_sign_one_cell_wide_and_no_two_share_it() {
+        for set in SETS {
+            let tools = set.glyphs().tools;
+            let names: Vec<&str> = tools
+                .iter()
+                .flat_map(|(names, _)| *names)
+                .copied()
+                .collect();
+            let icons: Vec<&str> = tools.iter().map(|(_, sign)| sign.icon).collect();
+
+            assert_distinct(&names, &format!("{set:?}"));
+            assert_distinct(&icons, &format!("{set:?}"));
+            for icon in icons {
+                assert_eq!(Span::raw(icon).width(), 1, "{icon:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tools_icon_that_is_not_one_cell_wide_names_its_line() {
+        for icon in ["", " ", "🌲", "ab", r"\u001b"] {
+            let config = format!("[theme.tools]\nwrk = {{ icon = \"{icon}\" }}\n");
+            let error = Config::new(&config)
+                .section::<Theme>()
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("line 2"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_older_calls_sign_is_fainter_but_still_shows() {
+        for terminal in [van_helsing(), alucard()] {
+            let shades = Shades::new(&terminal);
+            for colour in [Color::Reset, Color::Cyan, Color::Blue, Color::Magenta] {
+                let ratios: Vec<f64> = (1..5)
+                    .map(|age| channels(shades.receded(colour, age)))
+                    .map(|sign| contrast(sign, terminal.background))
+                    .collect();
+
+                assert_eq!(shades.receded(colour, 0), colour);
+                assert!(
+                    ratios.is_sorted_by(|newer, older| newer >= older),
+                    "{ratios:?}"
+                );
+                assert!(ratios.iter().all(|&ratio| ratio >= 3.0), "{ratios:?}");
+            }
+        }
     }
 
     #[test]

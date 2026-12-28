@@ -264,6 +264,7 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     LineContext {
         root: app.root(),
         glyphs: app.glyphs(),
+        signs: app.signs(),
         shades: app.shades(),
         now,
     }
@@ -272,7 +273,6 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 /// Draws the tree in `area`, with the shown family's badges and shimmer, and the open peek.
 fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
-    let badges = app.shown_badges();
     let cursor = app.drawn_cursor();
 
     frame.render_widget(
@@ -285,12 +285,14 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             hovered: app.hovered_row(),
             menu_button: app.menu_button(),
             glyphs: app.glyphs(),
+            signs: app.signs(),
             now,
             matcher: app.search().matcher(),
             searched: app.search().folder(),
             marks: app.marks(),
             repo: app.repo(),
-            badges: badges.as_deref(),
+            badges: family.map(|family| &family.badges),
+            activity: app.activity_section(),
             turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
             says_age: app.allows(ColumnChoice::Modified),
@@ -322,23 +324,27 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
 /// a new root.
 fn raise(buf: &mut Buffer, shades: &Shades, area: Rect, age: Duration) {
     for (row, cells) in (0..).zip(area.rows()) {
-        let percent = row_arrived(age, row, area.height);
-        if percent == 100 {
+        raise_text(buf, shades, cells, row_arrived(age, row, area.height));
+    }
+}
+
+/// Takes the text in `cells` back to `percent` of its strength.
+fn raise_text(buf: &mut Buffer, shades: &Shades, cells: Rect, percent: u16) {
+    if percent == 100 {
+        return;
+    }
+
+    for at in cells.positions() {
+        let cell = &mut buf[at];
+        // A blank cell shows no text, but a new colour would send it to the terminal again.
+        if cell.symbol() == " " {
             continue;
         }
 
-        for at in cells.positions() {
-            let cell = &mut buf[at];
-            // A blank cell shows no text, but a new colour would send it to the terminal again.
-            if cell.symbol() == " " {
-                continue;
-            }
-
-            let Some(colour) = shades.risen(cell.fg, cell.bg, percent) else {
-                return;
-            };
-            cell.fg = colour;
-        }
+        let Some(colour) = shades.risen(cell.fg, cell.bg, percent) else {
+            return;
+        };
+        cell.fg = colour;
     }
 }
 
@@ -472,6 +478,7 @@ pub(crate) mod tests {
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::rex;
+    use agent_filetree::theme::signs::{Signs, ToolSigns};
     use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -482,8 +489,8 @@ pub(crate) mod tests {
     use ratatui::backend::{Backend, TestBackend};
     use ratatui::layout::Rect;
 
-    use std::sync::Arc;
     use std::sync::atomic::Ordering;
+    use std::sync::{Arc, LazyLock};
 
     use agent_filetree::preview::{
         Content, LineKind, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
@@ -587,6 +594,13 @@ pub(crate) mod tests {
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
         App::new(tree, glyphs, test_fs::sections(text))
+    }
+
+    /// The signs `set` has of its own.
+    pub(crate) fn built_in_signs(set: GlyphSet) -> Signs<'static> {
+        static NO_TOOLS: LazyLock<ToolSigns> = LazyLock::new(ToolSigns::default);
+
+        Signs::new(&NO_TOOLS, set.glyphs())
     }
 
     /// The grounds and inks on Van Helsing, a dark theme.
@@ -1215,12 +1229,12 @@ pub(crate) mod tests {
         for followed in [session(Some("ses_a")), touch] {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
         }
-        app.set_viewport(8);
+        press(&mut app, "f");
         app.advance(test_fs::now(), &fs);
 
-        let terminal = render(&mut app);
+        let terminal = render_sized(&mut app, 40, 24);
 
-        let rows: Vec<String> = (0..12).map(|y| row_text(&terminal, y)).collect();
+        let rows: Vec<String> = (0..24).map(|y| row_text(&terminal, y)).collect();
         let readme = rows.iter().find(|row| row.contains(". README.md"));
         assert!(readme.is_some_and(|row| row.contains(" 14s")), "{rows:?}");
     }
