@@ -21,9 +21,9 @@ reviewer read the departure as intended.
   feed line shows the call's glyph alone, because the verb took 12 cells from the name.
   Trouble keeps its word.
 - **Motion: the shimmer outlasts `/taste`'s motion timings.** The default gives a routine
-  state change 150–300 ms. A shimmer runs for as long as its call does, up to `RUN_CAP`,
-  and a quick call still gets one full pass, because the user glances over from the
-  agent's pane and would miss a short flash.
+  state change 150–300 ms. A shimmer runs for as long as its call does, up to `RUN_CAP`. A
+  quick call still gets one full pass, or the motion of a changed file's row in its place,
+  because the user glances over from the agent's pane and would miss a short flash.
 - **Motion and contrast: a tree on a new root fades in over 360 ms.** The default gives a
   routine state change 150–300 ms, and text a floor of 4.5:1. Each row takes 160 ms, and
   the rest is the delay from the first row to the last, which is what makes the change run

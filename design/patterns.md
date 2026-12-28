@@ -112,9 +112,10 @@ row, for as long as it flies.
 
 - **The shimmer** is a soft light, six cells to each side of its middle, that crosses the
   icon and name at one speed whatever the name's length. The row's letters take the call's
-  colour, in bold, as it arrives. The first pass always finishes, so a quick call is still
-  seen. After that the light fades where it is when the call ends, and the name settles
-  into the colour it rests in.
+  colour, in bold, as it arrives. The first pass always finishes, unless a changed file's
+  own motion, below, takes its place, so a quick call is still seen. After the first pass
+  the light fades where it is when the call ends, and the name settles into the colour it
+  rests in.
 - **A new file** is written in: a narrower light goes along the row once, and the letters
   it has yet to reach aren't there. The glow stays for a moment and fades.
 - **A deleted file** is struck out by the same light, from the last letter back to the
@@ -127,7 +128,9 @@ row, for as long as it flies.
   colour.
 - **An edited file** is pressed: the whole name glows at once when git's count arrives.
   The glow is stronger for a bigger edit, never longer, so a run of edits keeps one
-  rhythm.
+  rhythm. An edit that leaves git's added and deleted counts as they were gets only the
+  shimmer. A closed folder is pressed in the same way when an edited or created file
+  inside it changes the folder's count.
 - **A count** runs up in the call's colour, in bold for a big edit, and each digit keeps
   its place. A side that counts nothing yet is blank.
 - **Files that change together** take turns from the top down, so one light still runs

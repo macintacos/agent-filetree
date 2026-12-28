@@ -196,9 +196,11 @@ While the focused session family's agent reads, writes, searches, runs a command
 commits, each row it touches shimmers: a soft light crosses the icon and name, lifting the
 ground under them, and starts again until the call ends. It moves at one speed, so it
 crosses a three-letter name in just under a second and a ten-letter one in 1.3 seconds.
-The first crossing always finishes, however quick the call. After that, the light fades
-where it is within 0.3 seconds of the call's end, and the name settles into its resting
-colour. While the call runs, the name is bold and in the colour of the light.
+The first crossing always finishes, however quick the call, unless
+[what a changed file's row does](#how-a-changed-files-row-moves) takes its place. After
+the first crossing, the light fades where it is within 0.3 seconds of the call's end, and
+the name settles into its resting colour. While the call runs, the name is bold and in the
+colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A call that leaves no badge,
@@ -291,7 +293,10 @@ A call that changes a file does more to its row than light it:
   until it lands. When several files move at once, each name is written in at its new row
   instead. A file that moved out of the tree is struck out as a deleted one is.
 - **An edited file's name glows** as the edit's line count arrives, stronger the more
-  lines changed and always for the same time.
+  lines changed and always for the same time. An edit that leaves git's added and deleted
+  counts as they were, such as a second change to the same line, gets only
+  [the usual light](#shimmer). A closed folder's name glows in the same way when an edited
+  or created file inside it changes the folder's count.
 - **The line counts** of a created or edited file, or of the closed folder it is in, run
   up to their new numbers in 0.28 seconds, in the call's colour. They do so only on a row
   on screen, while the Git column shows. A count that goes down is right at once. After
