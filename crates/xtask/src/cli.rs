@@ -25,6 +25,25 @@ pub enum Command {
     /// exits 1. Exits 1 with an "xtask:" line on stderr when stdin can't be read or
     /// `PR_LABELS` isn't a JSON array of strings.
     DocsGate,
+    /// Merge a release's pull request, tag the merged commit, and check what that publishes.
+    ///
+    /// Run it with the pull request's branch checked out, or a commit of `main` when nothing is
+    /// left to merge. Merges once the pull request's checks pass, only when it changes nothing
+    /// but the version files and `CHANGELOG.md` and has every commit of `main`. Pushes the tag
+    /// once `CI` passes on the merged commit, waits for the `Release` run, then checks the
+    /// release's notes, archives, checksums and an install with mise. Exits 1 with a "release:"
+    /// line on stderr at the first step that fails. Run again, it goes on from there. Needs
+    /// `gh`, `mise` and `shasum`.
+    Release {
+        /// The tag to publish, such as v0.1.0; it must match the version in `Cargo.toml`
+        tag: String,
+        /// Seconds between two looks at GitHub
+        #[arg(long, default_value_t = 15)]
+        interval: u64,
+        /// Seconds to wait for a workflow run before giving up
+        #[arg(long, default_value_t = 3600)]
+        limit: u64,
+    },
     /// Print a release's notes, after checking its versions agree.
     ///
     /// Prints the section `CHANGELOG.md` has for the version in `Cargo.toml`. Exits 1 with a
@@ -93,6 +112,7 @@ impl Command {
     pub const fn label(&self) -> &'static str {
         match self {
             Self::DocsGate | Self::Test { .. } => "xtask",
+            Self::Release { .. } => "release",
             Self::ReleaseNotes { .. } => "release-notes",
             Self::OpencodeChecks => "test opencode",
             Self::Preflight => "preflight",
@@ -401,6 +421,14 @@ mod tests {
         };
         for (command, label) in [
             (Command::DocsGate, "xtask"),
+            (
+                Command::Release {
+                    tag: String::new(),
+                    interval: 0,
+                    limit: 0,
+                },
+                "release",
+            ),
             (Command::ReleaseNotes { tag: None }, "release-notes"),
             (Command::OpencodeChecks, "test opencode"),
             (Command::Test { targets: vec![] }, "xtask"),

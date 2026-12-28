@@ -1,9 +1,9 @@
-//! The command a subcommand runs, and the runner they share.
+//! The command a subcommand runs, and the runners they share.
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 
 /// One command, run in `dir`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +54,37 @@ pub fn first_failure(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Runs `command` with no stdin and returns its stdout.
+///
+/// # Errors
+///
+/// Fails when it cannot start, exits non-zero, or prints output that is not UTF-8.
+pub fn stdout_of(command: &mut Command) -> anyhow::Result<String> {
+    let words: Vec<_> = std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    let label = words.join(" ");
+
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {label}"))?;
+    if !output.status.success() {
+        // Some tools, such as `shasum -c` and `gh pr checks`, say what failed on stdout.
+        let printed = [&output.stderr, &output.stdout]
+            .map(|text| String::from_utf8_lossy(text).trim().to_owned())
+            .join("\n");
+        let printed = printed.trim();
+        let separator = if printed.is_empty() { "" } else { ": " };
+        bail!("{label} failed ({}){separator}{printed}", output.status);
+    }
+
+    String::from_utf8(output.stdout).with_context(|| format!("reading the output of {label}"))
+}
+
 fn exit_code(step: &Step) -> anyhow::Result<ExitCode> {
-    let status = std::process::Command::new(step.program)
+    let status = Command::new(step.program)
         .args(step.args)
         .current_dir(&step.dir)
         .status()

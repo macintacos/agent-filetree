@@ -1362,6 +1362,18 @@ section, and fails when the section is missing or blank. It has no mise task eit
 `Release` workflow runs it before it builds, and `docs/DEVELOPMENT.md` § Cutting a release
 runs it by hand.
 
+`release` publishes a release once its PR is open, or from a commit already on `main`: it
+merges the PR, tags the merged commit, waits for the `Release` run and checks what that
+published, through `git`, `gh` and `mise`. `docs/DEVELOPMENT.md` § Cutting a release gives
+the order. It keeps no state of its own: it reads the PR, the tag and the runs from
+GitHub, so a second run goes on from where the first stopped. `main` has no required
+checks, so GitHub's auto-merge would not wait for any, and the command waits for each
+workflow's run by name instead. A PR that it merges may change only the files a release
+changes, because nobody reviews it. `src/commands/release.rs` holds the steps up to the
+`Release` run, and `src/commands/release/check.rs` the checks after it. `release` has no
+mise task, because it isn't an everyday command. Its tests run it against a scratch
+`origin` with stub `gh` and `mise`.
+
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 `rust` (`cargo nextest run --workspace --locked`) then `plugins` (each plugin's
 `bun test`); given targets, it runs only those, so the live tests, `opencode` and
@@ -1373,7 +1385,8 @@ is a program and its arguments run in a directory, and `step::run` runs a list o
 order with inherited stdio, stopping at the first that fails and exiting with its status,
 through `step::first_failure`, which `preflight` shares. `test`, `setup`, `lint`, `format`
 and `build` assemble their steps and hand them to it; `src/plugins.rs` lists the plugin
-directories `test` and `setup` run `bun` in.
+directories `test` and `setup` run `bun` in. `step::stdout_of` runs one command and
+returns what it prints, for `git.rs` and `release`.
 
 `setup` runs `mise install`, whose postinstall hook runs `hk install --mise` to register
 the git hooks, then `cargo fetch --locked`, then `bun install --frozen-lockfile` in each
