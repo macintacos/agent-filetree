@@ -102,12 +102,12 @@ impl App {
             return;
         }
         let (before, after) = (&before.line_counts, &after.line_counts);
-        let count =
+        let counted_in =
             |counts: &HashMap<_, LineCounts>, path| counts.get(path).copied().unwrap_or_default();
 
         for path in before.keys().chain(after.keys()) {
-            let from = count(before, path);
-            if from != count(after, path) {
+            let from = counted_in(before, path);
+            if from != counted_in(after, path) {
                 let recounted = &mut self.cascades.tallies.recounted;
                 recounted.entry(root.join(path)).or_insert(from);
             }
@@ -183,8 +183,8 @@ impl App {
             repo.line_counts.get(relative)
         });
         let to = counts.copied().unwrap_or_default();
-        let lines = to.added.abs_diff(from.added) + to.deleted.abs_diff(from.deleted);
-        let weight = weight(lines);
+        let changed_lines = to.added.abs_diff(from.added) + to.deleted.abs_diff(from.deleted);
+        let weight = weight(changed_lines);
         self.cascades.press(&touch, &path, weight, now);
         if !change.is_count_shown {
             return;

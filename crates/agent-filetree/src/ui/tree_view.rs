@@ -780,15 +780,15 @@ fn running_text(counts: LineCounts, to: LineCounts, glyphs: &Glyphs) -> String {
         .into_iter()
         .filter(|&(_, _, to)| to > 0)
         .map(|(sign, lines, to)| {
-            let to = format!("{sign}{}", format_lines(to));
+            let final_text = format!("{sign}{}", format_lines(to));
             let running = format!("{sign}{}", format_lines(lines));
-            let cells = to.chars().count();
+            let cells = final_text.chars().count();
             if lines == 0 {
                 return " ".repeat(cells);
             }
             // `9.9k` takes a cell more than the `10k` it runs to.
             if running.chars().count() > cells {
-                to
+                final_text
             } else {
                 format!("{running:>cells$}")
             }

@@ -53,18 +53,18 @@ impl App {
             return None;
         }
 
-        let from = from.ancestors().find_map(|path| self.row_of(path))?;
-        let lines = [from, to.row].map(|row| self.tree_lines().line_of(row));
+        let old_row = from.ancestors().find_map(|path| self.row_of(path))?;
+        let lines = [old_row, to.row].map(|row| self.tree_lines().line_of(row));
         let first = self.view.offset();
         let last = first + self.view.height().get() - 1;
-        let [left, reaches] = lines.map(|line| line.clamp(first, last));
+        let [leaves_at, lands_at] = lines.map(|line| line.clamp(first, last));
 
         Some(Flight {
             from_line: lines[0],
-            from_depth: self.rows[from].depth,
+            from_depth: self.rows[old_row].depth,
             to: to.path.clone(),
             started: now,
-            takes: flight::length(left.abs_diff(reaches)),
+            takes: flight::length(leaves_at.abs_diff(lands_at)),
         })
     }
 }

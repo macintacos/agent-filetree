@@ -45,9 +45,9 @@ impl Flight {
         if part > self.progress().unwrap_or(1.0) {
             return 0.0;
         }
-        let since = self.age.saturating_sub(self.takes.mul_f32(reached(part)));
+        let since_passed = self.age.saturating_sub(self.takes.mul_f32(reached(part)));
 
-        (1.0 - since.div_duration_f32(TRAIL)).max(0.0)
+        (1.0 - since_passed.div_duration_f32(TRAIL)).max(0.0)
     }
 
     /// Whether it has landed and its trail is gone.

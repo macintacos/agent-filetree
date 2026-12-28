@@ -152,16 +152,16 @@ impl App {
             .collect();
         let landed: Vec<_> = landed
             .into_iter()
-            .map(|call_id| (call_id.to_owned(), self.delays_down(call_id, &touches)))
+            .map(|call_id| (call_id.to_owned(), self.starts_down(call_id, &touches)))
             .collect();
-        let late: HashSet<String> = late.iter().map(|touch| touch.call_id.clone()).collect();
+        let late_calls: HashSet<String> = late.iter().map(|touch| touch.call_id.clone()).collect();
         let starting = self.starting(&touches, now);
         let flight = self.flight_among(&starting, &touches, now);
         let starting = self.in_turn(starting);
         let awaited = self.awaited_rows(&touches, now);
 
         let starts = &mut self.cascades.starts;
-        starts.retain(|call_id, _| late.contains(call_id));
+        starts.retain(|call_id, _| late_calls.contains(call_id));
         starts.extend(landed);
         for (call_id, path, start) in starting {
             let start = match &flight {
@@ -232,13 +232,14 @@ impl App {
         let followed: Vec<_> = file_touches(touches, self.root())
             .filter(|(_, touch)| is_followed(touch, now))
             .collect();
-        let calls: HashSet<&str> = followed.iter().map(|(_, t)| t.call_id.as_str()).collect();
+        let followed_calls: HashSet<&str> =
+            followed.iter().map(|(_, t)| t.call_id.as_str()).collect();
 
         let came = self
             .cascades
             .awaited
             .iter()
-            .filter(|((call_id, _), _)| calls.contains(call_id.as_str()))
+            .filter(|((call_id, _), _)| followed_calls.contains(call_id.as_str()))
             .map(|((call_id, path), awaited)| (call_id, path, awaited.at, awaited.motion));
         let struck = followed
             .iter()
@@ -271,8 +272,10 @@ impl App {
         let on_screen: HashSet<usize> = self.row_indexes_on_screen().collect();
         let mut changing: Vec<usize> = starting
             .iter()
-            .filter(|row| row.motion != Motion::Cross && on_screen.contains(&row.row))
-            .map(|row| row.row)
+            .filter(|starting_row| {
+                starting_row.motion != Motion::Cross && on_screen.contains(&starting_row.row)
+            })
+            .map(|starting_row| starting_row.row)
             .collect();
         changing.sort_unstable();
         changing.dedup();
@@ -280,20 +283,22 @@ impl App {
 
         starting
             .into_iter()
-            .map(|row| {
-                let turn = changing.binary_search(&row.row).unwrap_or_default();
+            .map(|starting_row| {
+                let turn = changing
+                    .binary_search(&starting_row.row)
+                    .unwrap_or_default();
                 let start = Start {
-                    delay: row.delay,
-                    motion: row.motion,
+                    delay: starting_row.delay,
+                    motion: starting_row.motion,
                     waits: step * u32::try_from(turn).unwrap_or(u32::MAX),
                 };
-                (row.call_id, row.path, start)
+                (starting_row.call_id, starting_row.path, start)
             })
             .collect()
     }
 
     /// When each row on screen that `call_id` touches lights, the top one at once.
-    fn delays_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Start> {
+    fn starts_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Start> {
         let lit: Vec<PathBuf> = self
             .rows_on_screen()
             .map(|row| (self.tree.node(row.id), self.tree.path(row.id)))

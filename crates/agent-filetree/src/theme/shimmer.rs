@@ -182,8 +182,8 @@ impl Shimmer {
 
     /// The crossing that a call still running once its stroke is over goes on with.
     fn crossing_after(&self) -> Option<Self> {
-        let over = self.waits + Duration::from_secs_f32(self.stroke_length()?);
-        let crossing = self.after(over).filter(|_| self.ran > over)?;
+        let stroke_ends = self.waits + Duration::from_secs_f32(self.stroke_length()?);
+        let crossing = self.after(stroke_ends).filter(|_| self.ran > stroke_ends)?;
 
         Some(Self {
             motion: Motion::Cross,

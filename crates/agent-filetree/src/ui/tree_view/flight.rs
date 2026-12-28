@@ -109,9 +109,9 @@ impl TreeView<'_> {
             Style::new().fg(carried.colour),
         );
 
-        for cell in x..end.min(area.width) {
-            let look = carried.look(cell - x, end - x);
-            let cell = &mut buf[(area.x + cell, area.y + y)];
+        for cell_x in x..end.min(area.width) {
+            let look = carried.look(cell_x - x, end - x);
+            let cell = &mut buf[(area.x + cell_x, area.y + y)];
             cell.set_style(light.over(look, cell, cell.bg));
         }
     }
