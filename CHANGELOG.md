@@ -16,8 +16,10 @@ agent-filetree 0.1.0 shows what the agent did to a file in how its row moves, li
 - Shows what the agent did to a file in how its row moves. A new file's name is written in letter by letter, one after another when several come at once. A deleted one is struck out from its last letter to its first. A moved one flies from its old row to its new one and leaves a trail that fades. An edited one glows stronger the more lines changed, and its line counts run up to their new numbers. Each name is written, struck or moved in under a third of a second. To turn them off with the other lights, set `enabled = false` under `[shimmer]` in the config file.
 - Follows a file the agent moves with a plain `mv` or `git mv`. Its new row gets the created badge and the cursor, and its old row stays, struck through and dim.
 - Shows a file that Claude Code creates with its Write tool as created, with a green plus, not as edited.
-- Lights the files the agent works on through any tool, not only its own file tools. A shell command that reads a file, such as `cat`, or edits it in place, such as `sed -i`, now looks like the agent's own read or edit: the file gets its badge, and the cursor goes to it. Files that a shell search such as `rg` finds, or that an MCP tool or a command such as `sh check.sh` names, light up in cyan and open no folder. With OpenCode, a shell command that fails to read, search or edit a file now shows as failed.
+- Lights the files the agent works on through any tool, not only its own file tools. A shell command that reads a file, such as `cat`, or edits it in place, such as `sed -i`, now looks like the agent's own read or edit: the file gets its badge, and the cursor goes to it. Files that a shell search such as `rg` finds, or that an MCP tool or a command such as `sh check.sh` names, light up in cyan and open no folder. With OpenCode, a shell command that fails to read, search or edit a file now shows as failed, and so does an MCP tool that reports an error.
+- Lights only the folder the agent searched when its own search tool finds more than 200 files, not every file it found.
 - Keeps only the first line of the error, such as `Exit code 1`, when a shell command or an MCP tool fails in Claude Code. The call's page no longer shows what the command printed.
+- Puts out a row's light at once when a call on it is denied in OpenCode. The row no longer flashes red. The feed still marks the call `denied`.
 - Reads the whole of a longer shell command. The files it names after a heredoc, a `$(…)`, a loop, an `if`, a command in parentheses or a background job now light up, and a file written from a heredoc, as with `cat > notes.md <<EOF`, gets its badge.
 - Shows where the tree is in your project. When the agent works in a folder inside it, the top row keeps the project's name, and the row below gives the folder's path, such as `crates/core`. The tree's rows fade in from the top down when it goes to another folder, unless `[shimmer] enabled` is `false`.
 - Glides the tree and the selection to where a jump, such as `G` or a click, takes them, in 0.15 seconds, unless `[shimmer] enabled` is `false`.
@@ -43,6 +45,7 @@ If you used guards, do these when you upgrade:
 
 ### Fixed
 
+- Follows an OpenCode shell command into the folder its `workdir` names when that path is relative, such as `crates/core`. The tree used to stay in the session's folder.
 - Shows a shell command in the feed as a shell reads it. A redirect written without a space, as in `echo hi>out.txt`, no longer shows, a `\` that continues a line is gone, and a narrow pane no longer cuts a `$(…)` in half. A commit's subject keeps its backslashes, as in `match \d+`, and a call's page shows a heredoc's closing tag.
 
 **Full Changelog**: https://github.com/macintacos/agent-filetree/compare/v0.0.2...v0.1.0
