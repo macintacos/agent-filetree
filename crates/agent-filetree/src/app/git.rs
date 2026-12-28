@@ -29,6 +29,8 @@ pub struct RepoView {
     pub branch: Branch,
     /// Root-relative line counts of changed files, and each folder's sum.
     pub line_counts: HashMap<PathBuf, LineCounts>,
+    /// The root git counted the lines for; `None` until its first read of a new root.
+    pub(super) counted_root: Option<PathBuf>,
 }
 
 impl RepoView {
@@ -36,6 +38,7 @@ impl RepoView {
         Self {
             branch,
             line_counts,
+            counted_root: None,
         }
     }
 }
@@ -80,7 +83,10 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     let (statuses, repo) = match read.repo {
         Some(repo) => (
             repo.statuses,
-            Some(RepoView::new(repo.branch, repo.line_counts)),
+            Some(RepoView {
+                counted_root: Some(read.root),
+                ..RepoView::new(repo.branch, repo.line_counts)
+            }),
         ),
         None => (HashMap::new(), None),
     };
@@ -89,6 +95,7 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
         return if queued { Flow::Redraw } else { Flow::Continue };
     }
 
+    app.note_recounted(repo.as_ref());
     let keep = app.cursor_node();
     // A repo may have appeared at or above the root, or gone away, since the project was found.
     app.note_project(fs);
@@ -119,8 +126,7 @@ fn main_checkout(project: &Path, fs: &impl Fs) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::git_status::{Branch, Head, LineCounts, Repo};
@@ -131,23 +137,43 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
+    fn repo_of(statuses: &[(&str, GitStatus)], counts: &[(&str, LineCounts)]) -> Repo {
+        Repo {
+            branch: Branch {
+                head: Head::Branch("main".into()),
+                upstream: None,
+                ahead_behind: None,
+                dirty: statuses.len(),
+            },
+            statuses: statuses
+                .iter()
+                .map(|&(path, status)| (PathBuf::from(path), status))
+                .collect(),
+            line_counts: counts
+                .iter()
+                .map(|&(path, counts)| (PathBuf::from(path), counts))
+                .collect(),
+        }
+    }
+
     fn read(root: &str, statuses: Option<&[(&str, GitStatus)]>) -> AppEvent {
         AppEvent::GitRead(GitRead {
             root: PathBuf::from(root),
-            repo: statuses.map(|statuses| Repo {
-                branch: Branch {
-                    head: Head::Branch("main".into()),
-                    upstream: None,
-                    ahead_behind: None,
-                    dirty: statuses.len(),
-                },
-                statuses: statuses
-                    .iter()
-                    .map(|&(path, status)| (PathBuf::from(path), status))
-                    .collect(),
-                line_counts: HashMap::new(),
-            }),
+            repo: statuses.map(|statuses| repo_of(statuses, &[])),
         })
+    }
+
+    /// Hears a git read of the shown root that finds `statuses` and `counts`.
+    pub(crate) fn hear_git(
+        app: &mut App,
+        statuses: &[(&str, GitStatus)],
+        counts: &[(&str, LineCounts)],
+    ) {
+        let read = GitRead {
+            root: app.root().to_path_buf(),
+            repo: Some(repo_of(statuses, counts)),
+        };
+        flow_for_event(app, AppEvent::GitRead(read), &test_fs::fixture_fs());
     }
 
     fn status(app: &App, path: &str) -> Option<GitStatus> {

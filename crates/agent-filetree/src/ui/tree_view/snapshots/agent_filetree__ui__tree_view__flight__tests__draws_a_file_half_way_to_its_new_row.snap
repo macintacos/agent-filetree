@@ -1,0 +1,28 @@
+---
+source: crates/agent-filetree/src/ui/tree_view/flight.rs
+expression: terminal.backend()
+---
+"agent-filetree                    "
+"                                  "
+"+ .git                            "
+"- crates                          "
+" - core                         2h"
+"  * CLAUDE.md                     "
+"  . lib.rs                        "
+" . Cargo.toml                     "
+" N moved.md                       "
+"+ docs                            "
+". a-file-name-long~hirty-cells.txt"
+"* AGENTS.md                       "
+". CLAUDE.md                       "
+". ignored.log                    !"
+". moved.md                        "
+"@ link-broken -> missing.txt      "
+"@ link-in-root -> README.md       "
+"@ link-out -> /etc/hosts          "
+". modified.rs                     "
+". README.md                       "
+"                                  "
+"                                  "
+"                                  "
+"?                                *"

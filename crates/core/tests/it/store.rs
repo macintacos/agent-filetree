@@ -364,7 +364,7 @@ fn a_badge_keeps_when_a_call_last_changed_its_file() {
     ] {
         let store = fold(&records);
 
-        let file = family(&store).badges[Path::new(a)];
+        let file = &family(&store).badges[Path::new(a)];
         assert_eq!(file.changed_at, changed_at, "{records:#?}");
     }
 }
@@ -1585,6 +1585,62 @@ fn a_line_keeps_its_own_calls_badge() {
             Some(Badge::Edited),
             Some(Badge::Deleted),
         ]
+    );
+}
+
+#[test]
+fn a_moved_files_old_row_says_where_it_went_until_another_call_touches_it() {
+    let moved = written(WriteKind::Moved, &["/w/from", "/w/to"], 1);
+    let went_to = |store: &Store, path| touch_of(store, "r", path).moved_to.clone();
+
+    let mut store = fold(&[moved]);
+
+    assert_eq!(went_to(&store, "/w/from"), Some("/w/to".into()));
+    assert_eq!(went_to(&store, "/w/to"), None);
+
+    store.apply(&written(WriteKind::Created, &["/w/from"], 2));
+    assert_eq!(went_to(&store, "/w/from"), None);
+}
+
+#[test]
+fn a_moved_files_badge_says_where_it_went_until_a_call_badges_its_old_path() {
+    let went_to = |store: &Store, path: &str| {
+        let file = &family(store).badges[Path::new(path)];
+        (file.badge, file.moved_to.clone())
+    };
+    let failed_read = Activity {
+        phase: Phase::Failed,
+        ..read("/w/from", 2)
+    };
+
+    let mut store = fold(&[
+        written(WriteKind::Moved, &["/w/from", "/w/to"], 1),
+        failed_read,
+    ]);
+
+    let moved = (Badge::Deleted, Some("/w/to".into()));
+    assert_eq!(went_to(&store, "/w/from"), moved);
+    assert_eq!(went_to(&store, "/w/to"), (Badge::Created, None));
+
+    store.apply(&written(WriteKind::Deleted, &["/w/from"], 3));
+    assert_eq!(went_to(&store, "/w/from"), (Badge::Deleted, None));
+}
+
+#[test]
+fn a_file_written_where_its_call_moved_one_away_has_not_moved() {
+    let patched = |write_kind, list| Activity {
+        call_id: "patch".into(),
+        ..written(write_kind, list, 1)
+    };
+    let store = fold(&[
+        patched(WriteKind::Moved, &["/w/a", "/w/b"]),
+        patched(WriteKind::Created, &["/w/a"]),
+    ]);
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert_eq!(
+        (touch.badge, touch.moved_to.as_deref()),
+        (Some(Badge::Created), None)
     );
 }
 

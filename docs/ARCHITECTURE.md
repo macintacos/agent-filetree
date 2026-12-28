@@ -338,24 +338,24 @@ The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel, a frame tick that runs only while something
-animates, and a faster one that runs only while the tree or a page glides. Wheel turns
-that have already arrived share one frame. While Rex says the pane is off screen
-(`App::is_shown`), events still update `App` and reach the workers, but the loop draws
-nothing and arms no tick or timed wake. The terminal holds its picture while a frame is
-drawn, because a new size wipes the screen before the frame is laid out. SIGTERM, SIGHUP
-and the `--parent-pid` watch quit through that channel. Terminal input comes from a thread
-of its own (`event_loop::spawn_input`), because crossterm's read spins once the terminal
-hangs up and would starve that channel. crossterm reads a colour reply as key presses, so
-that thread also passes every event through `terminal_colours::ReplyFilter`, which takes
-those keys out of the input and gives the colours they carry, sent on as
-`AppEvent::TerminalColours` (see Terminal colours below). `opencode::follow_session`,
-following `--service-file` or the default service file, reports what it hears through it
-as `AppEvent::Followed`, wrapping a `follow::Followed` from `src/follow.rs`, connection
-changes included. A new event source adds an `AppEvent` variant, spawns its producer into
-the loop's `JoinSet` holding a `Sender` clone, and maps the variant in `flow_for_event`; a
-producer that fails ends the loop with an error. The input thread is the exception: it
-can't be joined, so it sends to the channel directly. The log goes to
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+animates, and a faster one that runs only while the tree or a page glides or a changed
+file's row moves. Wheel turns that have already arrived share one frame. While Rex says
+the pane is off screen (`App::is_shown`), events still update `App` and reach the workers,
+but the loop draws nothing and arms no tick or timed wake. The terminal holds its picture
+while a frame is drawn, because a new size wipes the screen before the frame is laid out.
+SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal input
+comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read spins
+once the terminal hangs up and would starve that channel. crossterm reads a colour reply
+as key presses, so that thread also passes every event through
+`terminal_colours::ReplyFilter`, which takes those keys out of the input and gives the
+colours they carry, sent on as `AppEvent::TerminalColours` (see Terminal colours below).
+`opencode::follow_session`, following `--service-file` or the default service file,
+reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Followed`
+from `src/follow.rs`, connection changes included. A new event source adds an `AppEvent`
+variant, spawns its producer into the loop's `JoinSet` holding a `Sender` clone, and maps
+the variant in `flow_for_event`; a producer that fails ends the loop with an error. The
+input thread is the exception: it can't be joined, so it sends to the channel directly.
+The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 `Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
 described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
@@ -494,9 +494,13 @@ below it. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, whi
 ghost row, a file node outside its folder's children, for each file the shown family
 deleted that its shown folder no longer lists, unless `[activity] kinds` hides its badge;
 the ghost keeps the file's badge through the agent's commit and push. Ghost rows trail
-their folder's listed rows, by name; the tree view strikes their names through. Focus
-switches and folded Activity refresh the rows, so badges and ghosts swap with the shown
-family and come back with it until the store evicts the family.
+their folder's listed rows, by name; the tree view strikes their names through. A moved
+file's old row is a ghost too. `FileBadge::moved_to` says where it went, and the tree view
+draws the row dim and without a badge when that is under the root, and as a deleted file's
+when not. The store sets it as it folds the badges, and clears it when a later call badges
+the old path. `Touch::moved_to` says the same of one call, for the light and the flight.
+Focus switches and folded Activity refresh the rows, so badges and ghosts swap with the
+shown family and come back with it until the store evicts the family.
 
 `src/app/hands.rs` holds whose the tree's cursor is, the agent's or the user's.
 `app::dispatch` gives it to the user on every action but `KEEP_HOLDER`'s, as do a click on
@@ -567,22 +571,26 @@ screen when both fit. `advance` then closes the folders activity opened once
 `Touch::ended_at`; a user fold change claims a folder for the user, and so does the user's
 cursor in it, while the agent's cursor only puts the close off until it leaves. The frame
 tick runs only while `App::is_animating(drawn_at)` finds a touch under the root, other
-than on the root itself, that shimmers (`app::shimmer_of`, which the tree view shares), or
-a menu or a new root's tree still opening in the frame on screen, so the frame that clears
-them is always drawn. One sleep wakes the loop at `App::next_wake(now)`, the soonest of
-the next auto-collapse, the next second a row counts for a running call while the shimmer
-is off, a due move to the agent's directory, a file waiting for the cursor and the end of
-a tap's wait for a second. A glide has a faster tick of its own, which runs only while
-`App::is_gliding()`, so nothing runs while nothing is lit, opening, gliding or waiting.
+than on the root itself, that shimmers (`Cascades::shimmer`, which the tree view shares),
+a file in flight or line counts running up, or a menu or a new root's tree still opening
+in the frame on screen, so the frame that clears them is always drawn. One sleep wakes the
+loop at `App::next_wake(now)`, the soonest of the next auto-collapse, the next second a
+row counts for a running call while the shimmer is off, a due move to the agent's
+directory, a file waiting for the cursor and the end of a tap's wait for a second. A
+faster tick runs in its place only while `App::is_gliding()` or
+`App::is_stroking(drawn_at)`, so nothing runs while nothing is lit, moving, opening,
+gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
 `Shades::light` mixes the light's colours so that the terminal's own text keeps 4.5:1 on
-the brightest ground. `src/ui/tree_view/light.rs` lays it over a drawn row, last of all,
-so nothing else in the row knows of it. It draws every light on the row, the newest call's
-on top, from `App::shown_touches()`, which leaves out the calls `[activity] kinds` hides.
-It skips a denied call's light. Where `Shades` knows no colours, which `NO_COLOR` also
-causes, the same lights draw as bold and an underline.
+the brightest ground. Its `Motion` says what the light does on the row: cross it, write or
+strike its name, land on it whole after a flight, or press on it.
+`src/ui/tree_view/light.rs` lays it over a drawn row, last of all, so nothing else in the
+row knows of it. It draws every light on the row, the newest call's on top, from
+`App::shown_touches()`, which leaves out the calls `[activity] kinds` hides. It skips a
+denied call's light. Where `Shades` knows no colours, which `NO_COLOR` also causes, the
+same lights draw as bold and an underline.
 
 `src/app/cascade.rs` runs a commit's light down the tree. The first `advance` that finds a
 commit's touches lit gives each row on screen that they light a delay, in row order and by
@@ -590,7 +598,25 @@ commit's touches lit gives each row on screen that they light a delay, in row or
 view starts a row's shimmer once its delay has passed. A row that scrolls in later has no
 delay, so it joins the pass under way. A push names no files, so it lights none. A new
 file's light waits in the same table: `Cascades` notes each row that a call waits for, and
-the first `advance` that finds the row starts its light there.
+the first `advance` that finds the row starts its light there, with `Motion::Write`. A
+call and its row can arrive in one batch, so `App::await_rows` notes the rows as soon as
+the store has the call, before any rescan. A deleted file's row starts its
+`Motion::Strike` once the row is a ghost. Rows that start in one frame take turns by
+`theme::stroke_step`.
+
+`src/app/flight.rs` finds the one file that moved in a frame, and `src/theme/flight.rs`
+holds how far it has gone. `src/ui/tree_view/flight.rs` draws it over the finished rows.
+Its new row waits with `Motion::Land`. When several files moved, or the new row is off
+screen, `App::flight_among` gives none and the new rows are written in.
+
+`src/app/tally.rs` runs up line counts. `App::note_recounted` keeps what each path counted
+before git's newest read. `RepoView::counted_root` is the root its counts are for, so a
+new root's first read is not taken for a change. `App::note_tallies` starts a `Tally` on
+each row on screen whose file a followed call edited or created, and on a closed folder
+above one, while the Git column shows. It runs after `note_cascades` in `advance`, because
+a new row's count waits for its name. It also has the light of an edit press on the name,
+as hard as `shimmer::weight` says. While any of these plays, `App::is_stroking` keeps the
+glide's faster tick running.
 
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
 call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
@@ -1235,7 +1261,7 @@ The tests count what is done instead of timing it, so a busy machine doesn't fai
 | it starts | list the folders it shows and read `git` once, and once more on Linux when the whole work tree is watched, and read no file for its size or lines until `I` shows them | `scans_are_queued_only_while_a_column_they_fill_shows`, `a_read_asks_git_for_the_lines_of_the_changed_files_alone` |
 | nothing happens | wake about 4 times a second, half of that inside `notify`, draw nothing, and run `git` every 30 s with the focus and every 5 minutes without | `a_quiet_hour_polls_less_and_less`, `a_quiet_hour_wakes_the_pane_a_few_times_a_minute` |
 | other programs change files | spend a fifth of the time in `git`, or a twentieth without the focus | `a_long_burst_leaves_reading_its_share_of_the_time` |
-| a row glows | draw 30 frames a second that look only at the rows on screen, and none while the row is off screen | `a_frame_over_20000_rows_looks_only_at_the_rows_it_shows`, `a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view` |
+| a row glows | draw 30 frames a second, or 60 while a changed file's row moves, that look only at the rows on screen, and none while the row is off screen | `a_frame_over_20000_rows_looks_only_at_the_rows_it_shows`, `a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view` |
 | the user types a search | look at no row for a letter, and compare a batch of matches with one other | `a_letter_typed_over_20000_rows_looks_at_none_of_them`, `a_batch_is_compared_with_the_match_shown_and_the_last_with_every_one` |
 | a session grows | keep 500 feed lines and one entry for each file touched, and read the session file 1 MiB at a time | `a_read_holds_the_lock_for_one_piece_of_a_long_file` |
 
@@ -1542,11 +1568,12 @@ without `--pane`, follows OpenCode only.
 
 `src/tool_paths.rs`, in the library, finds which existing files and folders a call names,
 for both agents. Each agent's mapper stays free of I/O and returns `Unresolved` records:
-an Activity, the paths the call itself names (`named`), and the text that may name more
-(`found`). `resolve` looks both up through a `World`, which passes in the disk, the clock
-and the project's folders, so tests replace all three. `resolve_on_disk` is the real one.
-The Claude Code hook calls it before it writes the session file. The OpenCode follower
-calls it in `spawn_blocking`, for live events and for the Backfill.
+an Activity, the paths the call itself names (`named`), and what only a lookup turns into
+paths (`found`): text that may name more, or a move whose destination the disk decides.
+`resolve` looks both up through a `World`, which passes in the disk, the clock and the
+project's folders, so tests replace all three. `resolve_on_disk` is the real one. The
+Claude Code hook calls it before it writes the session file. The OpenCode follower calls
+it in `spawn_blocking`, for live events and for the Backfill.
 
 `src/shell/line.rs` parses a command line with the `brush-parser` crate and turns it into
 the steps a shell takes: each simple command, a nested list for each part that changes
@@ -1575,8 +1602,13 @@ among the writes and git actions the exit status proves. So a file edited and th
 committed by one command ends as committed, and one edited after the commit ends as
 edited. An edit never comes first, because the feed takes a call's kind from its first
 record when it never saw the call start. A record of this kind is dropped when none of its
-paths exists. A read or an edit lights only files, a search lights folders too, and any
-other program lights only files.
+paths exists. An `mv` or `git mv` is one `Effect::Move` for each file it moves, because
+the line doesn't say where each one landed. One with an option the parser doesn't know,
+such as `-t`, or an operand it can't resolve has no effect. `shell_success` gives each a
+record of its own with `Found::Move`, which `resolve` turns into the file's old and new
+paths when the old one is gone and the new one is a file, and drops otherwise. A read or
+an edit lights only files, a search lights folders too, and any other program lights only
+files.
 
 `unknown_tool` reads every string in a tool's input and, once it succeeded, its output,
 including JSON held in a string. A string whose key contains `path`, `file`, `dir`,
@@ -1591,12 +1623,13 @@ Two limits bound the found paths. `RECOGNITION_LIMIT`, 250 ms, covers one batch:
 payload, a stream batch or a Backfill. `resolve` starts with the newest record, so in a
 long Backfill the oldest calls lose out. `FOUND_LIMIT`, 200, covers one record. A record
 past either keeps none of its found paths. Named paths are looked up whatever the limits
-say. A found path outside the project is dropped by its text, before any lookup. The
-project is the worktree holding the session's home, plus the one holding the folder the
-call ran in when both belong to one repository. Home is the session's directory on
-OpenCode, and `$CLAUDE_PROJECT_DIR`, else the payload's `cwd`, on Claude Code. Outside git
-the project is home itself. `capped` applies the same 200 to the agents' own search tools,
-and names the searched folder instead.
+say. A path found in text outside the project is dropped by its text, before any lookup. A
+move is looked up wherever it is while the batch has time left, because the command named
+both its paths. The project is the worktree holding the session's home, plus the one
+holding the folder the call ran in when both belong to one repository. Home is the
+session's directory on OpenCode, and `$CLAUDE_PROJECT_DIR`, else the payload's `cwd`, on
+Claude Code. Outside git the project is home itself. `capped` applies the same 200 to the
+agents' own search tools, and names the searched folder instead.
 
 In the store, `Touch::reveals` says whether the call read, changed or committed the file,
 even if it failed. Only such a touch opens a closed folder or takes the agent's cursor.

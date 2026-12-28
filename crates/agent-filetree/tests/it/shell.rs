@@ -30,6 +30,13 @@ fn write(kind: Option<WriteKind>, paths: &[&str]) -> Effect {
     }
 }
 
+fn unsettled_move(from: &str, to: &str) -> Effect {
+    Effect::Move {
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
 fn sub(text: &str, runs_git: bool, effects: Vec<Effect>) -> SubCommand {
     SubCommand {
         text: text.to_owned(),
@@ -190,7 +197,7 @@ fn git_rows() -> Vec<Row> {
 }
 
 fn write_rows() -> Vec<Row> {
-    use WriteKind::{Created, Deleted, Moved};
+    use WriteKind::{Created, Deleted};
     vec![
         (
             "rm -rf build a.txt",
@@ -250,26 +257,6 @@ fn write_rows() -> Vec<Row> {
                 vec![write(None, &["/w/notes.md"])],
             )],
         ),
-        ("mv a.txt docs/", vec![plain("mv a.txt docs/")]),
-        (
-            "mv -T a b",
-            vec![sub(
-                "mv -T a b",
-                false,
-                vec![write(Some(Moved), &["/w/a", "/w/b"])],
-            )],
-        ),
-        (
-            "mv a b dir",
-            vec![sub(
-                "mv a b dir",
-                false,
-                vec![
-                    write(Some(Moved), &["/w/a", "/w/dir/a"]),
-                    write(Some(Moved), &["/w/b", "/w/dir/b"]),
-                ],
-            )],
-        ),
         (
             "cp a.txt b/",
             vec![sub(
@@ -280,6 +267,57 @@ fn write_rows() -> Vec<Row> {
         ),
         ("cp -r src dst/", vec![plain("cp -r src dst/")]),
         ("cp -a x y z", vec![plain("cp -a x y z")]),
+    ]
+}
+
+fn move_rows() -> Vec<Row> {
+    vec![
+        (
+            "mv a.txt docs/",
+            vec![sub(
+                "mv a.txt docs/",
+                false,
+                vec![unsettled_move("/w/a.txt", "/w/docs")],
+            )],
+        ),
+        (
+            "git -C sub mv -f a b",
+            vec![sub(
+                "git -C sub mv -f a b",
+                true,
+                vec![unsettled_move("/w/sub/a", "/w/sub/b")],
+            )],
+        ),
+        (
+            "git mv a b dir",
+            vec![sub(
+                "git mv a b dir",
+                true,
+                vec![
+                    unsettled_move("/w/a", "/w/dir"),
+                    unsettled_move("/w/b", "/w/dir"),
+                ],
+            )],
+        ),
+        (
+            "mv -T a b",
+            vec![sub(
+                "mv -T a b",
+                false,
+                vec![unsettled_move("/w/a", "/w/b")],
+            )],
+        ),
+        (
+            "mv a b dir",
+            vec![sub(
+                "mv a b dir",
+                false,
+                vec![
+                    unsettled_move("/w/a", "/w/dir"),
+                    unsettled_move("/w/b", "/w/dir"),
+                ],
+            )],
+        ),
     ]
 }
 
@@ -362,6 +400,7 @@ fn splits_and_classifies_each_form() {
         split_rows(),
         git_rows(),
         write_rows(),
+        move_rows(),
         redirect_rows(),
         directory_rows(),
     ];
@@ -447,7 +486,8 @@ fn claims_only_what_it_can_follow() {
             None,
             vec![write(Some(WriteKind::Deleted), &["/abs/a"])],
         ),
-        ("mv a.txt b.txt", None, vec![]),
+        ("mv $FILE b.txt", None, vec![]),
+        ("git mv -n a.txt b.txt", None, vec![]),
         ("cp -r src dst", None, vec![]),
         ("mkdir -m 755 x", None, vec![]),
         ("touch -d now x", None, vec![]),
@@ -477,7 +517,6 @@ fn claims_only_what_it_can_follow() {
         ("eval x; git commit -m y", None, commit_none()),
         ("builtin cd x; git commit -m y", None, commit_none()),
         ("command cd x; git commit -m y", None, commit_none()),
-        ("mv d n/", None, vec![]),
         ("a || cd x; rm b", None, vec![]),
         ("if a; then cd x; fi; rm b", None, vec![]),
         ("case a in a) cd x;; esac; rm b", None, vec![]),
@@ -761,6 +800,7 @@ fn other_program_rows() -> Vec<NamesRow> {
         ("mkdir a", vec![None]),
         ("touch a", vec![None]),
         ("mv a b", vec![None]),
+        ("git mv a b", vec![None]),
         ("cp a b", vec![None]),
         ("cd a", vec![None]),
         ("pushd a", vec![None]),
@@ -1048,6 +1088,7 @@ fn check_invariants(command: &str) {
         rest = &rest[at + line.len()..];
         let effect_paths = sub.effects.into_iter().flat_map(|effect| match effect {
             Effect::Write { paths, .. } => paths,
+            Effect::Move { from, to } => vec![from, to],
             Effect::Git { dir, .. } => dir.into_iter().collect(),
         });
         let named_paths = sub.names.into_iter().flat_map(|names| names.paths);

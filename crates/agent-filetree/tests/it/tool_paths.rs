@@ -1,11 +1,12 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::claude::hook::{Payload, Place, activities};
 use agent_filetree::tool_paths::resolve_on_disk;
+use agent_filetree_core::WriteKind;
 use serde_json::json;
 
-use crate::support::git;
+use crate::support::{git, isolated_command};
 
 #[test]
 fn a_folder_in_another_worktree_counts_as_the_project_and_an_unrelated_one_does_not() {
@@ -62,4 +63,95 @@ fn a_folder_in_another_worktree_counts_as_the_project_and_an_unrelated_one_does_
         ]
     );
     assert_eq!(lit_from(&unrelated), [main.join("c.rs")]);
+}
+
+/// The source and destination of each move an ended `command` is known to have made, run in a
+/// repository that holds `a.rs`, `c.rs` and `docs/guide.md`.
+fn moves_of(command: &str) -> Vec<[PathBuf; 2]> {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = fs::canonicalize(temp.path()).unwrap();
+    fs::create_dir(dir.join("docs")).unwrap();
+    for file in ["a.rs", "c.rs", "docs/guide.md"] {
+        fs::write(dir.join(file), "").unwrap();
+    }
+    assert!(git(&dir, &["init", "-q"]).status.success());
+    assert!(git(&dir, &["add", "."]).status.success());
+    isolated_command("sh", &dir)
+        .args(["-c", command])
+        .status()
+        .unwrap();
+
+    let payload: Payload = serde_json::from_value(json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "s1",
+        "cwd": dir,
+        "tool_name": "Bash",
+        "tool_use_id": "t1",
+        "tool_input": { "command": command },
+        "tool_response": { "stdout": "" },
+    }))
+    .unwrap();
+    let place = Place {
+        home: &dir,
+        started_in: &dir,
+    };
+
+    resolve_on_disk(activities(&payload, &place, 1))
+        .into_iter()
+        .filter(|activity| activity.write_kind == Some(WriteKind::Moved))
+        .map(|activity| {
+            let paths = activity.paths.iter();
+            let relative = paths.map(|path| path.strip_prefix(&dir).unwrap().to_path_buf());
+            relative.collect::<Vec<_>>().try_into().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_move_lands_where_the_disk_says_it_did() {
+    let both = [["a.rs", "docs/a.rs"], ["c.rs", "docs/c.rs"]];
+    let rows: [(&str, &[[&str; 2]]); 8] = [
+        ("mv a.rs b.rs", &[["a.rs", "b.rs"]]),
+        ("mv a.rs c.rs", &[["a.rs", "c.rs"]]),
+        ("mv a.rs docs", &[["a.rs", "docs/a.rs"]]),
+        ("mv a.rs docs/", &[["a.rs", "docs/a.rs"]]),
+        ("mv a.rs docs/b.rs", &[["a.rs", "docs/b.rs"]]),
+        ("git mv a.rs docs", &[["a.rs", "docs/a.rs"]]),
+        ("mv a.rs c.rs docs", &both),
+        ("git mv a.rs c.rs docs", &both),
+    ];
+    assert_moves(&rows);
+}
+
+#[test]
+fn a_move_the_disk_cannot_settle_is_not_claimed() {
+    let rows: [(&str, &[[&str; 2]]); 6] = [
+        ("mv -n a.rs c.rs", &[]),
+        ("mv a.rs b.rs; mv b.rs elsewhere.rs; touch a.rs", &[]),
+        ("mv docs pages", &[]),
+        (
+            "touch docs/a.rs && git mv -k a.rs c.rs docs",
+            &[["c.rs", "docs/c.rs"]],
+        ),
+        (
+            "git mv a.rs c.rs docs && echo stub > a.rs",
+            &[["c.rs", "docs/c.rs"]],
+        ),
+        (
+            "mkdir elsewhere && mv docs a.rs elsewhere",
+            &[["a.rs", "elsewhere/a.rs"]],
+        ),
+    ];
+    assert_moves(&rows);
+}
+
+#[track_caller]
+fn assert_moves(rows: &[(&str, &[[&str; 2]])]) {
+    for (command, expected) in rows {
+        let expected: Vec<[PathBuf; 2]> = expected
+            .iter()
+            .map(|pair| pair.map(PathBuf::from))
+            .collect();
+        assert_eq!(moves_of(command), expected, "{command}");
+    }
 }

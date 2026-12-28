@@ -22,6 +22,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
         }
         Followed::Activity(batch) => {
             app.fold_activity(&batch, fs);
+            app.await_rows(&batch);
             tracing::debug!(calls = batch.len(), "folded activity into the store");
 
             if batch.iter().any(changes_git) {

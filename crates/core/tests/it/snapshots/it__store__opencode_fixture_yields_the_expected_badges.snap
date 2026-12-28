@@ -10,6 +10,7 @@ expression: "badges_by_family(&store, &roots)"
             changed_at: Some(
                 1796585503857,
             ),
+            moved_to: None,
         },
     },
     "ses_db3297924ffeWC96RoA7FhAJf5": {
@@ -19,11 +20,13 @@ expression: "badges_by_family(&store, &roots)"
             changed_at: Some(
                 1796585470189,
             ),
+            moved_to: None,
         },
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Read,
             at: 1796585461647,
             changed_at: None,
+            moved_to: None,
         },
     },
     "ses_db329bd8fffe8knbXSeMYkX3rj": {},
@@ -32,6 +35,7 @@ expression: "badges_by_family(&store, &roots)"
             badge: Read,
             at: 1796585415119,
             changed_at: None,
+            moved_to: None,
         },
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Edited,
@@ -39,6 +43,7 @@ expression: "badges_by_family(&store, &roots)"
             changed_at: Some(
                 1796585424613,
             ),
+            moved_to: None,
         },
     },
 }

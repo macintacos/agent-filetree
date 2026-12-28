@@ -1,5 +1,6 @@
 //! Every colour, style, glyph and animation timing a view draws comes from here.
 
+pub mod flight;
 pub mod shimmer;
 pub use shimmer::Light;
 
@@ -769,8 +770,8 @@ impl Ground {
 pub enum Ink {
     /// Facts, labels and notices, such as a count, an age or a branch.
     Quiet,
-    /// What recedes: the row of what git ignores, the name and facts of a file deleted in an earlier
-    /// turn, a key that can't run and an option that is off.
+    /// What recedes: the row of what git ignores, the old row of a file that moved, the name and
+    /// facts of a file deleted in an earlier turn, a key that can't run and an option that is off.
     Dim,
     /// Shapes that carry no text, such as a page's frame or a toggle that is off.
     Faint,
@@ -1145,9 +1146,27 @@ pub const CASCADE_SPREAD: Duration = Duration::from_millis(1_200);
 /// them all.
 #[must_use]
 pub fn cascade_step(rows: usize) -> Duration {
+    step_down(rows, CASCADE_STEP, CASCADE_SPREAD)
+}
+
+/// `step`, or less where `rows` rows that far apart would take longer than `spread`.
+fn step_down(rows: usize, step: Duration, spread: Duration) -> Duration {
     let gaps = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
 
-    CASCADE_STEP.min(CASCADE_SPREAD / gaps.max(1))
+    step.min(spread / gaps.max(1))
+}
+
+/// How long after the row above it a row starts to be written or struck, at most.
+const STROKE_STEP: Duration = Duration::from_millis(60);
+
+/// How long after the first row written or struck in one frame the last starts, at most.
+const STROKE_SPREAD: Duration = Duration::from_millis(600);
+
+/// How long after the row above it each of `rows` rows starts to be written or struck when they
+/// change in one frame.
+#[must_use]
+pub fn stroke_step(rows: usize) -> Duration {
+    step_down(rows, STROKE_STEP, STROKE_SPREAD)
 }
 
 /// The colour a call shimmers in: its badge's colour, and [`WORKING`] for a call that leaves

@@ -24,9 +24,11 @@ impl App {
     fn arrival_age(&self, now: SystemTime) -> Option<Duration> {
         let age = self.arrival.as_ref()?.age(now, TREE_ARRIVES)?;
 
-        let can_fade =
-            self.is_shimmer_on() && self.shades().colour(Ground::Plain, Ground::Plain).is_some();
+        self.can_fade().then_some(age)
+    }
 
-        can_fade.then_some(age)
+    /// Whether motion is on and the terminal's colours are known, so one can turn into another.
+    pub(super) fn can_fade(&self) -> bool {
+        self.is_shimmer_on() && self.shades().colour(Ground::Plain, Ground::Plain).is_some()
     }
 }

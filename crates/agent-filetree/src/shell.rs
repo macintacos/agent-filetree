@@ -28,6 +28,13 @@ pub struct SubCommand {
     pub names: Option<Names>,
 }
 
+impl SubCommand {
+    /// Whether its line ending as `finish` says proves it ran and succeeded.
+    pub(crate) fn is_proven_by(&self, finish: &Finish) -> bool {
+        finish.exited_cleanly && self.proven_by_exit
+    }
+}
+
 /// The files and folders a sub-command names, and what it does to them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Names {
@@ -69,11 +76,13 @@ pub enum Effect {
         action: GitAction,
         dir: Option<PathBuf>,
     },
-    /// One write: one path, or a `Moved` source then destination.
+    /// One write of one path.
     Write {
         paths: Vec<PathBuf>,
         kind: Option<WriteKind>,
     },
+    /// A move of `from`, to `to` or into it: only the disk says whether `to` is a folder.
+    Move { from: PathBuf, to: PathBuf },
 }
 
 /// Splits `command`, run in `workdir`, into sub-commands and what each is known to do.
@@ -128,8 +137,9 @@ pub struct Finish<'a> {
 
 /// The Activities a finished shell call is known to have produced, each built from `base`, its
 /// plain Activity at its workdir: one per write or git action of `subs`, in order, with the index
-/// of its sub-command. A commit counts when it printed its SHA; anything else only when the call
-/// exited `0` and that exit proves its sub-command ran.
+/// of its sub-command. An [`Effect::Move`] is left out, because the finish alone can't place it. A
+/// commit counts when it printed its SHA; anything else only when its sub-command
+/// [is proven](SubCommand::is_proven_by).
 pub(crate) fn proven_activities(
     base: &Activity,
     subs: &[SubCommand],
@@ -139,7 +149,7 @@ pub(crate) fn proven_activities(
         .iter()
         .enumerate()
         .flat_map(|(sub_index, sub)| {
-            let proven = finish.exited_cleanly && sub.proven_by_exit;
+            let proven = sub.is_proven_by(finish);
             sub.effects
                 .iter()
                 .map(move |effect| (sub_index, effect, proven))
@@ -201,6 +211,7 @@ pub(crate) fn proven_activities(
                     paths: paths.clone(),
                     ..base.clone()
                 }),
+                Effect::Move { .. } => None,
             };
 
             activity.map(|activity| (sub_index, activity))
@@ -436,31 +447,35 @@ fn writes(program: &str, args: &[Word], dir: Option<&Path>) -> Vec<Effect> {
             Some(WriteKind::Created),
         ),
         "touch" => each(|_| false, None),
-        // A trailing `/` proves nothing for `mv`: a directory source renames onto a missing
-        // destination.
-        "mv" => transfers(args, dir, "finuv", |_, operands| operands.len() >= 3)
+        "mv" => moves(args, dir, "finuv"),
+        "git" => git_call(args, dir)
+            .filter(|git| git.subcommand == "mv")
+            .map_or_default(|git| moves(git.args, git.dir.as_deref(), "fkv")),
+        "cp" => copies(args, dir)
             .into_iter()
-            .map(|(src, dst)| Effect::Write {
-                paths: vec![src, dst],
-                kind: Some(WriteKind::Moved),
+            .map(|path| Effect::Write {
+                paths: vec![path],
+                kind: None,
             })
             .collect(),
-        // A recursive copy onto a missing destination creates it, and BSD `cp` copies a `src/`
-        // source's contents; only a plain file copy proves the destination is a directory.
-        "cp" => transfers(args, dir, "finuvrRpaLP", |flags, operands| {
-            let recursive = flags.iter().any(|flag| flag.contains(['r', 'R', 'a']));
-            !recursive
-                && (operands.len() >= 3
-                    || operands.last().is_some_and(|last| last.text.ends_with('/')))
-        })
-        .into_iter()
-        .map(|(_, dst)| Effect::Write {
-            paths: vec![dst],
-            kind: None,
-        })
-        .collect(),
         _ => Vec::new(),
     }
+}
+
+/// What an `mv` with option letters `cluster` moves.
+fn moves(args: &[Word], dir: Option<&Path>, cluster: &str) -> Vec<Effect> {
+    let paths = operands(args, dir, cluster).map_or_default(|operands| operands.paths);
+    let Some((to, sources)) = paths.split_last() else {
+        return Vec::new();
+    };
+
+    sources
+        .iter()
+        .map(|from| Effect::Move {
+            from: from.clone(),
+            to: to.clone(),
+        })
+        .collect()
 }
 
 /// `args` split into options and operands at the first `--`, or `None` when an option fails
@@ -480,38 +495,58 @@ fn options(args: &[Word], accept: impl Fn(&str) -> bool) -> Option<(Vec<&str>, V
     Some((flags, operands))
 }
 
-/// The `(source, destination)` of each file an `mv` or `cp` with option letters `cluster`
-/// lands, when every destination is certain. `into_dir` says whether the flags and operands
-/// prove the last operand is an existing directory.
-fn transfers(
-    args: &[Word],
-    dir: Option<&Path>,
-    cluster: &str,
-    into_dir: fn(&[&str], &[&Word]) -> bool,
-) -> Vec<(PathBuf, PathBuf)> {
+/// What an `mv` or `cp` is given.
+struct Operands<'a> {
+    flags: Vec<&'a str>,
+    words: Vec<&'a Word>,
+    /// The path of each of `words`.
+    paths: Vec<PathBuf>,
+}
+
+/// `args` of an `mv` or `cp` with option letters `cluster`; `None` when it has another option or
+/// a path is unknown.
+fn operands<'a>(args: &'a [Word], dir: Option<&Path>, cluster: &str) -> Option<Operands<'a>> {
     let accept = |flag: &str| {
         flag == "-T"
             || flag
                 .strip_prefix('-')
                 .is_some_and(|letters| letters.chars().all(|c| cluster.contains(c)))
     };
-    let Some((flags, operands)) = options(args, accept) else {
-        return Vec::new();
-    };
-    let Some(paths) = operands
+    let (flags, words) = options(args, accept)?;
+    let paths = words
         .iter()
-        .map(|operand| resolve(dir, operand))
-        .collect::<Option<Vec<_>>>()
+        .map(|word| resolve(dir, word))
+        .collect::<Option<Vec<_>>>()?;
+
+    Some(Operands {
+        flags,
+        words,
+        paths,
+    })
+}
+
+/// Each file a `cp` writes, when every destination is certain.
+fn copies(args: &[Word], dir: Option<&Path>) -> Vec<PathBuf> {
+    let Some(Operands {
+        flags,
+        words,
+        paths,
+    }) = operands(args, dir, "finuvrRpaLP")
     else {
         return Vec::new();
     };
 
-    let into_dir = into_dir(&flags, &operands);
+    // A recursive copy onto a missing destination creates it, and BSD `cp` copies a `src/`
+    // source's contents; only a plain file copy proves the destination is a directory.
+    let recursive = flags.iter().any(|flag| flag.contains(['r', 'R', 'a']));
+    let into_dir = !recursive
+        && (words.len() >= 3 || words.last().is_some_and(|last| last.text.ends_with('/')));
+
     match paths.as_slice() {
-        [src, dst] if flags.contains(&"-T") => vec![(src.clone(), dst.clone())],
-        [sources @ .., dst] if into_dir && !sources.is_empty() && !flags.contains(&"-T") => sources
+        [_, dst] if flags.contains(&"-T") => vec![dst.clone()],
+        [sources @ .., dst] if into_dir && !flags.contains(&"-T") => sources
             .iter()
-            .map(|src| Some((src.clone(), dst.join(src.file_name()?))))
+            .map(|src| Some(dst.join(src.file_name()?)))
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default(),
         _ => Vec::new(),

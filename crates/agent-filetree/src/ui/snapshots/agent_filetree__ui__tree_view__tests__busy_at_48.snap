@@ -9,6 +9,7 @@ expression: screen(&drawn)
     E session.rs                           +4 -9|
     D token.rs                               -96|
   . main.rs                                +6 -1|
+  . guide.md                                    |
 + target                                       !|
 . .env                                         !|
 R AGENTS.md                                     |

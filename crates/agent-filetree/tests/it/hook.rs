@@ -175,6 +175,18 @@ fn an_edit_through_a_dotted_path_badges_its_row() {
 }
 
 #[test]
+fn a_write_says_whether_it_created_its_file() {
+    let input = json!({ "file_path": "new.rs", "content": "" });
+    let write_kind = |response: &str| {
+        let payload = post("Write", input.clone(), json!({ "type": response }));
+        map(payload)[0].write_kind
+    };
+
+    assert_eq!(write_kind("create"), Some(WriteKind::Created));
+    assert_eq!(write_kind("update"), None);
+}
+
+#[test]
 fn a_search_start_names_its_root() {
     for tool in ["Grep", "Glob"] {
         for (input, root) in [
@@ -251,7 +263,7 @@ fn maps_a_bash_commit_to_its_printed_sha() {
 fn a_bash_call_that_changes_files_gives_one_write_for_each() {
     let mapped = map(post(
         "Bash",
-        json!({ "command": "rm old.txt && mv -T a.txt docs/a.txt && echo x > out.txt" }),
+        json!({ "command": "rm old.txt && echo x > out.txt" }),
         json!({ "stdout": "", "interrupted": false }),
     ));
 
@@ -266,11 +278,6 @@ fn a_bash_call_that_changes_files_gives_one_write_for_each() {
                 Kind::Write,
                 Some(WriteKind::Deleted),
                 vec![PathBuf::from("/work/old.txt")]
-            ),
-            (
-                Kind::Write,
-                Some(WriteKind::Moved),
-                vec!["/work/a.txt".into(), "/work/docs/a.txt".into()]
             ),
             (Kind::Write, None, vec![PathBuf::from("/work/out.txt")]),
         ]

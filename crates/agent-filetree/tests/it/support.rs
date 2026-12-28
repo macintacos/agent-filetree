@@ -103,9 +103,10 @@ pub fn tools_project() -> tempfile::TempDir {
     project
 }
 
-/// Runs git in `dir` with no inherited `GIT_*` variables, no user config and a neutral identity.
-pub fn git(dir: &Path, args: &[&str]) -> Output {
-    let mut cmd = Command::new("git");
+/// A command for `program` in `dir` whose git has no inherited `GIT_*` variables, no user config
+/// and a neutral identity.
+pub fn isolated_command(program: &str, dir: &Path) -> Command {
+    let mut cmd = Command::new(program);
     // Git hooks export GIT_DIR and GIT_INDEX_FILE; hk's pre-push runs these tests inside one.
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -113,14 +114,20 @@ pub fn git(dir: &Path, args: &[&str]) -> Output {
         }
     }
 
-    cmd.args(args)
-        .current_dir(dir)
+    cmd.current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "fixture")
         .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    cmd
+}
+
+/// Runs git in `dir` through [`isolated_command`].
+pub fn git(dir: &Path, args: &[&str]) -> Output {
+    isolated_command("git", dir)
+        .args(args)
         // Git's default `auto` colour is off when TERM is unset or `dumb`, as on CI.
         .env("TERM", "xterm-256color")
         .output()
