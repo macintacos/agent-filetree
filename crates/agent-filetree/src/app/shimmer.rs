@@ -368,9 +368,8 @@ impl App {
         })
     }
 
-    /// Reveals each file read, changed or committed until `FOLLOW_FOR` after its call ends and not
-    /// yet revealed for that touch, keeping the cursor on its node. Other calls reveal none, by
-    /// [`Touch::reveals`].
+    /// Reveals each file whose touch [reveals it](Touch::reveals), until `FOLLOW_FOR` after the call
+    /// ends and unless already revealed for that touch, keeping the cursor on its node.
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
         let revealed = std::mem::take(&mut self.shimmer.revealed);
         let is_revealed = |(path, at): &(PathBuf, u64)| revealed.get(path) == Some(at);
@@ -1122,7 +1121,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_search_opens_no_folder_and_a_read_or_an_edit_does() {
+    fn a_call_of_any_kind_opens_the_folder_of_a_file_it_names() {
         let names_none = |kind| Activity {
             at: NOW_MS,
             ..test_fs::activity("call_1", kind, Phase::Started)
@@ -1136,28 +1135,26 @@ pub(super) mod tests {
             git_action: Some(GitAction::Commit),
             ..names_file(Kind::Git)
         };
-        for (case, records, opens) in [
-            ("a search", vec![names_file(Kind::Search)], false),
-            ("a read", vec![names_file(Kind::Read)], true),
-            ("an edit", vec![names_file(Kind::Write)], true),
-            ("an unknown tool", vec![names_file(Kind::Other)], false),
-            ("another program", in_shell(Kind::Shell), false),
-            ("a shell search", in_shell(Kind::Search), false),
-            ("a shell read", in_shell(Kind::Read), true),
-            ("a commit", vec![names_none(Kind::Git), commit], true),
+        for (case, records) in [
+            ("a search", vec![names_file(Kind::Search)]),
+            ("a read", vec![names_file(Kind::Read)]),
+            ("an edit", vec![names_file(Kind::Write)]),
+            ("an unknown tool", vec![names_file(Kind::Other)]),
+            ("another program", in_shell(Kind::Shell)),
+            ("a shell search", in_shell(Kind::Search)),
+            ("a shell read", in_shell(Kind::Read)),
+            ("a commit", vec![names_none(Kind::Git), commit]),
         ] {
             for phase in [Phase::Started, Phase::Succeeded, Phase::Failed] {
                 let mut app = app();
                 app.set_viewport(20);
-                let rows = app.rows().len();
                 for record in records.clone() {
                     touch(&mut app, Activity { phase, ..record });
                 }
 
                 app.advance(test_fs::now(), &test_fs::fixture_fs());
 
-                assert_eq!(docs_expanded(&app), opens, "{case} {phase:?}");
-                assert_eq!(app.rows().len() > rows, opens, "{case} {phase:?}");
+                assert!(row_of(&app, "docs/config.md").is_some(), "{case} {phase:?}");
                 assert!(app.is_animating(test_fs::now()), "{case} {phase:?}");
             }
         }

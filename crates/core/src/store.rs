@@ -23,6 +23,10 @@ pub const MARKS: usize = 64;
 /// The most session families the store keeps; it evicts the least recently used.
 pub const FAMILIES: usize = 20;
 
+/// The most files a record reveals when its call only finds or names them: a search can name
+/// hundreds that the agent never opens.
+pub const FOUND_REVEALED: usize = 10;
+
 /// How long a touch whose call never ended reads as running, so a lost end record never keeps
 /// a row busy.
 pub const RUN_CAP: Duration = Duration::from_millis(RUN_CAP_MS);
@@ -186,8 +190,9 @@ pub struct Touch {
     /// turn ends, or for a call that badges nothing, such as a search, a shell command that only
     /// runs the files it names, or a push, switch, checkout or PR call.
     pub badge: Option<Badge>,
-    /// Whether the call read, changed or committed the file, even if it failed, so a closed
-    /// folder opens to show it.
+    /// Whether a closed folder opens to show the row: the call read, changed or committed the file,
+    /// even if it failed, or the file changed on disk while the call ran, or it is among the first
+    /// [`FOUND_REVEALED`] the call found or named.
     pub reveals: bool,
     /// Where the call moved the file; `None` when it did anything else.
     pub moved_to: Option<PathBuf>,
@@ -549,6 +554,7 @@ impl Family {
         for (index, path) in activity.paths.iter().enumerate() {
             let badge = badge_on(activity, index);
             let moved_to = moved_to(activity, index);
+            let reveals = badge.is_some() || index < FOUND_REVEALED;
             let held = self
                 .touches
                 .get_mut(path)
@@ -558,7 +564,7 @@ impl Family {
             match held {
                 Some(touch) => {
                     touch.at = touch.at.min(activity.at);
-                    touch.reveals |= badge.is_some();
+                    touch.reveals |= reveals;
                     if activity.phase != Phase::Started && badge.is_some() {
                         touch.moved_to = moved_to.cloned();
                     }
@@ -575,7 +581,7 @@ impl Family {
                 None if replayed_start => {}
                 None => self.touches.entry(path.clone()).or_default().push(Touch {
                     badge,
-                    reveals: badge.is_some(),
+                    reveals,
                     moved_to: moved_to.cloned(),
                     ..Touch::started(activity.at, activity.call_id.clone())
                 }),
