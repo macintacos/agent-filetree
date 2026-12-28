@@ -2,7 +2,9 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
-## Unreleased
+## 0.1.0
+
+agent-filetree 0.1.0 shows what the agent did to a file in how its row moves, lights the files the agent works on through any tool, shell commands included, and works by thumb in Rex's iPhone app. It also removes guards, so if you used them, read the steps under Removed before you upgrade.
 
 ### Added
 
@@ -41,6 +43,8 @@ If you used guards, do these when you upgrade:
 ### Fixed
 
 - Shows a shell command in the feed as a shell reads it. A redirect written without a space, as in `echo hi>out.txt`, no longer shows, a `\` that continues a line is gone, and a narrow pane no longer cuts a `$(…)` in half. A commit's subject keeps its backslashes, as in `match \d+`, and a call's page shows a heredoc's closing tag.
+
+**Full Changelog**: https://github.com/macintacos/agent-filetree/compare/v0.0.2...v0.1.0
 
 ## 0.0.2
 
