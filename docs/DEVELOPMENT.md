@@ -393,7 +393,14 @@ fails first, because the script would skip that version.
       gh pr view <number> --json title,body
       ```
 
-   4. Write the section from what you read and the entries already there, as
+   4. Read what changed in the user docs, because a PR's body can leave out a change that
+      its docs name:
+
+      ```bash
+      git diff v<last version>..origin/main -- README.md docs/guide.md docs/reference.md docs/behaviour.md docs/config.md docs/install.md
+      ```
+
+   5. Write the section from what you read and the entries already there, as
       [`agents/references/changelog.md` § What a release's section holds](agents/references/changelog.md#what-a-releases-section-holds)
       says.
 
