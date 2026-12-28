@@ -38,6 +38,10 @@ If you used guards, do these when you upgrade:
 - If your config file sets `toggle_guard` under `[keymap]`, delete that line, because agent-filetree no longer starts with it there.
 - You can delete `~/.local/state/agent-filetree/guards/`, which held your guards.
 
+### Fixed
+
+- Shows a shell command in the feed as a shell reads it. A redirect written without a space, as in `echo hi>out.txt`, no longer shows, a `\` that continues a line is gone, and a narrow pane no longer cuts a `$(…)` in half. A commit's subject keeps its backslashes, as in `match \d+`.
+
 ## 0.0.2
 
 agent-filetree 0.0.2 fixes the Claude Code plugin's hooks, so you can keep them working when the `agent-filetree` on your `PATH` can't run.

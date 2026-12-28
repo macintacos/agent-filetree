@@ -2,6 +2,8 @@
 
 use std::ffi::OsStr;
 
+use agent_filetree::shell::{commit_message, written_words};
+
 use super::{cells, printable};
 
 /// What names a shell command: its program's file name and its arguments, without the variables
@@ -31,14 +33,8 @@ impl CommandName {
 
     /// `None` for a blank command.
     fn of(command: &str) -> Option<Self> {
-        let words = words(command);
-        let program = words
+        let mut name: Vec<String> = written_words(command)
             .iter()
-            .position(|word| !is_assignment(word))
-            .unwrap_or(0);
-        let mut name: Vec<String> = words[program..]
-            .iter()
-            .take_while(|word| !is_redirect(word))
             .map(|word| printable(OsStr::new(word.lines().next().unwrap_or_default())))
             .collect();
 
@@ -98,101 +94,11 @@ pub(super) fn commit_subject(commands: &[String]) -> Option<String> {
         })
     })?;
 
-    let message =
-        heredoc(commit).map_or_else(|| message_option(commit), |body| Some(body.into()))?;
-
-    message
+    commit_message(commit)?
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(|line| printable(OsStr::new(line)))
-}
-
-/// What follows the first heredoc's opening line in `command`.
-fn heredoc(command: &str) -> Option<&str> {
-    let (_, opening) = command.split_once("<<")?;
-    let (delimiter, body) = opening.split_once('\n')?;
-    let delimiter = delimiter.trim_start_matches('-');
-
-    delimiter
-        .starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '\'' | '"' | '_'))
-        .then_some(body)
-}
-
-/// The value of `command`'s first `-m`, which may end a cluster such as `-am`, or `--message`.
-fn message_option(command: &str) -> Option<String> {
-    let words = words(command);
-    let mut rest = words.iter();
-    while let Some(word) = rest.next() {
-        if let Some(message) = word.strip_prefix("--message=") {
-            return Some(unquoted(message));
-        }
-        let is_short = word.starts_with('-') && !word.starts_with("--") && word.ends_with('m');
-        if is_short || word == "--message" {
-            return rest.next().map(|message| unquoted(message));
-        }
-    }
-
-    None
-}
-
-/// `word` without its quotes and the backslashes that escape a character.
-fn unquoted(word: &str) -> String {
-    let mut text = String::new();
-    let mut quote = None;
-    let mut chars = word.chars();
-    while let Some(c) = chars.next() {
-        match quote {
-            Some(open) if c == open => quote = None,
-            None if matches!(c, '"' | '\'') => quote = Some(c),
-            Some('"') | None if c == '\\' => text.extend(chars.next()),
-            _ => text.push(c),
-        }
-    }
-
-    text
-}
-
-/// `command` split at the blanks outside its quotes, which stay.
-fn words(command: &str) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let mut quote = None;
-    let mut escaped = false;
-    for c in command.chars() {
-        let was_escaped = escaped;
-        escaped = c == '\\' && !was_escaped && quote != Some('\'');
-        match quote {
-            _ if was_escaped => {}
-            None if c.is_whitespace() => {
-                words.push(String::new());
-                continue;
-            }
-            None if matches!(c, '"' | '\'') => quote = Some(c),
-            Some(open) if c == open => quote = None,
-            _ => {}
-        }
-        if let Some(word) = words.last_mut() {
-            word.push(c);
-        }
-    }
-    words.retain(|word| !word.is_empty());
-
-    words
-}
-
-/// Whether `word` sets a variable for the program after it.
-fn is_assignment(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty()
-            && !name.starts_with(|c: char| c.is_ascii_digit())
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
-}
-
-/// Whether `word` starts a redirect, such as `>`, `2>&1` or `<<'EOF'`.
-fn is_redirect(word: &str) -> bool {
-    word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
-        .starts_with(['<', '>'])
 }
 
 #[cfg(test)]
@@ -216,6 +122,14 @@ mod tests {
             ("./target/debug/orbit --help", "orbit --help"),
             ("cargo test 2>&1", "cargo test"),
             ("sort < in.txt > out.txt", "sort"),
+            ("echo hi>out.txt", "echo hi"),
+            ("echo 2 > out.txt", "echo 2"),
+            ("cat > out.txt <<'EOF'\nbody\nEOF", "cat"),
+            ("[[ -f a && -f b ]]", "[[ -f a && -f b ]]"),
+            ("greet() { ls; }", "greet() { ls; }"),
+            ("greet() {\nls\n}", "greet() { ls }"),
+            ("cargo test \\\n  -p orbit", "cargo test -p orbit"),
+            ("echo \"never closed", "echo \"never closed"),
             ("head -n 5 notes.md", "head -n 5 notes.md"),
             ("git commit -m \"fix: a  b\"", "git commit -m \"fix: a  b\""),
             ("printf '\u{1b}[2J'", "printf '[2J'"),
@@ -262,6 +176,7 @@ mod tests {
                     "cargo",
                 ],
             ),
+            ("echo $(git log -1)", vec!["echo $(git log -1)", "echo"]),
             ("make", vec!["make"]),
         ] {
             let name = &CommandName::all(&[command.to_owned()])[0];
@@ -298,12 +213,14 @@ mod tests {
                 r#"git commit -m "say \"a b\" twice""#,
                 Some(r#"say "a b" twice"#),
             ),
+            (r#"git commit -m "match \d+""#, Some(r"match \d+")),
             (
                 "git commit -m \"$(cat <<'EOF'\nfeat: \"x\" && y\n\nbody\nEOF\n)\"",
                 Some(r#"feat: "x" && y"#),
             ),
             ("git commit -F - <<EOF\n\nfix: z\nEOF", Some("fix: z")),
             ("git commit -m \"a << b\"", Some("a << b")),
+            ("git commit -m \"fix: a <<b\nbody\"", Some("fix: a <<b")),
             ("git commit", None),
             ("git commit --amend --no-edit", None),
             ("git commit -F message.txt", None),

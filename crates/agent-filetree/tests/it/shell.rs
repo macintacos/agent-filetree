@@ -343,7 +343,7 @@ fn redirect_rows() -> Vec<Row> {
         ("> out.txt", vec![out("> out.txt")]),
         (
             "cat > out.txt <<'EOF'\n$x; rm y\nEOF",
-            vec![out("cat > out.txt <<'EOF'\n$x; rm y")],
+            vec![out("cat > out.txt <<'EOF'\n$x; rm y\nEOF")],
         ),
         (
             "{ a && b; } > out.txt",
@@ -416,7 +416,7 @@ fn starts_a_command_at_its_leading_redirect() {
         ("x&&<a cat", ["x", "<a cat"]),
         ("x|<<<a cat", ["x", "<<<a cat"]),
         ("x&&2>>a cat", ["x", "2>>a cat"]),
-        ("x&<<-E cat\na\nE", ["x", "<<-E cat\na"]),
+        ("x&<<-E cat\na\nE", ["x", "<<-E cat\na\nE"]),
     ];
     for (command, expected) in rows {
         assert_eq!(texts(&run(command)), expected, "{command}");
@@ -547,7 +547,7 @@ fn follows_the_parts_of_a_compound_command() {
         ),
         (
             "git commit -F - <<EOF && git push\n\nfix: z\nEOF",
-            Some(vec!["git commit -F - <<EOF\n\nfix: z", "git push"]),
+            Some(vec!["git commit -F - <<EOF\n\nfix: z\nEOF", "git push"]),
             vec![git(Commit, Some("/w")), git(Push, Some("/w"))],
         ),
         (

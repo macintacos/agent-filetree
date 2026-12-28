@@ -8,14 +8,18 @@ use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
 
 mod line;
 mod programs;
+mod written;
 
 use line::{Certainty, Form, Segment, Step, Word};
 use programs::Call;
+pub(crate) use written::is_assignment;
+pub use written::{commit_message, written_words};
 
 /// One sub-command of a command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubCommand {
-    /// The sub-command as the agent wrote it, trimmed, then the body of each heredoc it opens.
+    /// The sub-command as the agent wrote it, trimmed, then each heredoc it opens, down to its
+    /// closing tag.
     pub text: String,
     /// Whether its program is `git` or `gh`.
     pub runs_git: bool,

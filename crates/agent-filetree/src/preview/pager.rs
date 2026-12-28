@@ -14,6 +14,7 @@ use nix::unistd::Pid;
 
 use super::{cut_at_max, read_past_max};
 use crate::git_status::GitRunner;
+use crate::shell::is_assignment;
 
 /// How long the user's diff pager may draw a diff before the built-in diff shows instead.
 pub const PAGER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -70,14 +71,6 @@ fn program(command: &str) -> &str {
         .find(|word| *word != "exec" && !is_assignment(word))
         .unwrap_or_default();
     word.rsplit('/').next().unwrap_or(word)
-}
-
-/// Whether a shell word sets a variable, such as `LESS=R`.
-fn is_assignment(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| {
-        name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
-            && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
-    })
 }
 
 /// A shell command that draws a diff, and where and for how long it may run.
