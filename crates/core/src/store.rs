@@ -662,13 +662,42 @@ impl Family {
         }
     }
 
-    /// Folds a succeeded record into the badges. A record older than the newest mark, or one
-    /// that moves a mark already held, refolds every mark in time order; one already marked
-    /// last among its time's records changes nothing.
+    /// The files and folders that `call_id` started to delete.
+    // shortcut: scans every touch, index touches by call id if profiling shows it.
+    fn started_deletes(&self, call_id: &str) -> Vec<PathBuf> {
+        let is_started_delete = |touch: &Touch| {
+            // A file the call moved away has the badge too, but was not deleted.
+            touch.call_id == call_id
+                && touch.badge == Some(Badge::Deleted)
+                && touch.moved_to.is_none()
+        };
+
+        self.touches
+            .iter()
+            .filter(|(_, row)| row.iter().any(is_started_delete))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// Folds a succeeded record into the badges, one that [says its call's started deletes
+    /// happened](Activity::ends_started_deletes) with their paths. A record older than the newest
+    /// mark, or one that moves a mark already held, refolds every mark in time order; one already
+    /// marked last among its time's records changes nothing.
     fn mark(&mut self, activity: &Activity) {
         if activity.phase != Phase::Succeeded {
             return;
         }
+
+        let delete_with_paths;
+        let activity = if activity.ends_started_deletes() {
+            delete_with_paths = Activity {
+                paths: self.started_deletes(&activity.call_id),
+                ..activity.clone()
+            };
+            &delete_with_paths
+        } else {
+            activity
+        };
 
         match self.marks.place(activity) {
             Placed::Repeat => {}

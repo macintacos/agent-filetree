@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Access, Form, Names, Prints, Word, git_call, join_text, resolve};
+use super::{Access, Form, Names, Prints, Word, git_call, glob, join_text, resolve};
 
 /// One program as a sub-command runs it.
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +63,12 @@ fn named(program: &Program, call: &Call) -> Names {
             Access::Read | Access::Edit | Access::Run => resolve(call.dir, operand),
         })
         .collect();
+    let globs = parsed
+        .operands
+        .iter()
+        .filter(|_| program.access != Access::Search)
+        .filter_map(|operand| glob(call.dir, operand))
+        .collect();
     if parsed.operands.is_empty()
         && program
             .by_default
@@ -78,6 +84,7 @@ fn named(program: &Program, call: &Call) -> Names {
     Names {
         access: program.access,
         paths,
+        globs,
         prints: program.output.prints(call.dir),
         answers_with_exit_1: program.answers_with_exit_1,
     }
@@ -99,6 +106,8 @@ enum Args {
     /// Of a program the reader doesn't know: its own path and each `--option=value` count too.
     Any,
     Operands(&'static ValueOptions),
+    /// `cp`'s: every operand but the last, which is the destination unless an option gives it.
+    CopySources,
     /// The first operand is a pattern or a script, unless one of `given_by` gives it.
     AfterPattern {
         options: &'static ValueOptions,
@@ -159,7 +168,8 @@ impl Program {
     /// The program called `name`; `None` when its effects say it all, or it only changes folder.
     fn find(name: &str, args: &[Word]) -> Option<Self> {
         let program = match name {
-            "rm" | "mkdir" | "touch" | "mv" | "cp" | "cd" | "pushd" | "popd" => return None,
+            "rm" | "mkdir" | "touch" | "mv" | "cd" | "pushd" | "popd" => return None,
+            "cp" => Self::reads(Args::CopySources),
             "sed" if edits_in_place(args, &SED) => Self::edits(Args::SedInPlace),
             "perl" if edits_in_place(args, &PERL) => Self::edits(Args::AfterPattern {
                 options: &PERL,
@@ -446,6 +456,12 @@ const HEAD_AND_TAIL: ValueOptions = ValueOptions {
     ..UNLISTED
 };
 
+const CP: ValueOptions = ValueOptions {
+    short: "tS",
+    long: &["target-directory", "suffix"],
+    ..UNLISTED
+};
+
 const SORT: ValueOptions = ValueOptions {
     short: "ktoST",
     long: &[
@@ -581,6 +597,18 @@ impl Args {
         match self {
             Self::Any => Parsed::split(args, &UNLISTED),
             Self::Operands(options) => Parsed::split(args, options),
+            Self::CopySources => {
+                let mut parsed = Parsed::split(args, &CP);
+                if !parsed
+                    .options
+                    .iter()
+                    .any(|option| matches!(*option, "t" | "target-directory"))
+                {
+                    parsed.operands.pop();
+                }
+
+                parsed
+            }
             Self::AfterPattern { options, given_by } => {
                 Parsed::split(args, options).without_pattern(given_by)
             }

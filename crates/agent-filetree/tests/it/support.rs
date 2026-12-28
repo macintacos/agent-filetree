@@ -237,6 +237,7 @@ pub fn on_empty_disk(records: Vec<Unresolved>) -> Vec<Activity> {
         records,
         &World {
             entry: &|_| None,
+            names: &|_| Vec::new(),
             clock: &Instant::now,
             projects: &|home, _| vec![home.to_path_buf()],
         },
@@ -259,6 +260,7 @@ pub fn past_the_time_limit(records: Vec<Unresolved>) -> Vec<Activity> {
                     Entry::File
                 })
             },
+            names: &|_| Vec::new(),
             clock: &|| {
                 if is_started.replace(true) {
                     start + RECOGNITION_LIMIT

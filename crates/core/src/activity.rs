@@ -52,7 +52,8 @@ pub struct Activity {
     /// unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
-    /// Absolute paths the call touches.
+    /// Absolute paths the call touches; see [`Activity::ends_started_deletes`] for a delete with
+    /// none.
     pub paths: Vec<PathBuf>,
     /// The directory the call's relative paths resolve against. For a shell call's git action,
     /// the directory git ran in; for every other shell Activity, the directory the call ran in,
@@ -86,6 +87,16 @@ impl Activity {
         let ran = matches!(self.phase, Phase::Succeeded | Phase::Failed);
 
         (ran && !self.commands.is_empty()).then_some(self.location.as_path())
+    }
+
+    /// Whether this says that the deletes its call started happened: a succeeded delete that names
+    /// no path. A command such as `rm *.log` names its files only while they exist, and `rm a; ls`
+    /// deletes one that only the disk can prove gone.
+    #[must_use]
+    pub fn ends_started_deletes(&self) -> bool {
+        self.phase == Phase::Succeeded
+            && self.write_kind == Some(WriteKind::Deleted)
+            && self.paths.is_empty()
     }
 }
 

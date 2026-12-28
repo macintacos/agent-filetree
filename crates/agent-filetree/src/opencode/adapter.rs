@@ -4,10 +4,11 @@
 //! known. A session first seen mid-stream is its own root until a [`Backfill`](super::Backfill)
 //! seeds its `session.created`. Unknown tool ids map to `other`, with the paths their input and
 //! output may name, and unmapped event types to nothing, each logged once. A `patch` success
-//! gives one write per file, with moves read from the patch text. A `shell` success gives one
-//! record per write, in-place edit or git action it can determine, and every `shell` phase one per
-//! kind of access to the paths the command names. A `grep` or `glob` start names the folder it
-//! searches, else the session's directory.
+//! gives one write per file, with moves read from the patch text. A `shell` start gives one record
+//! of what it surely deletes, and a success one that says those deletes happened when no write
+//! does, besides one per write, in-place edit or git action it can determine. Every `shell` phase
+//! gives one per kind of access to the paths the command names. A `grep` or `glob` start names the
+//! folder it searches, else the session's directory.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
