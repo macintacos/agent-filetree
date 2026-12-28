@@ -58,8 +58,8 @@ pub struct Activity {
     /// the directory git ran in; for every other shell Activity, the directory the call ran in,
     /// except that a finished call whose `cd` moved the agent names where it left the agent.
     pub location: PathBuf,
-    /// The sub-commands of a shell call's line, each as the agent wrote it, then the body of each
-    /// heredoc it opens.
+    /// The sub-commands of a shell call's line, each as the agent wrote it, then each heredoc it
+    /// opens, down to its closing tag.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
     pub phase: Phase,

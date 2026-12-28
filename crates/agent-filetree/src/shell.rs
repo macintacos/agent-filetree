@@ -1,6 +1,7 @@
 //! Reads an agent's shell command line into sub-commands, with the git actions and writes each
 //! is known to perform and the files and folders it names, and builds the Activities a succeeded
-//! call produced. It never guesses: whatever it cannot follow yields no path.
+//! call produced. It never guesses: whatever it cannot follow yields no path. It also reads a
+//! sub-command's text back for the words that name it and its commit message.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -8,14 +9,18 @@ use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
 
 mod line;
 mod programs;
+mod written;
 
 use line::{Certainty, Form, Segment, Step, Word};
 use programs::Call;
+pub(crate) use written::is_assignment;
+pub use written::{commit_message, written_words};
 
 /// One sub-command of a command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubCommand {
-    /// The sub-command as the agent wrote it, trimmed, then the body of each heredoc it opens.
+    /// The sub-command as the agent wrote it, trimmed, then each heredoc it opens, down to its
+    /// closing tag.
     pub text: String,
     /// Whether its program is `git` or `gh`.
     pub runs_git: bool,

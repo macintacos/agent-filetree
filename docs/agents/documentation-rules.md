@@ -249,10 +249,10 @@ it matches. It gates:
   `crates/agent-filetree/src/ui/tree_view.rs`,
   `crates/agent-filetree/src/ui/tree_view/*.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
-  `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/corners.rs`,
-  `crates/agent-filetree/src/theme.rs`, `crates/agent-filetree/src/theme/*.rs`,
-  `crates/core/src/store.rs`. Described in `docs/reference.md`, `docs/behaviour.md`,
-  `docs/config.md`
+  `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/shell/written.rs`,
+  `crates/agent-filetree/src/corners.rs`, `crates/agent-filetree/src/theme.rs`,
+  `crates/agent-filetree/src/theme/*.rs`, `crates/core/src/store.rs`. Described in
+  `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`
 - which files a tool call lights: `crates/agent-filetree/src/shell.rs`,
   `crates/agent-filetree/src/shell/*.rs`, `crates/agent-filetree/src/tool_paths.rs`,
   `crates/agent-filetree/src/claude/hook/tool.rs`,

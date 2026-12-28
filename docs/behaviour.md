@@ -786,8 +786,10 @@ Each line is one call. From left to right it shows:
 - **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
   command, a commit, a push, a failure or a denial.
 - **What it happened to**: the file's name, the command, a commit's subject, or the name
-  of a tool the companion doesn't know. A long name or command loses its middle, a subject
-  its end. `+2` after a name means the call named two more files.
+  of a tool the companion doesn't know. A command is its program and arguments as the
+  agent wrote them, without the variables set before it, the program's folder, or anything
+  from its first redirect on. A long name or command loses its middle, a subject its end.
+  `+2` after a name means the call named two more files.
 - **What went wrong**, in red, such as `exit 101` or `denied`. When nothing did, the
   file's folder, cut from the left to fit, or on a subagent's first line on screen, the
   subagent's type. In OpenCode, a command shows its exit code only when it reads, searches

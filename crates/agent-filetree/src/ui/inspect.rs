@@ -581,8 +581,7 @@ mod tests {
                 .all(|cell| !cell.symbol().contains(char::is_control))
         );
         let text = terminal.backend().to_string();
-        // The title names the command, whose words the carriage return parts.
-        assert_eq!(text.matches("a[31mbc2Jd").count(), 6, "{text}");
+        assert_eq!(text.matches("a[31mbc2Jd").count(), 7, "{text}");
     }
 
     #[test]

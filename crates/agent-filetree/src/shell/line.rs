@@ -8,7 +8,9 @@ use brush_parser::ast::{
     CompoundList, CompoundListItem, ExtendedTestExpr, IoFileRedirectKind, IoFileRedirectTarget,
     IoRedirect, Pipeline, PipelineOperator, SeparatorOperator, SimpleCommand, SourceLocation,
 };
-use brush_parser::{ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str};
+use brush_parser::{
+    ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str, unquote_str,
+};
 use tracing::{Dispatch, dispatcher};
 
 use super::programs::Input;
@@ -41,7 +43,7 @@ pub(super) enum Step {
 pub(super) struct Segment {
     /// As the agent wrote it.
     command: String,
-    /// The body of each heredoc it opens, each after a newline.
+    /// The body and the closing tag of each heredoc it opens, each heredoc after a newline.
     heredocs: String,
     /// The words that set variables for the program.
     pub assignments: Vec<Word>,
@@ -145,17 +147,27 @@ pub(super) fn may_change_folder(steps: &[Step]) -> bool {
 }
 
 fn parse(line: &str) -> Option<ast::Program> {
+    let tokens = tokens(line)?;
+
+    is_safe_to_parse(line, &tokens)
+        .then(|| parse_tokens(&tokens, &ParserOptions::default()).ok())
+        .flatten()
+}
+
+/// `line` split as a shell splits it, quotes kept; `None` when it is too long or leaves a quote or
+/// a heredoc open.
+pub(super) fn tokens(line: &str) -> Option<Vec<Token>> {
     if line.len() > MAX_LINE_BYTES {
         return None;
     }
 
-    let options = ParserOptions::default();
     // The cached tokenizer would keep whole lines, and any file content in them, in memory.
-    let tokens = uncached_tokenize_str(line, &options.tokenizer_options()).ok()?;
+    uncached_tokenize_str(line, &ParserOptions::default().tokenizer_options()).ok()
+}
 
-    is_safe_to_parse(line, &tokens)
-        .then(|| parse_tokens(&tokens, &options).ok())
-        .flatten()
+/// Whether `token` opens a heredoc, whose tag and body are the two tokens after it.
+pub(super) fn opens_heredoc(token: &Token) -> bool {
+    matches!(token, Token::Operator(text, _) if text == "<<" || text == "<<-")
 }
 
 /// Whether `line`, made of `tokens`, is short enough, and opens and nests few enough constructs, to
@@ -175,9 +187,7 @@ fn is_safe_to_parse(line: &str, tokens: &[Token]) -> bool {
     tokens.len() <= MAX_TOKENS
         && line.len() <= MAX_WORK.checked_shr(doublings).unwrap_or(0)
         && !tokens.iter().enumerate().any(|(at, token)| {
-            // A heredoc's body is the token after its tag.
-            let is_heredoc_body = at >= 2
-                && matches!(&tokens[at - 2], Token::Operator(text, _) if text == "<<" || text == "<<-");
+            let is_heredoc_body = at >= 2 && opens_heredoc(&tokens[at - 2]);
             !is_heredoc_body && nests_in_element(token.to_str())
         })
 }
@@ -544,12 +554,14 @@ impl Segment {
             IoRedirect::HereDocument(_, document) => {
                 self.reach.input = Input::Given;
                 self.heredocs.push('\n');
-                self.heredocs.push_str(document.doc.value.trim_end());
+                self.heredocs.push_str(&document.doc.value);
+                self.heredocs
+                    .push_str(&unquote_str(&document.here_end.value));
             }
         }
     }
 
-    /// As the agent wrote it, then the body of each heredoc it opens.
+    /// As the agent wrote it, then each heredoc it opens, so that it reads as a command again.
     pub fn text(&self) -> String {
         format!("{}{}", self.command, self.heredocs)
     }
@@ -697,12 +709,15 @@ fn tested_operands(test: &ExtendedTestExpr) -> Vec<Word> {
     words
 }
 
-/// What `line` holds from the first of `spans` to the last, trimmed.
+/// What `line` holds from the first of `spans` to the last, trimmed, without the line continuations
+/// it ends in.
 fn written(line: &str, spans: impl IntoIterator<Item = Range<usize>>) -> String {
     spans
         .into_iter()
         .reduce(|whole, span| whole.start.min(span.start)..whole.end.max(span.end))
-        .map_or("", |whole| slice(line, whole).trim())
+        // A word's span takes in a newline only when a backslash continues the line there.
+        .map_or("", |whole| slice(line, whole).trim_end_matches("\\\n"))
+        .trim()
         .to_owned()
 }
 
@@ -717,7 +732,7 @@ fn operator(redirect: &IoRedirect) -> String {
     }
 }
 
-fn byte_range(span: &SourceSpan) -> Range<usize> {
+pub(super) fn byte_range(span: &SourceSpan) -> Range<usize> {
     span.start.byte_offset..span.end.byte_offset
 }
 
