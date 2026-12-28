@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_name_starts_at_its_program_and_ends_before_a_redirect() {
-        let long = "x".repeat(48 * 1024);
+        let oversized_body = "x".repeat(48 * 1024);
         for (command, name) in [
             ("cargo test -p orbit", "cargo test -p orbit"),
             ("RUST_LOG=debug CI=1 cargo test", "cargo test"),
@@ -124,7 +124,10 @@ mod tests {
             ("cat > out.txt <<'EOF'\nbody\nEOF", "cat"),
             ("cat > out.txt <<'EOF'\nbody", "cat"),
             ("python3 - <<'PY' > out.txt\nprint(1)", "python3 -"),
-            (&format!("cat > big.txt <<'EOF'\n{long}\nEOF"), "cat"),
+            (
+                &format!("cat > big.txt <<'EOF'\n{oversized_body}\nEOF"),
+                "cat",
+            ),
             ("# just a comment", "# just a comment"),
             ("[[ -f a && -f b ]]", "[[ -f a && -f b ]]"),
             ("[[ $a<$b ]]", "[[ $a<$b ]]"),
@@ -205,7 +208,7 @@ mod tests {
 
     #[test]
     fn a_commits_subject_is_its_messages_first_line() {
-        let long = "x".repeat(48 * 1024);
+        let oversized_body = "x".repeat(48 * 1024);
         for (command, subject) in [
             ("git commit -m wip", Some("wip")),
             (
@@ -237,7 +240,7 @@ mod tests {
                 Some("fix: hold the lock"),
             ),
             (
-                &format!("git commit -F - <<'EOF'\nfix: z\n\n{long}\nEOF"),
+                &format!("git commit -F - <<'EOF'\nfix: z\n\n{oversized_body}\nEOF"),
                 Some("fix: z"),
             ),
             ("cat > commit <<'EOF'\nnever closed", None),

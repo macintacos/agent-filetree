@@ -49,9 +49,9 @@ pub(crate) fn is_assignment(word: &str) -> bool {
 
 /// `words` without the assignments before the program, or all of them when there is no program.
 fn from_program(mut words: Vec<String>) -> Vec<String> {
-    let program = words.iter().position(|word| !is_assignment(word));
+    let program_at = words.iter().position(|word| !is_assignment(word));
 
-    words.split_off(program.unwrap_or(0))
+    words.split_off(program_at.unwrap_or(0))
 }
 
 /// Whether `words`, from the program on, run `git commit`.
@@ -63,23 +63,23 @@ fn is_commit(words: &[String]) -> bool {
 
 /// The words of `tokens` before its first redirect. Tokens that touch, as in `f()`, are one.
 fn before_redirect(tokens: &[Token]) -> Vec<String> {
-    let redirect = tokens
+    let redirect_at = tokens
         .iter()
         .position(is_redirect)
         .filter(|_| !compares(tokens));
-    let (mut words, rest) = tokens.split_at(redirect.unwrap_or(tokens.len()));
+    let (mut leading_tokens, rest) = tokens.split_at(redirect_at.unwrap_or(tokens.len()));
     // The descriptor of `2>&1` is a word of its own.
-    if let ([before @ .., descriptor], [operator, ..]) = (words, rest)
+    if let ([before @ .., descriptor], [operator, ..]) = (leading_tokens, rest)
         && touch(descriptor, operator)
         && descriptor
             .to_str()
             .bytes()
             .all(|byte| byte.is_ascii_digit())
     {
-        words = before;
+        leading_tokens = before;
     }
 
-    words
+    leading_tokens
         .split(|token| token.to_str() == "\n")
         .flat_map(|line| line.chunk_by(touch))
         .map(|word| word.iter().map(Token::to_str).collect())
@@ -125,13 +125,12 @@ fn redirect(word: &str) -> Option<&str> {
 /// What follows the first line of `command`, when that is a `git commit` that opens a heredoc.
 fn unsplit_heredoc(command: &str) -> Option<String> {
     let (first_line, rest) = command.trim_start().split_once('\n')?;
-    let opens_heredoc = first_line
+    let has_heredoc = first_line
         .split_whitespace()
         .filter_map(redirect)
         .any(|redirect| redirect.starts_with("<<") && !redirect.starts_with("<<<"));
 
-    (opens_heredoc && is_commit(&from_program(first_line_words(first_line))))
-        .then(|| rest.to_owned())
+    (has_heredoc && is_commit(&from_program(first_line_words(first_line)))).then(|| rest.to_owned())
 }
 
 /// The body of the first heredoc that `tokens` opens.
