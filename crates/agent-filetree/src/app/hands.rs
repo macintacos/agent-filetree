@@ -356,12 +356,7 @@ pub(super) fn file_touches<'a>(
 ) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
     in_root(touches.rows, root)
         .flat_map(|(path, row)| row.iter().map(move |touch| (path, touch)))
-        .filter(|(_, touch)| {
-            matches!(
-                touch.badge,
-                Some(Badge::Read | Badge::Edited | Badge::Created | Badge::Deleted)
-            ) && touches.shows(touch)
-        })
+        .filter(|(_, touch)| touches.is_on_file(touch))
 }
 
 /// `at` as an Activity stamps it.

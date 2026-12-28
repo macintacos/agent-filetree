@@ -4,11 +4,10 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::theme::flight;
+use agent_filetree_core::Touch;
 
+use super::App;
 use super::cascade::Starting;
-use super::hands::file_touches;
-use super::shimmer::is_followed;
-use super::{App, ShownTouches};
 
 /// A file that a call moved, from its old row to its new one.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,21 +30,21 @@ impl Flight {
 }
 
 impl App {
-    /// The flight of the file that a call moved to one of `starting`, on screen; `None` when
-    /// several moved at once, and while the light cannot fade.
+    /// The flight of the one of `followed` that a call moved to one of `starting`, on screen; `None`
+    /// when several moved at once, and while the light cannot fade.
     pub(super) fn flight_among(
         &self,
         starting: &[Starting],
-        touches: &ShownTouches<'_>,
+        followed: &[(&PathBuf, &Touch)],
         now: SystemTime,
     ) -> Option<Flight> {
-        let mut moves = file_touches(touches, self.root())
-            .filter(|(_, touch)| is_followed(touch, now))
-            .filter_map(|(from, touch)| Some((from, touch, touches.destination(touch)?)))
+        let mut moves = followed
+            .iter()
+            .filter_map(|(from, touch)| Some((from, touch, touch.moved_to.as_ref()?)))
             .filter_map(|(from, touch, to)| {
                 let to = starting
                     .iter()
-                    .find(|row| row.call_id == touch.call_id && row.path == to)?;
+                    .find(|row| row.call_id == touch.call_id && row.path == *to)?;
                 Some((from, to))
             });
         let (from, to) = moves.next().filter(|_| self.can_fade())?;
