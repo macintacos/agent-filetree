@@ -31,7 +31,7 @@ impl CommandName {
         }
     }
 
-    /// `None` for a blank command.
+    /// `None` for a command that is blank or starts with a redirect.
     fn of(command: &str) -> Option<Self> {
         let mut name: Vec<String> = written_words(command)
             .iter()
