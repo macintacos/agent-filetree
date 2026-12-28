@@ -13,8 +13,8 @@ now.
 Every screen leads with what the agent touches now. In the tree, a coloured name at rest
 means the agent changed the file this turn, and a badge in the place of a file's icon says
 what the agent did to it. The footer's corner says what the tree can't show, such as a
-running command. Repo state, such as line counts, the branch and ages, is present but
-recedes.
+running command, and shows the signs of the tools it last used. Repo state, such as line
+counts, the branch and ages, is present but recedes.
 
 Design for 34 columns by 41 rows first. The maintainer keeps the pane about that size. It
 must also hold from 28 to 48 columns and at 16 rows.
@@ -42,15 +42,25 @@ must also hold from 28 to 48 columns and at 16 rows.
 - **Move only to show state, where a menu came from, where a jump or a fast scroll went,
   or that the tree went to another folder.** While a call runs, a soft light crosses the
   touched row's icon and name again and again. It takes the colour of the badge the call
-  leaves, or cyan, the working colour, for a call that leaves none. No bar crosses the
+  leaves, else the tool's own colour, else cyan, the working colour. No bar crosses the
   row. When the call ends, the same light shows what it did: it writes a new name, strikes
   a deleted one, carries a moved one to its new row, and glows stronger for a bigger edit.
   A jump glides the view and the cursor to where it went. The wheel moves the view with
   the hand that turns it, and a fast scroll slows to its rest. A tree in another folder
-  fades its rows in once, from the top down.
-- **Never move what the user is about to press.** The wheel, a new call and a loss of
-  focus leave the row under the pointer where it is, or the press goes to the row the user
-  saw.
+  fades its rows in once, from the top down. What is new in the footer's corner comes up
+  in place.
+- **Keep the last few calls lit.** A touched name glows where the light has been, and the
+  glow fades over eight seconds, so a glance shows where the agent has just worked.
+- **Leave the selection to the user.** Only their own input moves the cursor. Folders that
+  open for the agent leave the cursor's row on its line of the screen.
+- **Open a folder no further than the agent went.** It shows the touched files, and one
+  quiet row counts the rest. Folders that lead to one place share a row.
+- **Let a tool's shape say which tool it is, and its colour what it did.** A sign takes
+  the colour of the badge its call leaves.
+- **Never let a press land on a row the user didn't aim at.** A loss of focus leaves what
+  the user is about to press alone. A new call keeps the cursor's row on its line, so
+  other rows can move under the pointer, and a press just after that goes to the row the
+  user saw.
 - **Show a control where the pointer is.** The header's toggles appear under the pointer
   and leave with it, so a narrow pane rests on content.
 - **On a touchscreen, show each control and make it look like a button.** A finger has no

@@ -62,10 +62,18 @@ With `NO_COLOR` set, the same step drops every colour instead.
 
 - **Working:** `WORKING`, cyan, marks where the agent is working now.
 
-- **Calls:** `call_color` gives the colour of a call's shimmer: its badge's colour, or
-  `WORKING` for a call that leaves none: a search, a shell command that only runs the
-  files it names, an unknown tool, or a call that failed. Colour doesn't decide which
-  calls open a closed folder; [`patterns.md`](patterns.md#touch-motion) says which do.
+- **Calls:** `call_color` gives a call its badge's colour, or `WORKING` when it leaves
+  none. On a row, `TreeView::light_colour` puts the tool's own colour before `WORKING`.
+  These leave no badge: a search, a shell command that only runs the files it names, an
+  unknown tool, or a call that failed. Colour doesn't decide which calls open a closed
+  folder; [`patterns.md`](patterns.md#touch-motion) says which do.
+
+- **Tools:** `Signs` in `theme/signs.rs` gives a program, a tool or an MCP server its
+  `Sign`: an icon, and a colour when the tool has its own. The user's `[theme.tools]`
+  comes before the glyph set's `tools` table.
+
+- **Older signs:** `Shades::receded` draws a sign closer to the background for each call
+  that came after it, and never under a shape's 3:1.
 
 - **Indexed colours:** `palette` maps an ANSI palette index to a colour.
 
@@ -78,6 +86,11 @@ What each slot means to a user is the table in
   is, how fast it moves, and how long it takes to fade and settle. `Shimmer` says how far
   it has taken each cell at a moment, and `Shades::light` turns that into colours. Nothing
   shimmers past `RUN_CAP`, from `agent_filetree_core`.
+- **The glow after a call:** `AFTERGLOW` sets how long it lasts, `WARM` how strong it is
+  next to the light, and `COOLING_FRAME` how often a row that only glows draws.
+- **The corner:** `come_up` says how far up what is new in it has come. It takes `GLIDES`,
+  on a jump's curve. `Shades::turned` mixes a colour on its way to another. `SLIDE` in
+  `app/corner_motion.rs` is the most cells a sign moves.
 - **A changed file:** `Motion` says what a light does on a row: `Cross` it, `Write` its
   name, `Strike` it, `Land` on it whole after a flight, or `Press` on it. `WRITE`,
   `STRIKE`, `PRESS` and `COUNT` set how long each takes, and `HOLD`, `STRUCK_HOLD` and

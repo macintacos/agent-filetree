@@ -138,14 +138,16 @@ command = "nvim"
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
 | `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
 | `theme.palette.<colour>` | your terminal's own colour | `#` and six hex digits; `<colour>` is one of the 16 names in [Palette overrides](#palette-overrides) | `src/theme.rs` |
+| `theme.tools.<name>` | the glyph set's own signs | `{ icon = "…", colour = "…" }`; see [Tool signs](#tool-signs) | `src/theme/signs.rs` |
 | `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the counts of added and deleted lines, the letter of a changed file without them, and the words `conflict`, `ignored` and `untracked`; the others start hidden until `I` shows them; without `modified` the row you point at doesn't show its age either; the order you list them in changes nothing; `[]` leaves only your marks and what the agent did | `src/app/columns.rs` |
 | `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in bold, in the same grey as the others, but a folder never does; it needs the `lines` column, which shows while `I` shows the details and the pane is at least 44 columns wide | `src/app/columns.rs` |
 | `tree.show_dotfiles` | `true` | `true`, `false` (the companion starts with every file and folder whose name starts with a dot hidden); `H` shows or hides them until the companion quits; hiding removes rows only, so a folder's size, counts and badge still cover what is hidden inside it | `src/app/columns.rs` |
 | `tree.ignore` | `[".git"]` | a list of file and folder names to hide, such as `[".git", "node_modules"]`; your list replaces the default, so `[]` shows `.git`; a name matches exactly, at any depth, with no wildcards, and can't be empty or hold a `/`; `H` doesn't show them; as with dotfiles, only the rows go | `src/app/columns.rs` |
 | `activity.kinds` | all six | a list of the kinds of call the feed and the tree show: any of `read`, `write`, `search`, `shell`, `git`, `other`, in any order; `[]` shows none; see [Activity kinds](#activity-kinds) | `src/app/activity.rs` |
+| `activity.gitignored` | `false` | `true` (the agent's activity on files that git ignores opens folders, lights rows and leaves badges, as on any other file), `false` (it does none of that; the feed lists the calls either way); `zg` switches it until the companion quits | `src/app/activity.rs` |
 | `feed.shown` | `false` | `true` (the feed is open when the companion starts), `false` (it is closed) | `src/app/feed.rs` |
 | `feed.height` | `12` | the most rows an open feed takes, the rule above it included, at least 1; it takes a third of the rows it shares with the tree when that is fewer, until you resize it | `src/app/feed.rs` |
-| `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on, a new, deleted, moved or edited file's row [moves](behaviour.md#how-a-changed-files-row-moves), a row's menu opens in steps, the tree [glides](behaviour.md#moving-and-folding) to where a jump goes, a fast scroll [slows to a stop](behaviour.md#moving-and-folding), and the tree's rows [fade in](behaviour.md#following-the-agents-directory) in another folder), `false` (none of them) | `src/app/shimmer.rs` |
+| `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on and leaves a glow, [the corner's](behaviour.md#the-corner) signs and words come up in steps, a new, deleted, moved or edited file's row [moves](behaviour.md#how-a-changed-files-row-moves), a row's menu opens in steps, the tree [glides](behaviour.md#moving-and-folding) to where a jump goes, a fast scroll [slows to a stop](behaviour.md#moving-and-folding), and the tree's rows [fade in](behaviour.md#following-the-agents-directory) in another folder), `false` (none of them) | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true` (folders the agent's activity opened [close again](behaviour.md#auto-collapse)), `false`; `zA` switches it until the companion quits | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | how long after the agent's last call below a folder ends it closes, in whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
@@ -213,6 +215,27 @@ lights are mixed from the colours of the calls they stand for.
   control under the pointer, and only when your terminal reports its colours. Elsewhere,
   pick a colour that reads on your terminal's background.
 - `NO_COLOR` turns overrides off, along with every other colour.
+
+## Tool signs
+
+`[theme.tools]` gives a tool [its sign](reference.md#the-tools), or replaces the one it
+has:
+
+```toml
+[theme.tools]
+make = { icon = "⚒", colour = "yellow" }
+linear = { icon = "◆" }
+```
+
+- The key is the name of a program, of one of the agent's tools, or of an MCP server,
+  whose tools all take the sign.
+- `icon` is one character that is one cell wide. The companion doesn't start with a wider
+  one.
+- `colour` is optional, and one of the 16 names in
+  [Palette overrides](#palette-overrides). In the feed and the corner, a call takes it
+  while it runs, and once it ends unless it left a badge. Without it, a running call is
+  cyan. On a file's row, the colour of the badge the call leaves comes first.
+- Your signs show with every value of `theme.glyphs`.
 
 ## Remapping keys
 
@@ -282,13 +305,14 @@ kinds = ["write"]
 - Every shell command shows under `shell` or `git`, from its start. Some show under a
   second kind as well:
   - One that reads a file, such as `cat`, shows under `read` from its start.
-  - One that edits a file in place, such as `sed -i`, shows under `write` from its start.
+  - One that edits a file in place, such as `sed -i`, or deletes one, such as `rm`, shows
+    under `write` from its start.
   - Any other that changes or commits a file shows under `write` once it ends.
 - A shell search, such as `rg`, shows only under `shell` or `git`. A shell command that
   fails shows under `read` or `write` only while it runs, and then only under `shell` or
   `git`.
-- An unlisted call has no feed line, badge, ghost row or shimmer, and doesn't open folders
-  or scroll the tree. A ghost row is the row a deleted or moved file keeps in the tree.
+- An unlisted call has no feed line, badge, ghost row, light or sign, and opens no folder.
+  A ghost row is the row a deleted or moved file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.
 - The header, the footer's `N outside`, `go` and following the agent's directory ignore
   this setting.

@@ -7,10 +7,10 @@ people do with it most. Open the tree and try each step as you read.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/live-dark.gif">
-    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. The cursor moves from file to file as the agent reads, creates and edits them. A failed test run shows in the bottom right corner, and at the end the corner says 3 files changed.">
+    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. Folders open to the files the agent works on, which light up as it finds, reads, creates and edits them. The bottom right corner shows an icon for each of its last calls and a failed test run, and at the end it says 3 files changed.">
   </picture>
   <br>
-  <em>One turn, seen from the tree: two reads, a search, two edits, a new file, and a test run that fails, then passes.</em>
+  <em>One turn, seen from the tree: a search, a read, two edits, a new file, a test run that fails, another edit, and a run that passes.</em>
 </p>
 
 | You want to | Go to |
@@ -66,20 +66,23 @@ glyphs = "plain" # only for a terminal without a Nerd Font
 ## Read the tree
 
 Folders are blue. A file's icon and its colour show its type until the agent touches the
-file. Then the icon becomes what the agent did: a blue eye for read, a yellow pencil for
+file. Then the icon says what the agent did: a blue eye for read, a yellow pencil for
 edited, a green plus for created, a red bin for deleted. Once a call ends, a coloured name
 means the agent changed that file in its latest turn. The colours are your terminal
 theme's own, so their shades may differ from the pictures here. A light moving across a
-name again and again means a call is working on that file now. When a call has changed a
-file, [its row moves once](behaviour.md#how-a-changed-files-row-moves) to show how.
+name again and again means a call is working on that file now. A soft glow stays for eight
+seconds after the call. Until the glow has gone, the icon shows
+[which tool](reference.md#the-tools) the agent used, if that tool has a sign. Then it
+shows what the agent did. When a call has changed a file,
+[its row moves once](behaviour.md#how-a-changed-files-row-moves) to show how.
 
 Four other places are worth a look:
 
-- **The highlighted row** is the cursor. It follows the agent from file to file until you
-  use the tree yourself.
+- **The highlighted row** is the cursor. Only you move it. Folders open around it as the
+  agent works.
 - **The end of a row** counts the lines added and deleted since the last commit.
-- **The bottom right corner** says what the agent is running, what went wrong, or how many
-  files its last turn changed.
+- **The bottom right corner** shows the tools the agent last used, and says what it is
+  running, what went wrong, or how many files its last turn changed.
 - **The top row** names the project, its branch and how many files git reports changed, as
   in `±5`.
 
@@ -91,7 +94,7 @@ These keys are enough to start with:
 - <kbd>l</kbd> opens what is under the cursor, a step further each time, and <kbd>h</kbd>
   goes back a step.
 - <kbd>w</kbd> goes to the next file the agent changed.
-- <kbd>f</kbd> gives the cursor back to the agent.
+- <kbd>f</kbd> goes to the file the agent is on.
 - <kbd>?</kbd> lists every key. Press one there to run it, or <kbd>/</kbd> to filter.
 
 When a key here has two characters, such as <kbd>]c</kbd>, press one after the other. A
@@ -107,17 +110,16 @@ open every folder, and more. See [On a phone](reference.md#on-a-phone).
 
 ## Watch the agent work
 
-1. Ask the agent for something. The cursor goes to each file it reads or changes, with its
-   own tools or a shell command such as `cat`, and closed folders open on the way. What it
-   only searches lights up in cyan, and
-   [opens no folder](behaviour.md#following-the-agents-files).
-2. For a command, look at the bottom right corner. After two seconds it shows the command
-   and how long it has run, as in `cargo nextest run · 14s`.
-3. Press <kbd>j</kbd>, or click a row. The cursor is now yours, and the tree stays put
-   while the agent carries on. When it works on a file off screen, the corner points
-   there, as in `↑ ✎ session.rs  f`.
-4. Press <kbd>f</kbd> to follow the agent again. Moving back to the agent's pane does the
-   same, unless you left a file, a list or a search open.
+1. Ask the agent for something. Each file it reads, changes or finds lights up, whether it
+   uses its own tools or a shell command such as `cat`. A closed folder
+   [opens to those files alone](behaviour.md#following-the-agents-files), and a dim row,
+   as in `12 more`, counts the rest. Click that row to show them all.
+2. For a command, look at the bottom right corner. It names the command, and after two
+   seconds it says how long the command has run, as in `cargo nextest run · 14s`.
+3. Press <kbd>j</kbd>, or click a row. The cursor stays where you put it while the agent
+   carries on. When the agent works on a file off screen, the corner points there, as in
+   `↑ ✎ session.rs  f`.
+4. Press <kbd>f</kbd> to go to that file.
 5. When the turn ends, the corner says how many files it changed, as in
    `5 files changed  w`.
 

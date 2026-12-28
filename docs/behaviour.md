@@ -17,39 +17,38 @@ folder. It changes root when you switch sessions, and when the agent moves to
 
 ### Following the agent's files
 
-The cursor starts on the file the agent is working on, or the last one it touched, and
-goes to each file it reads, changes or commits, opening the folders above it. A shell
-command that reads a file or edits it in place, such as `cat` or `sed -i`, counts. The
-cursor goes to a file the agent creates as soon as the file has a row, usually a quarter
-of a second later. A search, a command that runs some other program, such as
-`sh check.sh`, or a tool the companion doesn't know moves nothing and opens nothing,
-because one call can name many files the agent never opened.
+The tree opens closed folders to the files the agent works on, and lights them. It never
+moves your cursor. The cursor stays on the row where you left it, and that row stays on
+the same line of the screen while folders open around it.
 
-When the tree jumps to a file, for the agent or for you, its folder's row shows too,
-whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit
-in `g/` or `gr`, a line in the feed and a file named with `@` all jump. `j` and `k` scroll
-a row at a time.
+- **What opens a folder:** a call that reads, changes or commits a file opens the folders
+  above it, even when the call fails. So does a file that
+  [changes on disk while a command runs](#shimmer). Any other call that names or finds
+  files, such as a search, opens them for its first ten files. A shell command counts by
+  what it does: `cat` reads, and `sed -i` edits.
+- **What an opened folder shows:** only the files the agent touched there, then a dim row
+  that counts the rest, as in `12 more`. Click that row, or press `l` on it, to show them
+  all. A folder you open yourself always shows everything.
+- **Folders that lead to one place** share a row, as in `crates/core/src`. They split up
+  when the agent touches something else in one of them, or when you show all of one.
+  Closing the row closes every folder on it, so `crates/core/src` becomes `crates`, and
+  opening that shows all of `crates`. The row that counts the rest counts only what the
+  last folder leaves out, not the ones before it.
+- **When a folder waits to open:** while a list or a search prompt has the keys, while a
+  mouse button is down, and for two seconds after your last key, click or wheel turn, or
+  the pointer's last move over the tree.
 
-- **You take over** with any key, click or wheel turn. The agent then neither scrolls the
-  tree nor opens a folder in it. These leave the cursor to the agent: resting the pointer
-  on a row, opening `?`, clicking a folder's icon, and showing, hiding or resizing the
-  feed. Moving inside the feed with a key, or clicking one of its lines, takes the cursor.
-- **You hand it back** with `f`, which also goes to the agent's file, or by leaving the
-  pane. When you leave with a peek, a page, the feed, a list, marks or a search still up,
-  the cursor stays yours, so you can read a file while you talk to the agent. The cursor
-  goes back at once when a call is running on a file, and otherwise at the next file it
-  touches.
-- In a terminal that doesn't report when a pane loses focus, the cursor goes back after 30
-  seconds without input.
+`f` takes the cursor to the file the agent is on, or to the last one it touched. When that
+file has no row, because it is gone or hidden, `f` goes to the newest one that has. When
+none has, `f` says `no agent file here`.
 
-While the cursor is yours, the feed is closed and the agent works on a file off screen,
+While the agent works on a file off screen and the feed is closed,
 [the footer's corner](reference.md#the-corner) points at it, as in `↑ ✎ session.rs  f`.
-Click it, or press `f`, to go there. When the last file the agent touched has no row,
-because it is gone or hidden, `f` goes to the newest one that has. When none has, `f` says
-`no agent file here`.
+Click it, or press `f`, to go there.
 
-The agent also waits while a mouse button is down, and for two seconds after the pointer
-moves over the tree.
+When the tree jumps to a file, its folder's row shows too, whenever the pane is tall
+enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit in `g/` or `gr` and a line
+in the feed all jump. `j` and `k` scroll a row at a time.
 
 `w` and `b` step through the files the agent changed, in the tree's order and round again
 from the last to the first, opening the folders above each. They step through the files it
@@ -68,12 +67,18 @@ moves to. Only the session's own agent moves it, never a subagent.
   a worktree, moves it.
 - With OpenCode, the tree follows the working directory of each shell call.
 
-A move waits while [the cursor is yours](#following-the-agents-files), and for five
-seconds after the tree revealed a file your prompt named. It also waits while a peek or a
-page is open, the feed holds the keys, a palette is open, or a name search is open or
-kept. When the agent moves several times meanwhile, the tree goes only to the last
-directory. A move keeps the folders you had open, and the cursor on its file or the
-nearest folder above it that the tree still shows.
+Once you press a key, click or turn the wheel, the tree stays in its directory. It moves
+again when you press `f` or leave the pane, unless a peek, a page, the feed, a list, marks
+or a search is still up. In a terminal that doesn't report when a pane loses focus, it
+moves again after 30 seconds without input. When the agent moves several times meanwhile,
+the tree goes only to the last directory. A move keeps the folders you had open.
+
+A move puts the cursor on the file or folder where you last left it, or on the nearest
+folder above that. When the tree shows none of these, the cursor goes to the first row.
+When the tree comes back to the directory where you left the cursor, the cursor returns to
+its file, and the folders above that file open again. If you move the cursor in the
+meantime, it keeps your newer choice instead. The companion forgets the place when you
+pick a root or the session changes.
 
 While the tree shows a folder inside [its project](#the-header), the row under the header
 names that folder by its path from the project's top, such as `crates/core`. Each time the
@@ -84,8 +89,8 @@ terminal doesn't report its colours, when `NO_COLOR` is set, and with
 
 When you pick a root yourself, with `-`, `zi`, `go`, or `gr` on a file outside the root,
 the tree stops following the agent and stays at your root. Press `_` to take the tree to
-the agent's directory at once, give it the cursor and follow the agent again. While the
-tree follows the agent, `_` stops it and leaves the tree where it is. The footer says
+the agent's directory at once and follow the agent again. While the tree follows the
+agent, `_` stops it and leaves the tree where it is. The footer says
 `not following the agent` when you stop it, and `following the agent` when `_` resumes it.
 Switching to another session, other than one of its subagents', also makes the tree follow
 again, without a footer message.
@@ -104,10 +109,7 @@ agent gives a shell call, and returns to the session's folder on a shell call wi
 ### Naming a file in a prompt
 
 Name a file with `@` in a prompt you send to the agent, such as `fix @src/main.rs`, and
-the tree reveals the file and puts its cursor on it. A peek that `P` keeps open moves to
-it too. When the prompt names several, the tree reveals each and the cursor goes to the
-first. It stays there for five seconds before it
-[follows the agent](#following-the-agents-files) again.
+the tree opens the folders above it to show it. The cursor stays where it is.
 
 - It works with paths you type, paths the `@` key adds, and OpenCode's own `@` completion.
 - A relative path starts from the session's directory. In Claude Code it starts from the
@@ -204,58 +206,191 @@ colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A call that leaves no badge,
-such as a search, or one that failed, shimmers cyan. When OpenCode's permission rules deny
-a call, its light goes out at once, even during its first crossing. Claude Code doesn't
-report a call it refused, so that light runs until the turn ends or two minutes pass.
+such as a search, or one that failed, shimmers in
+[its tool's own colour](reference.md#the-tools), or in cyan when the tool has none or has
+your text colour. When OpenCode's permission rules deny a call, its light goes out at
+once, even during its first crossing. Claude Code doesn't report a call it refused, so
+that light runs until the turn ends or two minutes pass.
 
 A search lights the folder it searches while it runs, then the files it found. A search of
 the root, or of a folder above it, lights nothing until then. The feed line of the agent's
 own search tool names the folder, or the tool when it searches the root.
 
+A file's row also shows [the sign of its tool](reference.md#the-tools) until the light and
+the glow after it are gone.
+
 Shell commands and tools the companion doesn't know light the files they name too, when
-those exist:
+those exist. Some badges below need the exit status to prove the step that earns them,
+which means that the whole command could end with status 0 only if that step succeeded.
+The status proves nothing about a step in a loop, or before a `;`, a `|` or a `||`.
 
 - **A command that reads files**, such as `cat`, `sed -n` or `jq`, lights them as the
-  agent's read tool does, and leaves the read badge.
+  agent's read tool does, and leaves the read badge. `cp` does this with the files it
+  copies from.
 - **A command that edits files in place**, `sed -i`, `perl -i` or `yq -i`, lights them as
   the agent's edit tool does, and leaves the edited badge.
 - **A command that searches**, such as `rg`, `grep` or `find`, lights what it looks
   through, then the files its output lists. `ls` and `tree` light only the folder they
   list.
-- **A command that creates, deletes, moves or commits files**, such as `touch`, `rm`,
-  `mv`, `git mv` or `git commit`, lights them in their badge's colour once it ends. After
-  an `mv` or a `git mv`, the companion looks at the disk to see whether the last path is
-  the file's new name or the folder it went into. When a file is in neither place, or
-  still at its old path, its move lights nothing.
-- **Any other program** lights the files its command names in cyan, as `sh check.sh` does
+- **A command that deletes files**, `rm` or `git rm`, lights them in red when it starts,
+  while they still exist. They get the deleted badge once the command ends with status 0.
+  A recursive delete, such as `rm -r src`, marks each folder it is given, as one row. One
+  command can hold several deletes. When its exit status leaves any of them unproven, the
+  companion also checks that everything the command deletes is gone. If something is still
+  there, or there again, a file gets the badge only when the status proves its delete and
+  the command names it without a wildcard.
+- **A command that moves files**, `mv` or `git mv`, lights them in their badge's colour
+  once it ends, when the exit status proves the move. The companion looks at the disk to
+  see whether the last path is the file's new name or the folder it went into. When a file
+  is in neither place, or still at its old path, its move lights nothing.
+- **A `git commit`** lights the files it commits in their badge's colour once it ends.
+- **A command that writes files**, `touch`, `mkdir`, `cp` or a `>`, lights what it writes
+  in the badge's colour once it ends, when the exit status proves the write. Otherwise
+  what it writes gets no badge. A file then lights only as a change on disk, as a script's
+  files do, and a new folder stays dark. These get no badge either:
+  - what `touch`, `mkdir` or `cp` writes with an option the companion doesn't know, such
+    as `touch -t`, or through a wildcard
+  - the copies that `cp` makes with `-r`, or onto a last path that may be a file, as in
+    `cp a.rs b.rs`; one that ends in a `/`, or that takes several files, is a folder
+- **Any other program** lights the files its command names, as `sh check.sh` does
   `check.sh`. `codegraph` also lights what its output names.
-- **A tool the companion doesn't know**, such as one from an MCP server, lights in cyan
-  the files and folders its input names, then those its output names.
+- **A tool the companion doesn't know**, such as one from an MCP server, lights the files
+  and folders its input names, then those its output names.
 
 Starting a subagent or reading its report, messaging another agent, writing a to-do list,
 reading a background command's output, asking you a question, and presenting a plan light
 nothing, because their text names files the agent isn't touching.
 
-The companion reads a command without running it, so it misses:
+The companion reads a command without running it. It finds a file that the command names
+when all of these are true:
 
-- a file named through a variable or a wildcard, or inside `$(…)` or `<(…)`
-- what may never have run: the whole pipeline after `||`, the body of a loop, an `if`, a
-  `case` or a function, a call to a function the command defines, and anything after such
-  a call, after an `exec` of another program, or after an `exit` that may have ended the
-  command with status 0
-- a relative path after a change of folder it can't follow, such as `cd "$dir"`, or a `cd`
-  that an `if` or a loop tests
-- everything in a command it can't parse, such as one with an unclosed quote, or in one
-  longer than 48 KB, as a command that writes a very large file with a heredoc can be
+- It can parse the whole command.
+- It can tell that this part of the command runs, unless something before it fails.
+- It can tell which folder this part runs in, or the path is absolute.
+- The name is in a place where it looks, and written in a way it can read.
 
-What a search or `codegraph` prints in the shell, and what an unknown tool's input or
-output names, lights only inside [the project](#edits-outside-the-project), and within two
-limits: 250 ms to look the names up, and 200 files. Past either one, a shell command
-lights only what the command itself names, and an unknown tool lights nothing. When the
-agent's own search tool finds more than 200 files, the folder it searched lights instead.
+It looks in four places:
 
-Only a call that reads, changes or commits a file opens the closed folder it is in. Any
-other call on something inside a closed folder lights that folder and leaves it closed.
+- **An argument of a program** whose name it can read, as in `cat a.rs` or `[ -f a.rs ]`,
+  but not in `$(which cat) a.rs`. Of a program it knows, such as those in the list above,
+  it leaves out the pattern or script, such as `needle` in `rg needle a.rs`, and the
+  values of the options it knows. Of any other program, and of `git` but for `git grep`,
+  it also reads the value in `--option=value`, but not after a `--`, as in
+  `cargo run -- --config=a.rs`.
+- **The file of a redirect**, after `<`, `>`, `>>`, `>|`, `<>`, `&>` or `&>>`. It skips
+  one given to a program whose name it can't read, and a `<` given to `rm`, `mkdir`,
+  `touch`, `mv`, `git mv`, `cd`, `pushd` or `popd`.
+- **An operand of `[[ ]]`**, as in `[[ -f a.rs ]]`.
+- **A program it doesn't know**, when it is a relative path with a `/`, like `./check.sh`.
+
+It can read a name written in these ways:
+
+- **As text**, plain, in quotes, or with a `\` before a character.
+- **Through a variable** that the command itself sets to a name it can read, without a
+  wildcard, as in `f=a.rs; cat $f`.
+- **Through one `{a,b}`** in a word without quotes, but not in the program itself.
+- **Through the variable of a `for` loop** over names it can read, so
+  `for f in a.rs b.rs; do wc -l $f; done` lights both files. It can't when the variable
+  names the program and the loop gives it several names.
+- **Through a `*` or a `?`** outside quotes, in an argument or in an operand of `[[ ]]`,
+  typed there or in a `for` loop's list. It lights the files that match on disk, or none
+  when more than 200 do. A read, an edit in place or a delete, such as `cat src/*.rs`,
+  `sed -i … src/*.rs` or `rm src/*.rs`, marks every file and opens the folder of each. A
+  search lights the folder that the wildcard is in, for `**` and `[ab]` too.
+
+It misses a name that fails any of these conditions. These are the common cases:
+
+- **A name written in a way it can't read**:
+  - through `**`, `~`, `[ab]`, `!(a)` or `{1..3}`, or through a `*` or a `?` in a word
+    that also holds a `~`, `#`, `^` or `|`
+  - through two `{a,b}` in one word, or a `{a,b}` in a word with quotes or a `\`, or after
+    a `${d}`
+  - through a wildcard in a redirect, in `--option=value` or in the program itself, or a
+    quoted one that `git rm` matches itself
+  - inside `$(…)`, `<(…)` or `$'…'`
+  - through a variable the command doesn't set, an array, a value added with `+=`, part of
+    a variable, as in `${f%.rs}`, or a value that holds a space or a wildcard and is used
+    without quotes
+  - through a loop's variable that is copied, as in `g=$f`, or shares a word with another
+    loop's, as in `$dir/$f`, when each loop is over several names
+  - through the variable of a loop over a wildcard, when it is copied or the word holds
+    more than the variable, as in `$f.bak` or `./$f`
+- **A name in a place it doesn't look**:
+  - inside other text, as in `bash -c 'cat a.rs'`, `dd if=a.rs`, `git show HEAD:a.rs`, a
+    heredoc, or `make -fa.rs`; it does read `make -f a.rs`
+  - in a variable set for one program, as in `CONFIG=a.rs sh check.sh`
+  - in an option of a program it knows, as in `sed -f rules.sed` or `grep -f words.txt`,
+    or after an option of `find` other than `-H`, `-L` or `-P`, as in `find -E src`
+  - after `rm`, `mkdir`, `touch` or `mv` run by its path, as in `/bin/rm a.rs`
+  - only in what one program gives another, as with `xargs` or `find … -exec`
+- **Every file of a long list.** When one loop's list or one word gives more than 64
+  names, or over 16 KB of them, none of them light, and nor does anything in that loop.
+  Names typed out one by one outside a loop's list, or matched by a `*`, don't count
+  toward this.
+- **A file named through a variable it no longer knows**:
+  - a loop's, once the loop ends, one set after `&&`, once that list of commands ends, as
+    in `cd src && f=a.rs; cat $f`, or one set where it may never have run
+  - any set before an `eval`, `source`, `read`, `mapfile`, `getopts`, `printf`, `unset`,
+    `let` or `((…))`, a pipeline whose last command sets one, a call to a function the
+    command defines, or a program named by a variable it can't read
+  - one longer than 4,096 bytes, or that brings the total for all variables over 16 KB
+- **What may never have run**: the whole pipeline after `||`, the body of an `if`, a
+  `case`, a function or any loop but a `for` over names it can read, a call to a function
+  the command defines, and anything after such a call, after an `exec` of another program,
+  or after an `exit` or `return` that may have ended the command with status 0. After a
+  `continue` or `break`, even one that runs only if a test passes, it is the rest of the
+  loop's body.
+- **A relative path where it can't tell the folder**:
+  - after a `cd` it can't follow, such as `cd "$dir"`, `cd -- src` or `command cd src`, or
+    after `pushd`, `popd`, `source`, `eval`, a call to a function the command defines, or
+    a program named by a variable it can't read
+  - after a `cd` in an `if`, a `case`, a loop or a pipeline, or after `||`, and anywhere
+    in a loop that has one
+  - after an option of `git` itself that it doesn't know, as in `git -p diff a.rs`, or
+    another program's own option for its folder, as in `make -C src app.rs`
+- **The file of a redirect on a group or a loop** whose body may change folder or end the
+  command, as in `{ cd src; sort; } < names.txt`, even when its path is absolute.
+- **Everything in a command it can't parse**:
+  - one with a mistake, such as an unclosed quote, or with syntax it doesn't know
+  - one longer than 48 KB, such as one that writes a very large file with a heredoc
+  - one with more than 4,096 words and operators, such as `|` and `&&`
+  - one with very many loops, `if`s, `case`s or brackets, above all inside each other, or
+    with brackets inside an array's index, as in `a[b[1]]=x`
+- **A file that a script or a `find … -delete` deletes** when the command doesn't name it.
+- **The old place of what `mv` moves**, when that is a folder, when `mv` has an option the
+  companion doesn't know, such as `--no-clobber`, a wildcard or a path it can't read, or
+  when the exit status doesn't prove the move. A file then lights at its new place, as a
+  change on disk.
+
+Limits on time, on the number of files and on where they are, and files that git ignores,
+come next.
+
+A script can write files that its command doesn't name. So a file in the tree that changes
+on disk while the agent's newest command runs, or within a second of its end, lights as
+that command's. It gets no badge, because you or another program may have changed it. A
+command lights at most 200 files this way. A burst that would pass that, or that changes
+more than 200 folders at once, as a checkout can, lights none of its files.
+
+What a wildcard matches, what a search or `codegraph` prints in the shell, and what an
+unknown tool's input or output names, lights only inside
+[the project](#edits-outside-the-project), and within two limits: 250 ms to look the names
+up, and 200 files. Past either one, a shell command lights only what the command itself
+names, and an unknown tool lights nothing. The same two limits hold for the files a
+command deletes, and those it names without a wildcard may lie outside the project. Past
+either limit, none of them light when the command starts. Once it ends, only a file that
+it names without a wildcard, and whose delete the exit status proves, lights and gets the
+badge. When the agent's own search tool finds more than 200 files, the folder it searched
+lights instead.
+
+A call on something inside a folder that stays closed lights the folder's row.
+
+Files that git ignores light nothing, open no folder and get no badge, so a build doesn't
+fill the tree. `zg` shows their activity until you quit, and
+[`activity.gitignored`](config.md#config-keys) sets how it starts. The feed lists their
+calls either way.
+
+Once its light has gone, a touched name keeps a soft glow in the call's colour that fades
+over eight seconds. So the files of the agent's last few calls stay lit together.
 
 The files of one commit light from the top of the tree down, each 120 ms after the one
 above, or sooner when that would take the last past 1.2 s. A row two calls touch at once
@@ -265,19 +400,18 @@ arrives stops after two minutes. A subagent's touches shimmer too.
 When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can glow. The
 name turns bold instead, and an underline three letters wide moves along it.
 
-The companion draws about 30 frames a second while a row is lit,
-[a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
-[in another folder](#following-the-agents-directory). It draws about 60 while
-[a changed file's row moves](#how-a-changed-files-row-moves), or the tree or a page
-[glides or slows to a stop](#moving-and-folding), and none otherwise.
+How often the companion draws depends on what is lit or moving:
+
+- **About 60 a second** while
+  [a changed file's row moves](#how-a-changed-files-row-moves), the tree or a page
+  [glides or slows to a stop](#moving-and-folding), or [the corner](#the-corner) changes.
+- **About 30** while a row is lit, [a row's menu](#the-menu-for-a-row) opens, or the
+  tree's rows fade in [in another folder](#following-the-agents-directory).
+- **Four** while names only glow.
+- **None** otherwise, until something changes.
+
 `[shimmer] enabled = false` stops all of these, and shows a menu and a new folder's rows
 whole at once. A row's running seconds still count.
-
-While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
-agent reads, changes or commits, and to the new row of one it moves. Such a file inside a
-closed folder is revealed while its call runs and for three seconds after, with the
-shimmer on or off, unless the tree hides its name or
-[`activity.kinds`](config.md#activity-kinds) leaves out the call.
 
 ### How a changed file's row moves
 
@@ -318,9 +452,8 @@ opened closes `delay_seconds` after the last call below it ends, so it stays ope
 call inside it runs; a call whose end never arrives counts as ending when its Claude Code
 turn ends, or two minutes after it started, whichever comes first. A folder you opened,
 closed or toggled with a fold key or a click is never closed for you, and neither is one
-holding your cursor when its time comes. One holding the agent's cursor closes once the
-agent goes elsewhere. `zA` turns auto-collapse on or off until the companion quits, as the
-footer says, and forgets the folders that activity opened so far.
+holding your cursor when its time comes. `zA` turns auto-collapse on or off until the
+companion quits, as the footer says, and forgets the folders that activity opened so far.
 
 ### The menu for a row
 
@@ -373,7 +506,9 @@ that, and the footer says `at most 100 marks`.
   the anchor shrinks the range again.
 - `<Esc>` clears every mark. With nothing marked, it ends a kept name search.
 
-The keys below act on the marked paths, or on the cursor's row when nothing is marked.
+The keys below act on the marked paths, or on the cursor's row when nothing is marked. On
+[a row that counts the rest](#following-the-agents-files), such as `12 more`, they then do
+nothing, and its menu leaves them out.
 
 ### Copying paths
 
@@ -438,7 +573,9 @@ show. The cursor passes over it. Its rows are, from the top:
 
 One peek is open at a time, so opening another closes the first. `]c` and `[c` step it
 through the file's changes. `P` keeps one open under the cursor as it moves, and `P` again
-stops that. While the cursor follows the agent, the kept peek shows each edit as it lands.
+stops that. When the agent edits its file again, the kept peek goes to the new change, but
+not while you are using the tree, so it never jumps as you read. Once you press a key,
+click or turn the wheel, it stays on its change until you press `f` or leave the pane.
 
 ### The page
 
@@ -783,8 +920,9 @@ at the bottom.
 
 Each line is one call. From left to right it shows:
 
-- **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
-  command, a commit, a push, a failure or a denial.
+- **What happened**, as a glyph: a commit, a push, a failure or a denial. Any other call
+  shows [the sign of its tool](reference.md#the-tools), or, when the tool has none, an
+  edit, a new file, a deletion, a read, a search or a command.
 - **What it happened to**: the file's name, the command, a commit's subject, or the name
   of a tool the companion doesn't know. A command is its program and arguments as the
   agent wrote them, without the variables set before it, the program's folder, or anything
@@ -981,9 +1119,12 @@ row, and the menu's marked item never reaches past its own row.
 In tmux, and wherever the backgrounds end at a whole column, the corners are square and no
 background reaches past its rows.
 
-The row under the pointer stays there while files come and go above it. When something
-else moves the rows, or a new call moves the feed's lines, the highlight goes until you
-move the pointer, and a press within 200 ms still goes to the row or line that was there.
+When you change the rows without moving the cursor, the row under the pointer keeps its
+line of the screen. When the agent, git or the disk changes them, the cursor's row keeps
+its line instead, so other rows can move under the pointer. The row under the pointer
+keeps its line then only while the cursor is off screen. When something moves the rows
+under the pointer, or a new call moves the feed's lines, the highlight goes until you move
+the pointer, and a press within 200 ms still goes to the row or line that was there.
 
 ### A finger
 
@@ -1129,8 +1270,13 @@ that decides which show.
 
 - A click on the words for a failure or a command opens the feed, gives it the keys and
   puts its cursor on that call.
-- A narrow pane shortens the words, then leaves them out.
-- A command that reaches 2 seconds after a failure replaces the failure. The words for a
+- The signs of the turn's last four calls stand before the words, the newest last and the
+  older ones fainter. They stay while the agent waits, and go when the turn ends.
+- A new call's sign, new words and a new colour come up in 0.15 seconds, while the older
+  signs slide over to make room. The seconds count without any animation, and with
+  `[shimmer] enabled = false` every change shows at once.
+- A narrow pane shortens the words, then leaves out the signs, then the words.
+- A command or an MCP tool that starts after a failure replaces it. The words for a
   command or a failure stay for at least 1.5 seconds.
 - While the keys sheet is open, the words say how to run a key instead.
 - Once you open the feed, the corner stops showing that failure, even after you close the

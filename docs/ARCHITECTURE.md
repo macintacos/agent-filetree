@@ -139,10 +139,11 @@ feed shows "older activity not loaded" when the oldest line is on screen.
 
 The adapter splits each `shell` call with `shell::parse`. On success it hands the
 sub-commands, the exit status and the output to `tool_paths::shell_success`, which gives
-one record per write or git action the exit status proves: a zero exit proves only the
-sub-commands that must have run (`a || b` proves neither, `a | b` only `b`, and after `;`
-only the last list). A commit that printed its SHA counts whatever the exit status. A git
-action sits at the directory git ran in; writes and the call itself sit at the call's
+one record per write or git action the exit status proves, and one for all the deletes
+through a glob or without that proof (§ Paths a tool call names): a zero exit proves only
+the sub-commands that must have run (`a || b` proves neither, `a | b` only `b`, and after
+`;` only the last list). A commit that printed its SHA counts whatever the exit status. A
+git action sits at the directory git ran in; writes and the call itself sit at the call's
 `workdir`, joined onto the session's directory when it is relative, or at that directory
 when the call names none. The call's plain record comes first unless its first change is a
 write or git action that already sits there, so the first record always names where the
@@ -406,8 +407,13 @@ meanwhile, so `_` goes to where the agent works now. A target with no session dr
 agent's directory: the tree stays, `_` does nothing, and the next session to show, even
 the same one, starts afresh and is followed. Only a move to the agent's directory keeps
 the user's place: `AgentDirectory` remembers the folders open under each root the tree
-leaves, except those auto-collapse would close, and `root_at_agent` opens them again, puts
-the cursor back, and within one worktree keeps the branch until the git read lands.
+leaves, except those auto-collapse would close and those that show only what the agent
+touched, and `root_at_agent` opens them again, and within one worktree keeps the branch
+until the git read lands. `App::restore_cursor` then puts the cursor on the path in
+`Selection::left_at`, where the user last left it, else on its nearest ancestor in the
+tree, else on the first row. Back at the root where the user left it, it first sifts open
+the folders above that path, even when only the agent's activity had opened them.
+`left_at` lasts until the user moves the cursor or something else re-roots the tree.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
@@ -502,16 +508,17 @@ the old path. `Touch::moved_to` says the same of one call, for the light and the
 Focus switches and folded Activity refresh the rows, so badges and ghosts swap with the
 shown family and come back with it until the store evicts the family.
 
-`src/app/hands.rs` holds whose the tree's cursor is, the agent's or the user's.
-`app::dispatch` gives it to the user on every action but `KEEP_HOLDER`'s, as do a click on
-a row and the wheel in `src/app/mouse.rs`. `App::hand_back` gives it back on a focus loss,
-unless `App::has_users_view` finds something the user opened still up, and so does 30 s
-without input in a terminal that never reported focus or reports it elsewhere.
-`App::agent_turn_in` is the one answer to whether the agent may move the tree now: `None`
-while only input can let it, else how long to wait, for a pointer that just moved over the
-tree or a prompt's file that just took the cursor. `Next` says which file takes the cursor
-next. `App::agent_pointer` names the file off screen that `src/ui/pointer.rs` words for
-the footer's corner.
+`src/app/hands.rs` holds whose the tree is, the agent's or the user's, which decides
+whether the agent may take it to another directory. The cursor is always the user's.
+`app::dispatch` gives the tree to the user on every action but `KEEP_HOLDER`'s, as do a
+click on a row and the wheel in `src/app/mouse.rs`. `App::hand_back` gives it back on a
+focus loss, unless `App::has_users_view` finds something the user opened still up, and so
+does 30 s without input in a terminal that never reported focus or reports it elsewhere.
+`App::reveals_in` says when folders may open to the agent's files: `None` while only input
+can let them, else how long to wait after the user's last input or the pointer's last move
+over the tree. `App::agent_turn_in` says the same of a move to another directory, which
+also needs the tree to be the agent's. `App::agent_pointer` names the file off screen that
+`src/ui/pointer.rs` words for the footer's corner.
 
 `src/app/step.rs` moves the cursor through a set of files in row order and opens the
 folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` in
@@ -559,27 +566,32 @@ and the hover stays. While a page is drawn short of its rest,
 drawn.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
-before every frame. While the agent may move the tree, `App::follow_agent` reveals each
-file the shown family read, changed or committed, by `Touch::reveals`, until `FOLLOW_FOR`
-(3 s) after its call ends, and takes the cursor to the next one with `View::move_near`,
-which keeps two rows around it. A call that creates a file is heard before the watcher
-lists the file, so `App::awaits_row` keeps that touch's turn until the row comes or
-`FOLLOW_FOR` passes, while the other files take theirs. Every jump to a file, here and in
-the modules below, ends with `App::show_folder`, which scrolls the folder's row onto the
-screen when both fit. `advance` then closes the folders activity opened once
-`[auto_collapse] delay_seconds` passes after the last call below them ends, by
-`Touch::ended_at`; a user fold change claims a folder for the user, and so does the user's
-cursor in it, while the agent's cursor only puts the close off until it leaves. The frame
-tick runs only while `App::is_animating(drawn_at)` finds a touch under the root, other
-than on the root itself, that shimmers (`Cascades::shimmer`, which the tree view shares),
-a file in flight or line counts running up, or a menu or a new root's tree still opening
-in the frame on screen, so the frame that clears them is always drawn. One sleep wakes the
+before every frame. While folders may open, `App::follow_agent` reveals each file of the
+shown family whose touch `Touch::reveals`, until `FOLLOW_FOR` (3 s) after its call ends.
+`Tree::sift` opens the folders above it to that file alone, and `App::refresh_rows` with
+`Cause::Agent` keeps the cursor on its line of the screen and on `App::selection`, what
+the user last put it on. Only while the cursor is off screen does the row under the
+pointer keep its line instead. So a cursor on `crates` whose row becomes `crates/core` is
+on `crates` again once the row splits. A call that creates a file is heard before the
+watcher lists the file, so a touch counts as revealed only once its row is there. Every
+jump to a file, `f`'s and those of the modules below, ends with `App::show_folder`, which
+scrolls the folder's row onto the screen when both fit. `src/app/on_disk.rs` gives the
+files the watcher sees change while a command runs to that command's call, through
+`Store::files_changed`, which leaves no badge and reveals each. It lists the folders they
+changed in, or none when there are more than `FOUND_LIMIT` (200). `advance` then closes
+the folders activity opened once `[auto_collapse] delay_seconds` passes after the last
+call below them ends, by `Touch::ended_at`; a user fold change claims a folder for the
+user, and so does the cursor in it. The frame tick runs only while
+`App::is_animating(drawn_at)` finds a touch under the root, other than on the root itself,
+that shimmers (`Cascades::shimmer`, which the tree view shares), a file in flight or line
+counts running up, or a menu, a new root's tree or a change in the corner still on its way
+in the frame on screen, so the frame that clears them is always drawn. A name that only
+glows after its call draws every `COOLING_FRAME` (250 ms) instead. One sleep wakes the
 loop at `App::next_wake(now)`, the soonest of the next auto-collapse, the next second a
 row counts for a running call while the shimmer is off, a due move to the agent's
-directory, a file waiting for the cursor and the end of a tap's wait for a second. A
-faster tick runs in its place only while `App::is_gliding()` or
-`App::is_stroking(drawn_at)`, so nothing runs while nothing is lit, moving, opening,
-gliding or waiting.
+directory, a folder waiting to open and the end of a tap's wait for a second. A faster
+tick runs in its place only while `App::is_gliding()` or `App::is_stroking(drawn_at)`, so
+nothing runs while nothing is lit, moving, opening, gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
@@ -625,27 +637,27 @@ is listed. A read badge shows under `read`, and an edited, created or deleted ba
 `write`. A committed or pushed badge shows under `write` or `git`, because a committed
 file was usually written first. A shell command therefore shows under `shell` or `git`
 from its start. One that reads a file also shows under `read`, and one that edits a file
-in place under `write`, both from its start. One that writes a file any other way shows
-under `write` once it ends. `App::shown_touches` returns `ShownTouches`, a borrowed view
-of the family's touches, on one path or on all those within a folder, that finds a touch's
-feed line by call id and skips the touch when that line is hidden, so a hidden call
-neither shimmers, opens folders nor scrolls the tree. A touch whose line has left the feed
-still shows, because only the line says what kind of call it was. A badge outlives its
-call's line, so `App::shown_badges` goes by the badge alone. Auto-collapse's timing, the
-header, the footer's count of files written outside the project, the `go` palette and
-following the agent's directory read the unfiltered activity.
+in place or surely deletes one under `write`, both from its start. One that writes a file
+any other way shows under `write` once it ends. `App::shown_touches` returns
+`ShownTouches`, a borrowed view of the family's touches, on one path or on all those
+within a folder, that finds a touch's feed line by call id and skips the touch when that
+line is hidden, so a hidden call neither shimmers nor opens folders, and `f` passes over
+its files. A touch whose line has left the feed still shows, because only the line says
+what kind of call it was. A badge outlives its call's line, so `App::shown_badges` goes by
+the badge alone. Auto-collapse's timing, the header, the footer's count of files written
+outside the project, the `go` palette and following the agent's directory read the
+unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in
 `(see @app/[slug]).`, so it asks its caller which spelling exists, trying the text as
 written first and at most 100 spellings a text. What reaches the app is absolute paths
 that existed. `App::note_prompts` keeps the shown root's newest prompt, and `App::advance`
-takes it before the live activity: it reveals each path and puts the cursor on the first,
-silently passing over a path the tree hides. It drops the prompt instead when it is over
-10 s old, since a Claude Code attach reads every prompt in the file, when the last input
-is within `BUSY_FOR`, or while a palette, the search prompt, the feed or a page has the
-keys. `App::hold_cursor` then keeps the agent from moving the tree for `HOLD_FOR`. It
-never re-roots.
+takes it before the live activity: it opens the folders above each path with `Tree::sift`
+and leaves the cursor where it is, silently passing over a path the tree hides. It drops
+the prompt instead when it is over 10 s old, since a Claude Code attach reads every prompt
+in the file, when the last input is within `BUSY_FOR`, or while a palette, the search
+prompt, the feed or a page has the keys. It never re-roots.
 
 `src/app/references.rs` keeps, for each session family, the lines its root session's
 replies named, newest reply first and at most `REFERENCE_CAP` a family, which `gr` lists.
@@ -707,7 +719,10 @@ it room, and the counts, or a notice in their place, and words every `Notice`.
 `ui/corner.rs` draws the icon at the footer's right end and what the agent is doing beside
 it, which `App::agent_state` in `app/corner.rs` works out from the connection and the
 shown family's feed, or the pointer to its file off screen, or the keys sheet's own line;
-`ui/command.rs` shortens the command it names. `App::advance` notes which call the corner
+`ui/command.rs` shortens the command it names. `app/signs.rs` picks the sign of a call's
+tool from `Signs`, for the corner's strip of recent calls, the feed and the rows.
+`App::settle_corner` in `app/corner_motion.rs` takes what the corner says now and returns
+how this frame draws it on the way there. `App::advance` notes which call the corner
 names, so that a name stays for 1.5 seconds, and `App::note_input` ends its word on the
 files the last turn changed. Each control draws within cells that do not depend on what it
 says, so nothing moves under the pointer. `App::next_agent_change` and the 3 s limit on a
@@ -785,16 +800,17 @@ over an earlier one. `App::set_areas` places the tree's rows and each folder's i
 `App::place_toggles` the header's toggles. A new control adds a `Target` variant and its
 arm in `App::click_target`. A left press records its target and what the row or feed line
 shows, a path or a call, and the release clicks that when it is over the same cells,
-because the rows can change in between. Nothing moves a row under the pointer:
-`App::refresh_rows` holds the pointed row on its line with `View::hold`, and
-`App::note_shift`, at the end of `App::advance`, clears the hover when something else slid
-another row or feed line there. A press within `SHIFT_GRACE` of that goes to the one that
-was there before. The wheel scrolls the tree with `View::wheel`, which leaves the cursor
-behind until something moves it. `App::reachable_at` leaves out the targets a palette or
-the menu covers, for a press and for a hover alike, so nothing lights that a click cannot
-use. `Mouse::spent` remembers the last clicked key, list item or corner's words for a call
-until the pointer moves, so what its click uncovers neither lights nor takes the second
-click of a double-click.
+because the rows can change in between. After a user's change that leaves the cursor on
+its node, `App::refresh_rows` holds the pointed row on its line with `View::hold`. After
+any other cause it holds the cursor's row while that is on screen, so rows can slide under
+the pointer. `App::note_shift`, at the end of `App::advance`, clears the hover when
+another row or feed line has slid there. A press within `SHIFT_GRACE` of that goes to the
+one that was there before. The wheel scrolls the tree with `View::wheel`, which leaves the
+cursor behind until something moves it. `App::reachable_at` leaves out the targets a
+palette or the menu covers, for a press and for a hover alike, so nothing lights that a
+click cannot use. `Mouse::spent` remembers the last clicked key, list item or corner's
+words for a call until the pointer moves, so what its click uncovers neither lights nor
+takes the second click of a double-click.
 
 What a click, a drag of the rule and the wheel do to the feed is in `src/app/feed.rs`. The
 rule is the one control that acts on the press. A feed that doesn't hold the keys stays on
@@ -1574,12 +1590,13 @@ without `--pane`, follows OpenCode only.
 
 `src/tool_paths.rs`, in the library, finds which existing files and folders a call names,
 for both agents. Each agent's mapper stays free of I/O and returns `Unresolved` records:
-an Activity, the paths the call itself names (`named`), and what only a lookup turns into
-paths (`found`): text that may name more, or a move whose destination the disk decides.
-`resolve` looks both up through a `World`, which passes in the disk, the clock and the
-project's folders, so tests replace all three. `resolve_on_disk` is the real one. The
-Claude Code hook calls it before it writes the session file. The OpenCode follower calls
-it in `spawn_blocking`, for live events and for the Backfill.
+an Activity, the paths the call itself names (`named`), and what only a lookup can settle
+(`found`): text that may name more, globs to match, what a delete is about to take, a move
+whose destination the disk decides, or what must be gone once a delete has run. `resolve`
+looks both up through a `World`, which passes in the disk, the clock and the project's
+folders, so tests replace all three. `resolve_on_disk` is the real one. The Claude Code
+hook calls it before it writes the session file. The OpenCode follower calls it in
+`spawn_blocking`, for live events and for the Backfill.
 
 `src/shell/line.rs` parses a command line with the `brush-parser` crate and turns it into
 the steps a shell takes: each simple command, a nested list for each part that changes
@@ -1591,10 +1608,10 @@ in bytes, doubled for each word that opens a construct, such as `(`, `{`, `if` o
 twice for a `case`. A line longer than 48 KiB, with more than 4,096 tokens, or whose work
 is over 4,194,304, is not parsed. No closing word lowers the work, because `}` or `done`
 may be a plain argument and a `)` may end a `case` pattern. Such a line, and any other the
-parser rejects, is one sub-command of which nothing is known. `line.rs` unquotes words
-itself, in one pass, because the parser's own word reader takes exponential time on nested
-expansions. A line is not parsed either when a word other than a heredoc's body starts
-with an array element whose index could nest something, as in `a[$((1))]=x`.
+parser rejects, is one sub-command of which nothing is known. `word.rs` unquotes words
+itself, in one pass (`Word::read`), because the parser's own word reader takes exponential
+time on nested expansions. A line is not parsed either when a word other than a heredoc's
+body starts with an array element whose index could nest something, as in `a[$((1))]=x`.
 
 A sub-command's text ends with each heredoc it opens, down to its closing tag, so it reads
 as a command again. `src/shell/written.rs` splits that text with the same tokenizer for
@@ -1619,9 +1636,24 @@ paths exists. An `mv` or `git mv` is one `Effect::Move` for each file it moves, 
 the line doesn't say where each one landed. One with an option the parser doesn't know,
 such as `-t`, or an operand it can't resolve has no effect. `shell_success` gives each a
 record of its own with `Found::Move`, which `resolve` turns into the file's old and new
-paths when the old one is gone and the new one is a file, and drops otherwise. A read or
-an edit lights only files, a search lights folders too, and any other program lights only
-files.
+paths when the old one is gone and the new one is a file, and drops otherwise.
+
+An `rm` or `git rm` is an `Effect::Write` for each path it names and an `Effect::Delete`
+for its globs, and what it deletes exists only before it runs. `SubCommand::deletes`, set
+only when the command surely runs, says what it takes: files, or folders too when the
+delete is recursive. A `Glob` says so itself, because one that ends in `/` takes only
+folders. `shell_call` looks up both, each a `Target`, while the call starts, and at no
+later phase. A `Target::Path` is never matched as a glob, and is looked up outside the
+project too. A named path whose delete the exit status proves needs no more, because its
+write says so, even in a history loaded after the file is gone. For the rest,
+`shell_success` adds one record that names no path, `Activity::ends_started_deletes`, and
+the store badges the paths that the call's own touches say it started to delete. The
+record carries in `Found::Gone` each glob whose delete the exit status can't prove, as
+with an `rm` in a loop, and every named path, since a later command may have written it
+again. `resolve` drops the record when something they take is left or the time is up.
+
+A read or an edit lights only files, a search lights folders too, and any other program
+lights only files.
 
 `unknown_tool` reads every string in a tool's input and, once it succeeded, its output,
 including JSON held in a string. A string whose key contains `path`, `file`, `dir`,
@@ -1644,5 +1676,16 @@ session's directory on OpenCode, and `$CLAUDE_PROJECT_DIR`, else the payload's `
 Claude Code. Outside git the project is home itself. `capped` applies the same 200 to the
 agents' own search tools, and names the searched folder instead.
 
-In the store, `Touch::reveals` says whether the call read, changed or committed the file,
-even if it failed. Only such a touch opens a closed folder or takes the agent's cursor.
+In the store, `Touch::reveals` says whether a closed folder opens to show the file. It
+holds for every file a call read, changed or committed, even if the call failed, for every
+file that changed on disk while a command ran, and for the first `FOUND_REVEALED` (10)
+files of any other call.
+
+`src/shell/word.rs` works out what a word of a command stands for where the line alone
+says: a variable the line sets to plain text, `{a,b}`, and the values a `for` loop gives
+its variable, up to `MAX_WORDS` (64) words. A variable set after `&&` is known for the
+rest of that list alone, and a word that a variable makes longer than `LONGEST_PATH`
+(4,096 bytes) isn't known. Nor is a value that takes all the variables together past
+`MAX_HELD` (16 KiB). A word with `*` or `?` stays a pattern in `Names::globs`, and becomes
+a record with `Found::Matches`, which `resolve` matches against the disk one path part at
+a time. The record keeps its kind however many files it matches, up to `FOUND_LIMIT`.

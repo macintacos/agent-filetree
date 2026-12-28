@@ -2,6 +2,32 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
+## Unreleased
+
+The next release shows more of the files that the agent's commands touch, and which tool touches them. It also leaves the cursor to you, so press `f` where you relied on the tree to follow the agent. You don't need to change your config file.
+
+### Added
+
+- Shows which tool the agent is running. The row of a file that a command works on takes the tool's icon until its light and glow fade, such as a magnifier for `rg`, `.*` for `sed` and a logo for `git`. The list of calls that `A` opens uses the same icons. They need a Nerd Font.
+- Takes icons for your own tools, under `[theme.tools]` in the config file, such as `make = { icon = "⚒", colour = "yellow" }`.
+- Shows the agent's last four calls as icons in the bottom right corner while its turn lasts, beside the command that runs now. A new icon comes up in place in 0.15 seconds, and the older ones slide over.
+- Keeps the files of the agent's last calls lit. Once a call ends, its files' names keep a soft glow that fades over eight seconds. To turn it off with the other lights, set `enabled = false` under `[shimmer]`.
+- Lights the files that change on disk while a command of the agent runs, such as those a script writes, even though the command doesn't name them.
+- Follows a shell command's variables, `{a,b}`, `*`, `?` and `for` loops to the files they name, so `for f in src/*.rs; do wc -l $f; done` lights each file. Files that `rm src/*.rs` deletes keep their rows, struck through, and so do the folders that `rm -r src/*` deletes.
+- Marks the files that `rm` deletes when more commands follow it, as in `rm a.rs; ls`, and when it runs in a `for` loop, once they are gone from disk.
+- Marks the files that `git rm` deletes, as it does those of `rm`.
+- Lights the files that `cp` copies from as read.
+- Adds `zg`, which shows or hides the agent's activity on files that git ignores. It starts hidden. To start with it shown, set `gitignored = true` under `[activity]`.
+
+### Changed
+
+- **The agent no longer moves the cursor.** The selection stays on the row where you left it, and on the same line of the screen while folders open around it. Press `f` to go to the file the agent is on. The tree used to follow the agent until you pressed a key, and `f` gave the cursor back to it. When the agent moves to another directory and comes back, the cursor returns to the file where you left it.
+- Opens a folder to only the files the agent touched in it, and counts the rest in one dim row, such as `12 more`. Click that row to show them all. Folders that lead to one place share a row, such as `crates/core/src`.
+- Opens folders for a search or any other call that names files too, for its first ten files. It used to light only the closed folder.
+- Leaves files that git ignores dark: the agent's activity on them opens no folder, lights no row and leaves no badge, unless you turn it on with `zg`. A build no longer fills the tree.
+- Shows a file you name with `@` in a prompt without moving the cursor to it.
+- Names a command in the bottom right corner as soon as it starts, not after two seconds, and names a running MCP tool too. The time still shows from two seconds.
+
 ## 0.1.0
 
 agent-filetree 0.1.0 shows what the agent did to a file in how its row moves, lights the files the agent works on through any tool, shell commands included, and works by thumb in Rex's iPhone and iPad app. It also removes guards, so if you used them, read the steps under Removed before you upgrade.

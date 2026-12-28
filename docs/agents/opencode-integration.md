@@ -41,16 +41,18 @@ These rules govern the OpenCode adapter in the Rust crates and the reporter plug
   `metadata.exit`. MCP tools run through `execute` by default: its `code` input calls
   them, and its success lists each call's `tool` and `input` in `metadata.toolCalls[]`. An
   MCP tool called directly has an id of its own, such as `probe_direct_text_tool`.
-- **Never guess from a shell command.** Report a path when the command names it literally,
-  or when a search or an unknown tool prints it, it lies in the project and it exists. A
-  path the command names must exist too, but can lie outside the project. An unknown
-  tool's input counts as what it prints does. Report no path from inside a command
-  substitution, or for a command that may never have run: the pipeline after `||`, the
-  body of a loop, an `if`, a `case` or a function, a call to a function the line defines,
-  and what follows such a call, an `exec` of another program, or an `exit` that may have
-  ended the line with status 0. Resolve no relative path once the line may have changed to
-  a folder you can't name. Trust a commit only through the SHA it printed. A wrong badge
-  misleads the user; a missing one only waits for the rescan.
+- **Never guess from a shell command.** Report a path when the command names it literally
+  or through a `*`, a `?` or a variable the line sets, or when a search or an unknown tool
+  prints it, it lies in the project and it exists. A path the command names must exist
+  too, but can lie outside the project unless a `*` or a `?` matched it. An unknown tool's
+  input counts as what it prints does. Report no path from inside a command substitution,
+  or for a command that may never have run: the pipeline after `||`, the body of a loop
+  other than a `for` over names you can read, the body of an `if`, a `case` or a function,
+  a call to a function the line defines, and what follows such a call, an `exec` of
+  another program, or an `exit` that may have ended the line with status 0. Resolve no
+  relative path once the line may have changed to a folder you can't name. Trust a commit
+  only through the SHA it printed. A wrong badge misleads the user; a missing one only
+  waits for the rescan.
 - **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of

@@ -65,11 +65,12 @@ git push -u origin HEAD
 
 ## The corner and the activity
 
-1. Ask: "Run `sleep 8` with your shell tool." Look for: after about two seconds, `sleep 8`
-   and its running time in the bottom right corner, beside a cyan icon, and both gone soon
-   after the command ends. Then ask: "Run `cat missing.txt` with your shell tool, then
-   read README.md." Look for: `cat missing.txt · exit 1`, its end in red, in the corner
-   for five seconds. Then ask for a one-line edit to two files and touch no key. Look for:
+1. Ask: "Run `sleep 8` with your shell tool." Look for: `sleep 8` coming up in the bottom
+   right corner beside a cyan icon, its running time after about two seconds, and both
+   gone soon after the command ends. The seconds should count without anything else
+   moving. Then ask: "Run `cat missing.txt` with your shell tool, then read README.md."
+   Look for: `cat missing.txt · exit 1`, its end in red, in the corner for five seconds.
+   Then ask for a one-line edit to two files and touch no key. Look for:
    `2 files changed  w` in the corner once the turn ends, and a click on it taking the
    cursor to one of them.
 2. In the companion, press `A`. Look for: the activity open below the tree, in no more
@@ -87,8 +88,8 @@ Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look
 ## An agent search
 
 1. Ask: "Use your grep tool to search the src folder for println." Look for: the `src` row
-   shimmering cyan while the search runs, then src/main.rs shimmering, or `src` again if
-   it is closed, which it stays; and a feed line reading `src +1` after the search glyph.
+   shimmering cyan while the search runs, then src/main.rs shimmering, with `src` opening
+   to it if it was closed; and a feed line reading `src +1` after the search glyph.
 2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
    shimmering until the search ends, a `glob` feed line while it runs, then README.md
    shimmering and the feed line reading `README.md`; `<CR>` on it reveals README.md.
@@ -119,7 +120,7 @@ naming one of them.
    longer yellow, though their pencils still are.
 5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
    Look for: a feed line with the created glyph, in green, and src/util.rs badged, with
-   the tree's cursor on it.
+   the tree's cursor where you left it.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
 7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look
@@ -128,8 +129,8 @@ naming one of them.
 8. Ask the agent to create src/extra.rs with its write tool. Look for: the sidebar's count
    going up by one.
 9. Ask: "Move src/extra.rs to extra.rs with mv." Look for: the name flying from its old
-   row to a new one below, with a green trail that fades, the cursor on the new row, and
-   the old row struck through and dim, with the icon of a Rust file.
+   row to a new one below, with a green trail that fades, and the old row struck through
+   and dim, with the icon of a Rust file.
 
 ## A shell commit and push
 
@@ -203,8 +204,8 @@ command." Look for:
    tree's cursor. Clear the prompt before going on.
 5. Collapse `src`, move the cursor to README.md, and move focus back to OpenCode. Leave
    the companion's keys and mouse alone for five seconds, then send
-   `What does @src/main.rs do?` Look for: `src` open and the cursor on src/main.rs as soon
-   as you send it.
+   `What does @src/main.rs do?` Look for: `src` open as soon as you send it, and the
+   cursor still on README.md.
 
 ## A line the agent names
 
@@ -365,20 +366,20 @@ Before each step:
   seconds.
 
 1. Ask: "Run `cat src/main.rs` with your shell tool, and use no other tool." Look for:
-   `src` opening, src/main.rs shimmering blue with the cursor on it and then showing the
-   read badge, and a feed line reading `cat src/main.rs` after a terminal sign, which is
-   blue once the command ends.
+   `src` opening to src/main.rs, which shimmers blue and then shows the read badge, the
+   cursor staying where it was, and a feed line reading `cat src/main.rs` after a terminal
+   sign, which is blue once the command ends.
 2. Ask: "Run `grep -rn println src` with your shell tool, and use no other tool." Look
-   for: `src` shimmering cyan and staying closed, and a feed line naming the command.
+   for: `src` opening to the files that match, which shimmer cyan with a magnifier on
+   their rows and get no badge, and a feed line naming the command.
 3. Ask: "Run `perl -pi -e 's/println/print/' src/main.rs` with your shell tool, and use no
-   other tool." Look for: `src` opening, src/main.rs shimmering yellow with the cursor on
-   it and then showing the edited badge, and a yellow terminal sign in the feed. In Claude
-   Code, ask for `s/print/println/` instead, because the first run already changed the
-   file.
+   other tool." Look for: `src` opening, src/main.rs shimmering yellow and then showing
+   the edited badge, and a yellow `.*` sign in the feed. In Claude Code, ask for
+   `s/print/println/` instead, because the first run already changed the file.
 4. Skip this step if the agent has no MCP tool that takes a file's path. Ask it to call
-   that tool on src/main.rs, and to use no other tool. Look for: `src` shimmering cyan and
-   staying closed, and a feed line naming the tool, which in OpenCode is usually
-   `execute`.
+   that tool on src/main.rs, and to use no other tool. Look for: `src` opening to
+   src/main.rs, which shimmers cyan and gets no badge, and a feed line naming the tool,
+   which in OpenCode is usually `execute`.
 
 ## The installer
 
