@@ -1,5 +1,6 @@
-//! The shimmer, a light that crosses the name the agent works on: how far each cell has gone at a
-//! moment, and what it draws in.
+//! The shimmer, a light on the name the agent works on: it crosses the name while a call runs, and
+//! writes, strikes, lands on or presses the name as the call changes the file. How far each cell has
+//! gone at a moment, and what it draws in.
 
 use std::f32::consts::PI;
 use std::time::Duration;
@@ -22,8 +23,52 @@ const FADE: f32 = 0.3;
 /// How long the name then takes to settle into the colour it rests in, in seconds.
 const SETTLE: f32 = 0.45;
 
+/// How far the light of a stroke reaches to each side of its point, in cells.
+const POINT: f32 = 3.5;
+
+/// How long a new name takes to be written, in seconds.
+const WRITE: f32 = 0.22;
+
+/// How long the line through a deleted name takes, in seconds.
+const STRIKE: f32 = 0.15;
+
+/// How long an edit takes to press to its full strength, in seconds.
+const PRESS: f32 = 0.1;
+
+/// How long a count takes to run up.
+pub const COUNT: Duration = Duration::from_millis(280);
+
+/// How long a stroke's light stays before it cools, in seconds.
+const HOLD: f32 = 0.3;
+
+/// The same for a deleted name.
+const STRUCK_HOLD: f32 = 0.12;
+
+/// How long a stroke's light takes to cool, in seconds.
+const COOL: f32 = 0.3;
+
+/// How far a moved file's name has sunk into its new row while the file flies there.
+const PLACEHOLDER: f32 = 0.7;
+
 /// The blank cells past a name that a light fades out over.
 pub const SPILL: u16 = 2;
+
+/// What the light does on a row.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Motion {
+    /// Crosses the name again and again while the call runs.
+    #[default]
+    Cross,
+    /// Writes a new file's name in, from its start.
+    Write,
+    /// Strikes a deleted file's name through, from its end.
+    Strike,
+    /// Comes to rest on a moved file's name once the file has flown to its row.
+    Land,
+    /// Crosses the name until the size of the edit is known, then lights all of it, as strongly
+    /// as this [`weight`].
+    Press(f32),
+}
 
 /// The shimmer of one call on one row at one moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,6 +79,9 @@ pub struct Shimmer {
     pub age: Duration,
     /// How long the call ran before it ended.
     pub ran: Duration,
+    pub motion: Motion,
+    /// How long into `age` a motion other than [`Motion::Cross`] starts.
+    pub waits: Duration,
 }
 
 /// How far a light has taken one cell, each from 0 to 1.
@@ -46,6 +94,10 @@ pub struct Lighting {
     /// Whether it is marked where the terminal's colours are unknown: the letters at a shimmer's
     /// middle.
     pub is_marked: bool,
+    /// How far the text has sunk into its ground.
+    pub hidden: f32,
+    /// Whether the line through a deleted name has yet to reach it.
+    pub is_unstruck: bool,
 }
 
 impl Shimmer {
@@ -60,24 +112,186 @@ impl Shimmer {
     /// Whether it still changes an icon and name `width` cells wide.
     #[must_use]
     pub fn is_lit(&self, width: u16) -> bool {
-        self.age.as_secs_f32() < self.out_at(width) + SETTLE
+        if let Some(crossing) = self.crossing_after() {
+            return crossing.is_lit(width);
+        }
+
+        self.stroke_length().map_or_else(
+            || self.age.as_secs_f32() < self.out_at(width) + SETTLE,
+            |length| self.since_start() < length,
+        )
+    }
+
+    /// Whether its stroke is under way: the quick part, before the light stays and cools.
+    #[must_use]
+    pub fn is_stroking(&self) -> bool {
+        let since = self.since_start();
+
+        match self.motion {
+            Motion::Cross | Motion::Land => false,
+            Motion::Write => since < WRITE,
+            Motion::Strike => since < STRIKE,
+            Motion::Press(_) => (0.0..PRESS).contains(&since),
+        }
     }
 
     /// Whether it is still on its first way over an icon and name `width` cells wide.
     #[must_use]
     pub fn is_arriving(&self, width: u16) -> bool {
-        self.age.as_secs_f32() < pass(width)
+        let crosses = match self.motion {
+            Motion::Cross => true,
+            Motion::Press(_) => self.age < self.waits,
+            Motion::Write | Motion::Strike | Motion::Land => false,
+        };
+
+        crosses && self.age.as_secs_f32() < pass(width)
     }
 
     /// How cell `cell` of an icon and name `width` cells wide looks.
     #[must_use]
     pub fn look(&self, cell: u16, width: u16) -> Lighting {
+        if let Some(crossing) = self.crossing_after() {
+            return crossing.look(cell, width);
+        }
+
+        let look = match self.motion {
+            Motion::Cross => self.crossing(cell, width),
+            Motion::Write => self.writing(cell, width),
+            Motion::Strike => self.striking(cell, width),
+            Motion::Land => self.landing(),
+            Motion::Press(weight) => self.pressing(weight, cell, width),
+        };
+
+        Lighting {
+            glow: look.glow * envelope(cell, width),
+            ..look
+        }
+    }
+
+    /// The crossing that a call still running once its stroke is over goes on with.
+    fn crossing_after(&self) -> Option<Self> {
+        let over = self.waits + Duration::from_secs_f32(self.stroke_length()?);
+        let crossing = self.after(over).filter(|_| self.ran > over)?;
+
+        Some(Self {
+            motion: Motion::Cross,
+            ..crossing
+        })
+    }
+
+    /// How long its stroke changes the row from its start, in seconds; `None` for a crossing.
+    fn stroke_length(&self) -> Option<f32> {
+        match self.motion {
+            Motion::Cross => None,
+            Motion::Write => Some(WRITE + HOLD + COOL),
+            Motion::Strike => Some(STRIKE + STRUCK_HOLD + COOL),
+            Motion::Land => Some(HOLD + COOL),
+            Motion::Press(_) => Some(PRESS + HOLD + COOL),
+        }
+    }
+
+    /// How long ago its stroke started, in seconds; negative while it waits.
+    fn since_start(&self) -> f32 {
+        self.age.as_secs_f32() - self.waits.as_secs_f32()
+    }
+
+    fn writing(&self, cell: u16, width: u16) -> Lighting {
+        let since = self.since_start();
+        if since < 0.0 {
+            return Lighting {
+                hidden: 1.0,
+                ..Lighting::default()
+            };
+        }
+
+        let x = f32::from(cell);
+        let edge = eased(since / WRITE) * (f32::from(width) + 3.2) - 0.5;
+        let written = smooth((edge - x) / 1.6);
+        let heat = cooling(since - WRITE, HOLD);
+        let point = if since < WRITE {
+            falloff(edge - x, POINT)
+        } else {
+            0.0
+        };
+
+        Lighting {
+            tint: heat,
+            glow: point.max(0.8 * written * heat),
+            hidden: 1.0 - written,
+            ..Lighting::default()
+        }
+    }
+
+    fn striking(&self, cell: u16, width: u16) -> Lighting {
+        let since = self.since_start();
+        if since < 0.0 {
+            return Lighting {
+                is_unstruck: true,
+                ..Lighting::default()
+            };
+        }
+
+        let (x, end) = (f32::from(cell), f32::from(width) + 1.0);
+        let edge = end - eased(since / STRIKE) * end;
+        let is_unstruck = x < edge;
+        let heat = cooling(since - STRIKE, STRUCK_HOLD);
+        let point = if since < STRIKE {
+            falloff(x - edge, POINT)
+        } else {
+            0.0
+        };
+        let struck = if is_unstruck { 0.0 } else { 0.7 * heat };
+
+        Lighting {
+            tint: heat,
+            glow: point.max(struck),
+            is_unstruck,
+            ..Lighting::default()
+        }
+    }
+
+    fn landing(&self) -> Lighting {
+        let since = self.since_start();
+        if since < 0.0 {
+            return Lighting {
+                hidden: PLACEHOLDER,
+                ..Lighting::default()
+            };
+        }
+
+        let heat = cooling(since, HOLD);
+        Lighting {
+            tint: heat,
+            glow: 0.9 * heat,
+            ..Lighting::default()
+        }
+    }
+
+    fn pressing(&self, weight: f32, cell: u16, width: u16) -> Lighting {
+        let crossing = self.crossing(cell, width);
+        let since = self.since_start();
+        if since < 0.0 {
+            return crossing;
+        }
+
+        let heat = cooling(since - PRESS, HOLD);
+        let pressed = smooth(since / PRESS);
+        let lifted = 1.0 - pressed;
+        Lighting {
+            tint: crossing.tint.max(pressed) * heat,
+            glow: (crossing.glow * lifted).max(weight * pressed * heat),
+            ..Lighting::default()
+        }
+    }
+
+    fn crossing(&self, cell: u16, width: u16) -> Lighting {
         let (age, ran) = (self.age.as_secs_f32(), self.ran.as_secs_f32());
         let (pass, out_at) = (pass(width), self.out_at(width));
         let x = f32::from(cell) + 0.5;
+        let is_arriving = age < pass;
 
         // The first pass always finishes. On a later one the light rolls to a stop as it fades.
-        let since_end = if self.is_arriving(width) {
+        let since_end = if is_arriving {
             0.0
         } else {
             (age - ran).clamp(0.0, FADE)
@@ -85,7 +299,7 @@ impl Shimmer {
         let moved = age.min(ran.max(pass)) + since_end - since_end * since_end / (2.0 * FADE);
         let middle = SPEED * (moved % pass) - REACH;
 
-        let arrived = if self.is_arriving(width) {
+        let arrived = if is_arriving {
             smooth((middle - x) / REACH + 1.0)
         } else {
             1.0
@@ -99,8 +313,9 @@ impl Shimmer {
 
         Lighting {
             tint: arrived * (1.0 - settled),
-            glow: falloff(x - middle) * left * envelope(cell, width),
+            glow: falloff(x - middle, REACH) * left,
             is_marked: left > 0.0 && (x - middle).abs() < 1.5 && is_letter(cell, width),
+            ..Lighting::default()
         }
     }
 
@@ -126,15 +341,53 @@ pub fn longest_light() -> Duration {
     Duration::from_secs_f32(pass(ICON_WIDTH + LONGEST_NAME) + FADE + SETTLE)
 }
 
+/// How strongly an edit that changed `lines` lines presses, from 0 to 1: a hundred or more press
+/// fully, and each tenth of that presses less by the same step.
+#[must_use]
+pub fn weight(lines: u64) -> f32 {
+    let lines = f32::from(u16::try_from(lines).unwrap_or(u16::MAX).max(1));
+
+    (0.4 + 0.3 * lines.log10()).min(1.0)
+}
+
+/// What a count that runs from `from` to `to` says `since` it began: a count that goes down is right
+/// at once.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "a count on its way, which ends on `to` itself"
+)]
+pub fn counted(from: u64, to: u64, since: Duration) -> u64 {
+    if since >= COUNT || from >= to {
+        return to;
+    }
+
+    let part = eased(since.as_secs_f32() / COUNT.as_secs_f32());
+    from + ((to - from) as f32 * part) as u64
+}
+
+/// How warm a light still is `since` seconds after its stroke ended, from 1 to 0, when it stays
+/// for `hold` before it cools.
+fn cooling(since: f32, hold: f32) -> f32 {
+    1.0 - smooth((since - hold) / COOL)
+}
+
+/// From 0 to 1 as `t` goes from 0 to 1, fast and then slower.
+fn eased(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
 /// From 0 to 1 as `t` goes from 0 to 1, starting and stopping gently.
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A raised cosine: 1 at the light's middle, 0 from [`REACH`] on.
-fn falloff(distance: f32) -> f32 {
-    f32::midpoint(1.0, (PI * (distance.abs() / REACH).min(1.0)).cos())
+/// A raised cosine: 1 at the light's middle, 0 from `reach` on.
+fn falloff(distance: f32, reach: f32) -> f32 {
+    f32::midpoint(1.0, (PI * (distance.abs() / reach).min(1.0)).cos())
 }
 
 fn is_letter(cell: u16, width: u16) -> bool {
@@ -205,6 +458,7 @@ impl Light {
         if contrast(own, row_ground) >= MIN_CONTRAST {
             text = readable(text, self.text, ground);
         }
+        let text = mix(text, ground, percent(look.hidden));
 
         let ground = if ground == row_ground {
             row
@@ -212,7 +466,10 @@ impl Light {
             Color::from(ground)
         };
 
-        let style = Style::new().fg(Color::from(text)).bg(ground);
+        let mut style = Style::new().fg(Color::from(text)).bg(ground);
+        if look.is_unstruck {
+            style = style.remove_modifier(Modifier::CROSSED_OUT);
+        }
         if look.tint < 0.5 {
             return style;
         }
@@ -278,11 +535,142 @@ mod tests {
     }
 
     fn shimmer(age: Duration, ran: Duration) -> Shimmer {
+        stroke(Motion::Cross, age, ran)
+    }
+
+    /// A light that makes `motion` from the start of its call.
+    fn stroke(motion: Motion, age: Duration, ran: Duration) -> Shimmer {
         Shimmer {
             colour: Color::Yellow,
             age,
             ran,
+            motion,
+            waits: Duration::ZERO,
         }
+    }
+
+    /// How each cell of an icon and name looks, `age` ms into `motion` for a call that has ended.
+    fn stroke_looks(motion: Motion, age: u64, width: u16) -> Vec<Lighting> {
+        let shimmer = stroke(motion, ms(age), Duration::ZERO);
+        (0..width).map(|cell| shimmer.look(cell, width)).collect()
+    }
+
+    fn glows(looks: &[Lighting]) -> Vec<f32> {
+        looks.iter().map(|look| look.glow).collect()
+    }
+
+    #[test]
+    fn a_new_name_is_written_from_its_start_within_a_quarter_second() {
+        for width in WIDTHS {
+            let hidden = |age| {
+                let looks = stroke_looks(Motion::Write, age, width);
+                looks.iter().map(|look| look.hidden).collect::<Vec<_>>()
+            };
+
+            let half_way = hidden(40);
+            assert!(half_way.is_sorted(), "{half_way:?}");
+            assert!(half_way[0] < 0.1, "{half_way:?}");
+            assert!(half_way[usize::from(width) - 1] > 0.9, "{half_way:?}");
+            assert!(hidden(250).iter().all(|&hidden| hidden <= 0.0), "{width}");
+        }
+    }
+
+    #[test]
+    fn a_deleted_name_is_struck_from_its_end_within_a_fifth_of_a_second() {
+        for width in WIDTHS {
+            let unstruck = |age| {
+                let looks = stroke_looks(Motion::Strike, age, width);
+                looks.iter().filter(|look| look.is_unstruck).count()
+            };
+            let half_way = stroke_looks(Motion::Strike, 40, width);
+
+            assert!(half_way.is_sorted_by_key(|look| !look.is_unstruck));
+            assert_eq!(unstruck(0), usize::from(width));
+            assert!((1..usize::from(width)).contains(&unstruck(40)), "{width}");
+            assert_eq!(unstruck(200), 0, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_stroke_waits_its_turn_with_the_row_as_it_was_before() {
+        let waiting = |motion| {
+            let waits = ms(120);
+            let shimmer = Shimmer {
+                waits,
+                ..stroke(motion, ms(100), Duration::ZERO)
+            };
+            (2..12)
+                .map(|cell| shimmer.look(cell, 12))
+                .collect::<Vec<_>>()
+        };
+
+        let written = waiting(Motion::Write);
+        assert!(written.iter().all(|look| look.hidden >= 1.0));
+        assert!(written.iter().all(|look| look.glow <= 0.0));
+        let struck = waiting(Motion::Strike);
+        assert!(struck.iter().all(|look| look.is_unstruck));
+        assert!(struck.iter().all(|look| look.glow <= 0.0));
+        let landed = waiting(Motion::Land);
+        assert!(landed.iter().all(|look| (0.5..0.9).contains(&look.hidden)));
+    }
+
+    #[test]
+    fn a_bigger_edit_glows_harder_in_the_same_time() {
+        let (small, large) = (Motion::Press(weight(2)), Motion::Press(weight(400)));
+        let strongest = |motion| {
+            let frames = (0..1_500).step_by(16);
+            let glows = frames.map(|age| stroke_looks(motion, age, 12)[4].glow);
+            glows.fold(0.0, f32::max)
+        };
+        let out_at = |motion| {
+            let is_lit = |&age: &u64| stroke(motion, ms(age), Duration::ZERO).is_lit(12);
+            (0..5_000).find(|age| !is_lit(age))
+        };
+
+        assert!(strongest(large) > 0.95);
+        assert!(strongest(small) < strongest(large) * 0.6);
+        assert!(strongest(small) > 0.3);
+        assert_eq!(out_at(small), out_at(large));
+    }
+
+    #[test]
+    fn an_edit_is_crossed_until_its_size_is_known() {
+        let press = Shimmer {
+            waits: ms(600),
+            ..stroke(Motion::Press(1.0), ms(590), ms(50))
+        };
+        let crossing = shimmer(ms(590), ms(50));
+
+        for cell in 0..12 {
+            assert_eq!(press.look(cell, 12), crossing.look(cell, 12), "{cell}");
+        }
+    }
+
+    #[test]
+    fn a_call_that_outlasts_its_stroke_goes_on_crossing_the_name() {
+        for motion in [Motion::Write, Motion::Land] {
+            let glows_at = |age| {
+                let shimmer = stroke(motion, ms(age), LONG);
+                (0..12)
+                    .map(|cell| shimmer.look(cell, 12))
+                    .collect::<Vec<_>>()
+            };
+
+            let frames: Vec<_> = (10_000..13_000).step_by(33).map(glows_at).collect();
+
+            for cell in ICON_WIDTH..12 {
+                let most = brightest(&frames, cell);
+                assert!(most > 0.95, "{most} on cell {cell} of {motion:?}");
+            }
+            assert!(frames.iter().flatten().all(|look| look.hidden <= 0.0));
+        }
+    }
+
+    #[test]
+    fn a_moved_name_lands_lit_whole() {
+        let landed = glows(&stroke_looks(Motion::Land, 16, 12));
+
+        assert!(landed[2..].iter().all(|&glow| glow > 0.8), "{landed:?}");
     }
 
     /// How each cell the light can reach looks, `age` into a call that ran `ran`.
@@ -379,13 +767,25 @@ mod tests {
     #[test]
     fn it_is_lit_for_as_long_as_it_changes_a_cell() {
         for width in WIDTHS {
-            for ran in [40, 900, 4_000].map(ms) {
+            for (motion, ran) in [
+                (Motion::Cross, 40),
+                (Motion::Cross, 900),
+                (Motion::Cross, 4_000),
+                (Motion::Write, 40),
+                (Motion::Strike, 40),
+                (Motion::Land, 40),
+                (Motion::Press(0.5), 40),
+            ] {
                 for age in (33..8_000).step_by(33).map(ms) {
-                    let looks = looks(age, ran, width);
-                    let changes = looks.iter().any(|look| *look != Lighting::default());
-                    let is_lit = shimmer(age, ran).is_lit(width);
+                    let shimmer = stroke(motion, age, ms(ran));
+                    let changes = (0..width + SPILL)
+                        .any(|cell| shimmer.look(cell, width) != Lighting::default());
 
-                    assert_eq!(is_lit, changes, "{ran:?} on {width} cells at {age:?}");
+                    assert_eq!(
+                        shimmer.is_lit(width),
+                        changes,
+                        "{motion:?} for {ran} ms on {width} cells at {age:?}"
+                    );
                 }
             }
         }
@@ -431,6 +831,8 @@ mod tests {
         tint: 1.0,
         glow: 1.0,
         is_marked: false,
+        hidden: 0.0,
+        is_unstruck: false,
     };
 
     fn saturation(colour: Rgb) -> f64 {
@@ -469,6 +871,38 @@ mod tests {
             let letter = light.over(Lighting { glow, ..FULL }, &Cell::new("a"), Color::Reset);
 
             assert_eq!(letter.fg, Some(Color::Rgb(0xff, 0xff, 0x80)), "{glow}");
+        }
+    }
+    #[test]
+    fn hidden_text_sinks_into_the_ground_the_light_gives_it() {
+        let light = van_helsing().light(Ground::Plain, Color::Green).unwrap();
+        let gap = |hidden| {
+            let look = Lighting { hidden, ..FULL };
+            let drawn = light.over(look, &Cell::new("a"), Color::Reset);
+            let [text, ground] = [drawn.fg, drawn.bg].map(|colour| rgb(colour.unwrap(), [0; 3]));
+            contrast(text, ground)
+        };
+
+        assert!(gap(0.0) >= MIN_CONTRAST);
+        assert!(gap(0.7) < gap(0.0));
+        assert!(gap(1.0) < 1.01);
+    }
+
+    #[test]
+    fn a_name_is_whole_until_the_line_reaches_it() {
+        let light = van_helsing().light(Ground::Plain, Color::Red).unwrap();
+        let mut cell = Cell::new("a");
+        cell.set_style(Style::new().add_modifier(Modifier::CROSSED_OUT));
+
+        for (is_unstruck, is_struck) in [(true, false), (false, true)] {
+            let look = Lighting {
+                is_unstruck,
+                ..Lighting::default()
+            };
+            let mut drawn = cell.clone();
+            drawn.set_style(light.over(look, &cell, Color::Reset));
+
+            assert_eq!(drawn.modifier.contains(Modifier::CROSSED_OUT), is_struck);
         }
     }
 }

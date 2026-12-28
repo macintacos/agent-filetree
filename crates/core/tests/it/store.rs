@@ -1589,6 +1589,20 @@ fn a_line_keeps_its_own_calls_badge() {
 }
 
 #[test]
+fn a_moved_files_old_row_says_where_it_went_until_another_call_touches_it() {
+    let moved = written(WriteKind::Moved, &["/w/from", "/w/to"], 1);
+    let went_to = |store: &Store, path| touch_of(store, "r", path).moved_to.clone();
+
+    let mut store = fold(&[moved]);
+
+    assert_eq!(went_to(&store, "/w/from"), Some("/w/to".into()));
+    assert_eq!(went_to(&store, "/w/to"), None);
+
+    store.apply(&written(WriteKind::Created, &["/w/from"], 2));
+    assert_eq!(went_to(&store, "/w/from"), None);
+}
+
+#[test]
 fn a_late_record_never_moves_its_line() {
     let [c1, c2, c3] = [("c1", 1), ("c2", 2), ("c3", 3)].map(|(call, at)| started_on_a(call, at));
     let late_commit = Activity {

@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
-use agent_filetree::theme;
+use agent_filetree::theme::{self, shimmer::Motion};
 use agent_filetree::tree::{Fs, NodeId, Row};
 use agent_filetree_core::{Family, Touch};
 use serde::Deserialize;
@@ -19,9 +19,9 @@ use super::corner::next_count;
 use super::row_lines::LineAt;
 use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
-/// `[shimmer]`: whether rows the agent touches shimmer, whether a row's menu grows open, whether
-/// the tree glides to where a jump goes, whether a fast scroll slows to its rest, and whether the
-/// tree's rows fade in on a new root.
+/// `[shimmer]`: whether rows the agent touches shimmer, whether a changed file's row moves, whether
+/// a row's menu grows open, whether the tree glides to where a jump goes, whether a fast scroll
+/// slows to its rest, and whether the tree's rows fade in on a new root.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shimmer {
@@ -93,14 +93,9 @@ pub fn shimmer_of(touch: &Touch, now: SystemTime) -> theme::shimmer::Shimmer {
         colour: theme::call_color(touch.badge),
         age: age_at(touch.at, now),
         ran: Duration::from_millis(touch.ended_at().saturating_sub(touch.at)),
+        motion: Motion::Cross,
+        waits: Duration::ZERO,
     }
-}
-
-/// The most cells the icon and name of a row that `path` lights can take: a closed folder stands
-/// for what it holds, so the longest name on the way from `root` counts.
-fn widest_row(root: &Path, path: &Path) -> u16 {
-    let names = path.strip_prefix(root).unwrap_or(path).iter();
-    names.map(widest_name).max().unwrap_or(theme::ICON_WIDTH)
 }
 
 /// The most cells an icon and `name` can take: no name takes more cells than bytes.
@@ -121,7 +116,7 @@ fn longest_light() -> Duration {
 }
 
 /// Whether `touch` still opens folders at `now`.
-fn is_followed(touch: &Touch, now: SystemTime) -> bool {
+pub(super) fn is_followed(touch: &Touch, now: SystemTime) -> bool {
     !due_in(touch.ended_at(), FOLLOW_FOR, now).is_zero()
 }
 
@@ -291,6 +286,7 @@ impl App {
         self.follow_agent(now, fs);
         self.collapse_due(now);
         self.note_cascades(now);
+        self.note_tallies(now);
         self.note_shift(now);
         self.note_named(now);
         // Last, because it measures how far the steps above moved the view.
@@ -321,30 +317,22 @@ impl App {
         recent
     }
 
-    // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
-    // newest-touch time in the store if a family's touched files ever make that slow.
-    /// Those of `touches` under the root, other than on the root itself, that still light a row at
-    /// `now`.
-    pub(super) fn lit_touches<'a>(
-        &'a self,
-        touches: &'a ShownTouches<'a>,
-        now: SystemTime,
-    ) -> impl Iterator<Item = &'a Touch> {
-        late_touches(touches, self.root(), now)
-            // The root has no row to light.
-            .filter(|(path, _)| path.as_path() != self.root())
-            .filter(move |&(path, touch)| {
-                let width = widest_row(self.root(), path);
-                self.cascades().is_lit(touch, width, now)
-            })
-            .map(|(_, touch)| touch)
-            .filter(|touch| touches.shows(touch) && !touches.is_denied(touch))
-    }
-
     // ponytail: the frames for a cut name run on for as long as the whole one would take; time the
     // drawn row if those matter.
     /// Whether a touch lights a row on screen at `now`, or is about to.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
+        self.any_light(now, |light, width| {
+            light.is_none_or(|light| light.is_lit(width))
+        })
+    }
+
+    /// Whether a touch has a light at `now` on a row on screen that `does` something, given how many
+    /// cells the row's icon and name take; `None` is a light that has yet to start.
+    pub(super) fn any_light(
+        &self,
+        now: SystemTime,
+        does: impl Fn(Option<theme::shimmer::Shimmer>, u16) -> bool,
+    ) -> bool {
         if !self.is_shimmer_on() || self.is_page_covering() {
             return false;
         }
@@ -359,19 +347,23 @@ impl App {
             let (node, path) = (self.tree.node(row.id), self.tree.path(row.id));
             let width = widest_name(node.name());
             touches.on_row(node, &path).any(|touch| {
-                let delay = self.cascades.delay(&touch.call_id, &path);
-                let shimmer = shimmer_of(touch, now).after(delay);
-                shimmer.is_none_or(|shimmer| shimmer.is_lit(width)) && !touches.is_denied(touch)
+                let shimmer = self.cascades.shimmer(touch, &path, now);
+                does(shimmer, width) && touches.is_lighting(touch)
             })
         })
     }
 
     /// The tree's rows that its scroll and height leave on screen.
     pub(super) fn rows_on_screen(&self) -> impl Iterator<Item = &Row> {
+        self.row_indexes_on_screen()
+            .filter_map(|row| self.rows.get(row))
+    }
+
+    pub(super) fn row_indexes_on_screen(&self) -> impl Iterator<Item = usize> {
         let lines = self.tree_lines();
         let shown = self.view.offset()..self.view.offset() + self.view.height().get();
         shown.filter_map(move |line| match lines.at(line)? {
-            LineAt::Row(row) => self.rows.get(row),
+            LineAt::Row(row) => Some(row),
             LineAt::Block(_) => None,
         })
     }
@@ -460,9 +452,9 @@ impl App {
         }
     }
 
-    /// Whether the rows the agent touches shimmer, whether a row's menu grows open, whether the
-    /// tree glides to where a jump goes, whether a fast scroll slows to its rest, and whether the
-    /// tree's rows fade in on a new root.
+    /// Whether the rows the agent touches shimmer, whether a changed file's row moves, whether a
+    /// row's menu grows open, whether the tree glides to where a jump goes, whether a fast scroll
+    /// slows to its rest, and whether the tree's rows fade in on a new root.
     pub fn is_shimmer_on(&self) -> bool {
         self.sections.shimmer.enabled
     }
@@ -484,9 +476,11 @@ fn is_inside(path: Option<&Path>, folder: &Path) -> bool {
     path.is_some_and(|path| path != folder && path.starts_with(folder))
 }
 
+// ponytail: scans the shown family's touches under the root each turn of the loop; keep a
+// newest-touch time in the store if a family's touched files ever make that slow.
 /// Those of `touches` under `root` late enough that their light can still be on at `now`. Told by
 /// their ends alone, so the thousands of old ones in a long session cost a frame next to nothing.
-fn late_touches<'a>(
+pub(super) fn late_touches<'a>(
     touches: &'a ShownTouches<'a>,
     root: &'a Path,
     now: SystemTime,

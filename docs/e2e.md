@@ -103,7 +103,8 @@ naming one of them.
 1. Ask the agent to change notes.txt and to create src/lib.rs, 60 lines long, with its
    write tool. Look for: a feed line with a yellow pencil for each, the same pencil in
    place of both files' icons, and both names resting yellow, with the lines added and
-   deleted at the right.
+   deleted at the right. Look for the name src/lib.rs being written in from its first
+   letter, and its count running up to 60.
 2. In the companion, press `<C-w>j`, move to the line for src/lib.rs with `j` and `k`, and
    press `<Space>`. Look for: a page over the tree with the call's details, the feed still
    below it, no cursor on them, then `changes since the last commit` above the file's
@@ -113,8 +114,9 @@ naming one of them.
    together, and the footer naming the line the cursor is on. Press `<Esc>`. Look for: the
    feed again, its cursor where it was. Press `<Esc>` again to return to the tree.
 4. Ask: "Delete notes.txt with rm." Look for: a feed line with the deleted glyph, and
-   notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
-   Look for the names from step 1 too: no longer yellow, though their pencils still are.
+   notes.txt left as a ghost row, its name struck through from the last letter to the
+   first and then red, with the deleted badge. Look for the names from step 1 too: no
+   longer yellow, though their pencils still are.
 5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
    Look for: a feed line with the created glyph, in green, and src/util.rs badged, with
    the tree's cursor on it.
@@ -125,6 +127,9 @@ naming one of them.
    the patch steps.
 8. Ask the agent to create src/extra.rs with its write tool. Look for: the sidebar's count
    going up by one.
+9. Ask: "Move src/extra.rs to extra.rs with mv." Look for: the name flying from its old
+   row to a new one below, with a green trail that fades, the cursor on the new row, and
+   the old row struck through and dim, with the icon of a Rust file.
 
 ## A shell commit and push
 

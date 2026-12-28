@@ -89,6 +89,7 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
         return if queued { Flow::Redraw } else { Flow::Continue };
     }
 
+    app.note_recounted(repo.as_ref());
     let keep = app.cursor_node();
     // A repo may have appeared at or above the root, or gone away, since the project was found.
     app.note_project(fs);

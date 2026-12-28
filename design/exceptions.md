@@ -29,6 +29,10 @@ reviewer read the departure as intended.
   the rest is the delay from the first row to the last, which is what makes the change run
   down the tree. A row's text starts at `ROW_ARRIVES_FROM` of its strength, under the
   floor, and ends at its resting colours.
+- **Motion and contrast: a new file's name is missing until the light writes it.** The
+  default gives text a floor of 4.5:1. The light writes a name in 220 ms, and the last of
+  many new rows waits up to 600 ms more. A moved file's name waits below the floor in its
+  new row, for 280 ms at most, while the same name flies at full strength.
 - **Colour: the ground under a shimmer is a mixed colour.** The default stays within the
   terminal's ANSI slots. `Shades::light` mixes the call's slot into the row's ground as
   far as the text still reads at 4.5:1, then gives back the saturation the mixing took,

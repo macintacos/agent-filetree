@@ -187,6 +187,8 @@ pub struct Touch {
     /// Whether the call read, changed or committed the file, even if it failed, so a closed
     /// folder opens to show it.
     pub reveals: bool,
+    /// Where the call moved the file; `None` when it did anything else.
+    pub moved_to: Option<PathBuf>,
     /// The call's latest end record's time, or the touch's start once a Gap or a switch to
     /// another family ended it, or the turn's end once a turn end ended it.
     ended: Option<u64>,
@@ -201,6 +203,7 @@ impl Touch {
             call_id,
             badge: None,
             reveals: false,
+            moved_to: None,
             ended: None,
         }
     }
@@ -543,6 +546,7 @@ impl Family {
             activity.phase == Phase::Started && self.has_finished(&activity.call_id);
         for (index, path) in activity.paths.iter().enumerate() {
             let badge = badge_on(activity, index);
+            let moved_to = moved_to(activity, index);
             let held = self
                 .touches
                 .get_mut(path)
@@ -553,6 +557,7 @@ impl Family {
                 Some(touch) => {
                     touch.at = touch.at.min(activity.at);
                     touch.reveals |= badge.is_some();
+                    touch.moved_to = moved_to.cloned().or(touch.moved_to.take());
                     touch.badge = if activity.phase == Phase::Started {
                         if touch.ended.is_none() {
                             touch.badge.or(badge)
@@ -567,6 +572,7 @@ impl Family {
                 None => self.touches.entry(path.clone()).or_default().push(Touch {
                     badge,
                     reveals: badge.is_some(),
+                    moved_to: moved_to.cloned(),
                     ..Touch::started(activity.at, activity.call_id.clone())
                 }),
             }
@@ -686,6 +692,17 @@ fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
             _,
         )
         | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => None,
+    }
+}
+
+/// Where a call that has moved a file put it, when `activity`'s `index`th path is where it was.
+fn moved_to(activity: &Activity, index: usize) -> Option<&PathBuf> {
+    let has_moved =
+        activity.write_kind == Some(WriteKind::Moved) && activity.phase == Phase::Succeeded;
+
+    match activity.paths.as_slice() {
+        [_, to] if has_moved && index == 0 => Some(to),
+        _ => None,
     }
 }
 

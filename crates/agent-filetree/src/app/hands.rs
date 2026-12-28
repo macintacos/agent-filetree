@@ -250,7 +250,8 @@ impl App {
         }
     }
 
-    /// The paths and starts of the touches that may take the cursor next, the first choice first.
+    /// The paths and starts of the touches that may take the cursor next, the first choice first. A
+    /// moved file takes it to its new row alone.
     /// One in a closed folder may turn out to have no row.
     fn next_agent_files(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
         let next = self.hands.next;
@@ -259,6 +260,7 @@ impl App {
         };
 
         let mut files: Vec<_> = file_touches(&touches, self.root())
+            .filter(|(_, touch)| touches.destination(touch).is_none())
             .filter(|(path, touch)| next.takes(touch, now) && !self.lacks_row(path))
             .collect();
         files.sort_by_key(|&(path, touch)| {
@@ -299,6 +301,7 @@ impl App {
         let touches = self.shown_touches()?;
 
         file_touches(&touches, self.root())
+            .filter(|(_, touch)| touches.destination(touch).is_none())
             .filter(|(path, touch)| !(next.takes(touch, now) && self.awaits_row(path, touch, now)))
             .map(|(_, touch)| touch.at)
             .max()

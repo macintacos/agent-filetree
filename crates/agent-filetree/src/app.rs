@@ -9,6 +9,7 @@ mod columns;
 mod context;
 mod corner;
 mod feed;
+mod flight;
 mod folds;
 mod follow;
 mod frame_clock;
@@ -44,6 +45,7 @@ mod search;
 mod shimmer;
 mod sort;
 mod step;
+mod tally;
 mod toggles;
 pub(crate) mod touch;
 mod view;
@@ -76,7 +78,8 @@ pub use preview::Region;
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
 pub use row_lines::{LineAt, RowLines};
 pub use search::{Search, is_searched};
-pub use shimmer::{AutoCollapse, Shimmer, shimmer_of};
+pub use shimmer::{AutoCollapse, Shimmer};
+pub use tally::Tallied;
 pub use toggles::Toggle;
 pub use view::Direction;
 
@@ -709,11 +712,25 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers, a menu opens or a tree comes up on a new root at `now`, which is
+    /// Whether a row shimmers or its counts run up, a menu opens or a tree comes up on a new root at `now`, which is
     /// what arms the frame tick. A glide has a faster one, armed by `App::is_gliding`. Never off
     /// screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.is_shown() && (self.any_lit(now) || self.is_menu_opening(now) || self.is_arriving(now))
+        self.is_shown()
+            && (self.any_lit(now)
+                || self.cascades.is_running(now)
+                || self.is_menu_opening(now)
+                || self.is_arriving(now))
+    }
+
+    /// Whether a name is written or struck, a moved file flies or counts run up at `now`, all of
+    /// them so quick that the glide's faster frames show them. Never off screen.
+    pub fn is_stroking(&self, now: SystemTime) -> bool {
+        self.is_shown()
+            && (self.cascades.is_running(now)
+                || self.any_light(now, |light, _| {
+                    light.is_some_and(|light| light.is_stroking())
+                }))
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,

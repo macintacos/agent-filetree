@@ -56,6 +56,7 @@ impl ActivitySection {
 /// The shown family's touches, less those of the calls `[activity] kinds` hides.
 #[derive(Debug)]
 pub struct ShownTouches<'a> {
+    pub(crate) root: &'a Path,
     /// Every touch, by absolute path, those of hidden calls too.
     pub(crate) rows: &'a BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, hidden ones too.
@@ -88,8 +89,26 @@ impl ShownTouches<'_> {
         !self.hidden_calls.contains(touch.call_id.as_str())
     }
 
-    /// Whether the call behind `touch` was denied, so its row does not shimmer.
-    pub fn is_denied(&self, touch: &Touch) -> bool {
+    /// Whether the call behind `touch` lights the rows it touches: not once it was denied, and not
+    /// where a file it moved had been, since the light goes along with the file.
+    pub fn is_lighting(&self, touch: &Touch) -> bool {
+        !self.is_denied(touch) && self.destination(touch).is_none()
+    }
+
+    /// Where in the root the last call on the file at `path` moved it.
+    pub fn moved_to(&self, path: &Path) -> Option<&Path> {
+        let newest = self.rows.get(path)?.iter().max_by_key(|touch| touch.at)?;
+
+        self.destination(newest)
+    }
+
+    pub(super) fn destination<'t>(&self, touch: &'t Touch) -> Option<&'t Path> {
+        let to = touch.moved_to.as_deref()?;
+
+        to.starts_with(self.root).then_some(to)
+    }
+
+    fn is_denied(&self, touch: &Touch) -> bool {
         self.line(touch)
             .is_some_and(|line| matches!(line.outcome, Outcome::Denied { .. }))
     }
@@ -149,6 +168,7 @@ impl App {
             .collect();
 
         Some(ShownTouches {
+            root: self.root(),
             rows: &family.touches,
             feed: &family.feed,
             hidden_calls,

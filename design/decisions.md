@@ -6,6 +6,36 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-27: Courier, the motion of a changed file
+
+- **Asked:** which library could follow the agent's activity and "animate them as theyre
+  being manipulated? i think itd look really cool". No library was needed, because the
+  tree already hears each call and draws its own light. The question became what a
+  created, deleted, moved and edited file's row should do.
+- **Compared:** three recordings on the preview board, in Van Helsing and Alucard. In
+  each, one light does all four.
+  - **Quill:** the light is a pen. It writes a new name, strikes a deleted one, and writes
+    a moved one again in its new row.
+  - **Ember:** every change is heat. A row flares and cools, and a thin bracket joins a
+    moved file's two rows.
+  - **Courier:** the light carries the file. A moved name flies to its new row.
+- **Won:** Courier, with Quill's pen: "I also like some aspects of Quill too, I like the
+  animations and whatnot but maybe they could be a little quicker? and more thought out?".
+  The second version took the pen for new and deleted files, cut every stroke to under a
+  quarter of a second, and had a bigger edit glow stronger instead of longer.
+- **Why:** where a file went is the one change that a badge can't show. A light that
+  already crosses the name for a running call can write it, strike it and carry it, so
+  nothing new appears on the row.
+- **Asked of the build:** "not sure why only one creation worked and the others didn't.
+  please make sure that the icons are appropriately sized for the text they're next to".
+  The recording drew one new file in full and left the rest plain. Every new file is now
+  written in, in turn. The icon that flies is the row's own glyph with the same blank
+  after it, because the terminal sizes an icon by that blank.
+- **Costs:** a flying name covers the name of each row it passes for one frame. A plain
+  `mv a b` doesn't say whether `b` is a folder, so the companion looks at the disk for it.
+- **Left alone:** a deleted file's row still goes to the end of its folder's files, and a
+  commit's light still crosses its rows from the top down.
+
 ## 2026-12-26: A swipe stays on what it started on
 
 - **Asked:** "distinguish between the start and end of a drag operation so that separate

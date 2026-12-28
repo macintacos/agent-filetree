@@ -167,8 +167,9 @@ merge conflict and a broken link.
   instruction files, and a folder shows `▸` or `▾`, or `+` or `-`.
 - **The name** takes the badge's colour when the agent edited, created or deleted the file
   in its latest turn. A deleted file keeps a row, struck through, which dims once that
-  turn is over. A file git ignores has a slanted name, dimmer than the rest, and a dimmer
-  icon.
+  turn is over. A file the agent moved keeps its old row too, struck through and dim from
+  the start, with its type's icon in place of a badge. A file git ignores has a slanted
+  name, dimmer than the rest, and a dimmer icon.
 - **The right end** shows the first of these that applies: the lines added and deleted,
   `conflict`, or git's letter. A mark's check and a closed folder's badge show beside it.
   Beside a dimmed name, the line counts, the age and git's letter are as dim as the name,
@@ -195,10 +196,9 @@ While the focused session family's agent reads, writes, searches, runs a command
 commits, each row it touches shimmers: a soft light crosses the icon and name, lifting the
 ground under them, and starts again until the call ends. It moves at one speed, so it
 crosses a three-letter name in just under a second and a ten-letter one in 1.3 seconds.
-The first crossing always finishes, however quick the call, and on a new file it starts
-when the file's row appears. After that, the light fades where it is within 0.3 seconds of
-the call's end, and the name settles into its resting colour. While the call runs, the
-name is bold and in the colour of the light.
+The first crossing always finishes, however quick the call. After that, the light fades
+where it is within 0.3 seconds of the call's end, and the name settles into its resting
+colour. While the call runs, the name is bold and in the colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A call that leaves no badge,
@@ -220,8 +220,11 @@ those exist:
 - **A command that searches**, such as `rg`, `grep` or `find`, lights what it looks
   through, then the files its output lists. `ls` and `tree` light only the folder they
   list.
-- **A command that creates, deletes, moves or commits files**, such as `touch`, `rm`, `mv`
-  or `git commit`, lights them in their badge's colour once it ends.
+- **A command that creates, deletes, moves or commits files**, such as `touch`, `rm`,
+  `mv`, `git mv` or `git commit`, lights them in their badge's colour once it ends. After
+  an `mv a b`, the companion looks at the disk to see whether `b` is the file's new name
+  or the folder it went into. When the file is in neither place, or `a` is still there,
+  the move lights nothing.
 - **Any other program** lights the files its command names in cyan, as `sh check.sh` does
   `check.sh`. `codegraph` also lights what its output names.
 - **A tool the companion doesn't know**, such as one from an MCP server, lights in cyan
@@ -262,15 +265,42 @@ name turns bold instead, and an underline three letters wide moves along it.
 
 The companion draws about 30 frames a second while a row is lit,
 [a row's menu](#the-menu-for-a-row) opens or the tree's rows fade in
-[in another folder](#following-the-agents-directory), about 60 while the tree or a page
+[in another folder](#following-the-agents-directory). It draws about 60 while
+[a changed file's row moves](#how-a-changed-files-row-moves), or the tree or a page
 [glides or slows to a stop](#moving-and-folding), and none otherwise.
 `[shimmer] enabled = false` stops all of these, and shows a menu and a new folder's rows
 whole at once. A row's running seconds still count.
 
 While [the cursor is the agent's](#following-the-agents-files), it goes to each file the
-agent reads, changes or commits. Such a file inside a closed folder is revealed while its
-call runs and for three seconds after, with the shimmer on or off, unless the tree hides
-its name or [`activity.kinds`](config.md#activity-kinds) leaves out the call.
+agent reads, changes or commits, and to the new row of one it moves. Such a file inside a
+closed folder is revealed while its call runs and for three seconds after, with the
+shimmer on or off, unless the tree hides its name or
+[`activity.kinds`](config.md#activity-kinds) leaves out the call.
+
+### How a changed file's row moves
+
+A call that changes a file does more to its row than light it:
+
+- **A new file's name is written in.** The light goes along the row once, in under a
+  quarter of a second, and leaves the icon and the letters behind it. It starts when the
+  row appears, or when you see it as its closed folder opens.
+- **A deleted file's name is struck out**, from its last letter to its first, in 0.15
+  seconds.
+- **A moved file flies** from its old row to its new one, in 0.28 seconds at most. The
+  rows it has passed keep a trail that fades, and its name waits faintly in the new row
+  until it lands. When several files move at once, each name is written in at its new row
+  instead. A file that moved out of the tree is struck out as a deleted one is.
+- **An edited file's name glows** as the edit's line count arrives, stronger the more
+  lines changed and always for the same time.
+- **The line counts** of a created or edited file run up to their new numbers in 0.28
+  seconds, in the call's colour. A count that goes down is right at once.
+
+Rows that are written in or struck out together take turns down the tree. Each starts 60
+ms after the one above, or sooner when that would take the last past 0.6 seconds. A file
+whose row was already there when the call ended keeps its name throughout.
+
+None of this plays with `[shimmer] enabled = false`, with `NO_COLOR`, or when your
+terminal doesn't report its colours. Every row then shows how it ends up at once.
 
 ### Auto-collapse
 

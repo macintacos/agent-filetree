@@ -43,9 +43,11 @@ must also hold from 28 to 48 columns and at 16 rows.
   or that the tree went to another folder.** While a call runs, a soft light crosses the
   touched row's icon and name again and again. It takes the colour of the badge the call
   leaves, or cyan, the working colour, for a call that leaves none. No bar crosses the
-  row. A jump glides the view and the cursor to where it went. The wheel moves the view
-  with the hand that turns it, and a fast scroll slows to its rest. A tree in another
-  folder fades its rows in once, from the top down.
+  row. When the call ends, the same light shows what it did: it writes a new name, strikes
+  a deleted one, carries a moved one to its new row, and glows stronger for a bigger edit.
+  A jump glides the view and the cursor to where it went. The wheel moves the view with
+  the hand that turns it, and a fast scroll slows to its rest. A tree in another folder
+  fades its rows in once, from the top down.
 - **Never move what the user is about to press.** The wheel, a new call and a loss of
   focus leave the row under the pointer where it is, or the press goes to the row the user
   saw.

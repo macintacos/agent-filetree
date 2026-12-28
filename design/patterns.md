@@ -62,6 +62,7 @@ name alone doesn't say which `mod.rs` it is.
 | a call is running | the badge the call leaves, or the file's own icon | bold, shimmering | none |
 | changed this turn | badge in its colour | the badge's colour | none |
 | read, or changed in an earlier turn | badge in its colour | the text colour, or `Ink::Dim` if deleted | none |
+| moved away | the file's own icon, `Ink::Dim` | struck, `Ink::Dim` | none |
 | committed or pushed | its glyph in the text colour | the text colour | none |
 | cursor, while the tree has the keys | as its state | bold, in the text colour if it recedes | `Band` |
 | its menu is open | as its state | bold, in the text colour if it recedes | `Open` |
@@ -105,13 +106,31 @@ the top of a peek whose file the cursor has left.
 ## Touch motion
 
 `ui/tree_view/light.rs` draws the light on a touched row last, over everything else in the
-row. It changes the ground and the letters, never the layout.
+row. It changes the ground and the letters, never the layout. Only a moved file leaves its
+row, for as long as it flies.
 
 - **The shimmer** is a soft light, six cells to each side of its middle, that crosses the
   icon and name at one speed whatever the name's length. The row's letters take the call's
   colour, in bold, as it arrives. The first pass always finishes, so a quick call is still
   seen. After that the light fades where it is when the call ends, and the name settles
   into the colour it rests in.
+- **A new file** is written in: a narrower light goes along the row once, and the letters
+  it has yet to reach aren't there. The glow stays for a moment and fades.
+- **A deleted file** is struck out by the same light, from the last letter back to the
+  first. Its row shows no strike ahead of the light.
+- **A moved file** flies. `ui/tree_view/flight.rs` draws its icon and name, whole and lit,
+  over the row it passes, and lights the first two columns of the rows behind it as they
+  cool. Its name waits in the new row, faint, and is lit whole as the file lands. The old
+  row is struck and dim at once, with the type's icon, because the file isn't gone. The
+  created colour carries it, because its new row rests in that colour.
+- **An edited file** is pressed: the whole name glows at once when git's count arrives.
+  The glow is stronger for a bigger edit, never longer, so a run of edits keeps one
+  rhythm.
+- **A count** runs up in the call's colour, in bold for a big edit, and each digit keeps
+  its place. A side that counts nothing yet is blank.
+- **Files that change together** take turns from the top down, so one light still runs
+  down the tree. Moves don't fly together, because two names in flight can't both be
+  followed.
 - **Two calls on one row** both draw, the newer on top.
 - **Cyan** marks a call that leaves no badge: a search, a shell command that only runs the
   files it names, such as `sh check.sh`, a tool the companion doesn't know, or a call that
@@ -125,7 +144,8 @@ row. It changes the ground and the letters, never the layout.
 - **A denied call** loses its light at once, first pass included, so a refusal never looks
   like work.
 - **Without the terminal's colours, or with `NO_COLOR`,** the name is bold and an
-  underline three letters wide moves along it.
+  underline three letters wide moves along it. No name is written, struck, flown or
+  counted up, and each row shows its final state at once.
 
 ## A tree on a new root
 

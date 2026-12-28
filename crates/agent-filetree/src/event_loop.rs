@@ -46,7 +46,7 @@ use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_m
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
-/// A glide's frame: at `FRAME`'s length it would show in four steps.
+/// A glide's frame, and that of a light's stroke: at `FRAME`'s length each would show in a few steps.
 const GLIDE_FRAME: Duration = Duration::from_millis(16);
 const PARENT_POLL: Duration = Duration::from_secs(2);
 /// How often a pane without the focus asks for the terminal's colours, which can change with the
@@ -236,7 +236,9 @@ pub async fn run(
                 app.rebuilt(built.context("waiting for the build").flatten())
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
-            _ = glide_tick.tick(), if app.is_gliding() => Flow::Redraw,
+            _ = glide_tick.tick(), if app.is_gliding() || app.is_stroking(drawn_at) => {
+                Flow::Redraw
+            }
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 // Not in `App::advance`, which runs after the clipboard is taken below.
                 app.finish_tap(SystemTime::now(), &RealFs).max(Flow::Redraw)

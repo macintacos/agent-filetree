@@ -1,46 +1,127 @@
-//! Lights that start later than their calls: a commit's, which runs down the tree, and a new
-//! file's, which waits for the file's row.
+//! When each light starts and what it does: a commit's runs down the tree, a new file's writes its
+//! name once its row comes, a moved file's goes along to its new row, and a deleted file's strikes
+//! the name once its row says so.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use agent_filetree::git_status::LineCounts;
 use agent_filetree::theme;
-use agent_filetree_core::{Badge, Touch};
+use agent_filetree::theme::shimmer::{Motion, Shimmer};
+use agent_filetree_core::{Activity, Badge, Touch};
 
+use super::flight::Flight;
 use super::hands::file_touches;
-use super::shimmer::{age_at, shimmer_of};
+use super::shimmer::{age_at, is_followed, late_touches, shimmer_of};
+use super::tally::{Tallied, Tallies};
 use super::{App, ShownTouches};
 
-/// How long the rows of the calls that still shimmer wait for their light.
+/// How the light of each call that can still be lit goes over the rows it touches.
 #[derive(Debug, Default)]
 pub struct Cascades {
-    /// By call, each row that was on screen when a commit landed, and each that came after its
-    /// call touched it.
-    delays: HashMap<String, HashMap<PathBuf, Duration>>,
-    /// The rows yet to come, each with the call that touches it, and when that touch started.
-    awaited: HashMap<(String, PathBuf), u64>,
+    /// By call, each row whose light does not simply cross it from when the call touched it.
+    starts: HashMap<String, HashMap<PathBuf, Start>>,
+    /// The rows yet to come, each with the call that touches it.
+    awaited: HashMap<(String, PathBuf), Awaited>,
+    /// The last file that moved alone, until its trail is cold.
+    flight: Option<Flight>,
+    pub(super) tallies: Tallies,
+}
+
+/// When the light of one call starts on one row, and what it does there.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct Start {
+    /// How long after the call touched the row.
+    delay: Duration,
+    motion: Motion,
+    /// How long `motion` then waits for the rows above.
+    waits: Duration,
+}
+
+/// A row that a call touched before it showed.
+#[derive(Debug, Clone, Copy)]
+struct Awaited {
+    /// When the call touched it.
+    at: u64,
+    /// What the light does once it shows.
+    motion: Motion,
+}
+
+/// A row whose light starts in this frame.
+#[derive(Debug)]
+pub(super) struct Starting {
+    pub(super) call_id: String,
+    pub(super) path: PathBuf,
+    pub(super) row: usize,
+    delay: Duration,
+    motion: Motion,
 }
 
 impl Cascades {
-    /// How long the shimmer of `call_id` waits on the row at `path`: not at all on a row that was
-    /// off screen, which joins the pass under way.
-    pub fn delay(&self, call_id: &str, path: &Path) -> Duration {
-        let rows = self.delays.get(call_id);
+    /// The light of `touch` on the row at `path` at `now`; `None` until it starts.
+    pub fn shimmer(&self, touch: &Touch, path: &Path, now: SystemTime) -> Option<Shimmer> {
+        let start = self.start(&touch.call_id, path);
+        let shimmer = shimmer_of(touch, now).after(start.delay)?;
+
+        Some(Shimmer {
+            motion: start.motion,
+            waits: start.waits,
+            ..shimmer
+        })
+    }
+
+    /// What the row at `path`, which counts `to`, shows at `now`; `None` while its counts are at
+    /// rest.
+    pub fn tally(&self, path: &Path, to: LineCounts, now: SystemTime) -> Option<Tallied> {
+        self.tallies.at(path, to, now)
+    }
+
+    /// Whether a moved file flies or counts run up at `now`.
+    pub(super) fn is_running(&self, now: SystemTime) -> bool {
+        let flight = self.flight.as_ref();
+
+        self.tallies.is_counting(now) || flight.is_some_and(|flight| flight.at(now).is_some())
+    }
+
+    pub fn flight(&self) -> Option<&Flight> {
+        self.flight.as_ref()
+    }
+
+    /// When the light of `touch` starts what it does on the row at `path`.
+    pub(super) fn begins(&self, touch: &Touch, path: &Path) -> SystemTime {
+        let start = self.start(&touch.call_id, path);
+
+        UNIX_EPOCH + Duration::from_millis(touch.at) + start.delay + start.waits
+    }
+
+    /// Has a light that crosses the row at `path` press on it from `now`, as heavily as `weight`.
+    pub(super) fn press(&mut self, touch: &Touch, path: &Path, weight: f32, now: SystemTime) {
+        let start = self.start(&touch.call_id, path);
+        if !matches!(start.motion, Motion::Cross | Motion::Press(_)) {
+            return;
+        }
+
+        let pressing = Start {
+            motion: Motion::Press(weight),
+            waits: age_at(touch.at, now).saturating_sub(start.delay),
+            ..start
+        };
+        let rows = self.starts.entry(touch.call_id.clone()).or_default();
+        rows.insert(path.to_path_buf(), pressing);
+    }
+
+    pub(super) fn is_awaited(&self, path: &Path) -> bool {
+        self.awaited.keys().any(|(_, awaited)| awaited == path)
+    }
+
+    /// When the light of `call_id` starts on the row at `path`: at once on a row that was off
+    /// screen as a commit landed, which joins the pass under way.
+    fn start(&self, call_id: &str, path: &Path) -> Start {
+        let rows = self.starts.get(call_id);
         rows.and_then(|rows| rows.get(path))
             .copied()
             .unwrap_or_default()
-    }
-
-    /// Whether `touch` still lights the row its light reaches last at `now`, or has yet to reach
-    /// it. An icon and name there take `width` cells at most.
-    pub(super) fn is_lit(&self, touch: &Touch, width: u16, now: SystemTime) -> bool {
-        let rows = self.delays.get(&touch.call_id).into_iter().flatten();
-        let longest = rows.map(|(_, delay)| *delay).max().unwrap_or_default();
-
-        shimmer_of(touch, now)
-            .after(longest)
-            .is_none_or(|shimmer| shimmer.is_lit(width))
     }
 }
 
@@ -50,62 +131,164 @@ impl App {
     }
 
     /// Times the light of each commit that landed since the last frame down the rows on screen,
-    /// starts the light of each awaited row that came, and forgets each call whose light is out.
+    /// starts the light of each row that came or was deleted, and forgets each call too old to be
+    /// lit.
     pub(super) fn note_cascades(&mut self, now: SystemTime) {
         let Some(touches) = self.shown_touches().filter(|_| self.is_shimmer_on()) else {
             self.cascades = Cascades::default();
             return;
         };
-        let lit: Vec<&Touch> = self.lit_touches(&touches, now).collect();
 
-        let landed: HashSet<&str> = lit
+        let late: Vec<&Touch> = late_touches(&touches, self.root(), now)
+            .map(|(_, touch)| touch)
+            .collect();
+        let landed: HashSet<&str> = late
             .iter()
             .filter(|touch| touch.badge == Some(Badge::Committed))
             .map(|touch| touch.call_id.as_str())
-            .filter(|&call_id| !self.cascades.delays.contains_key(call_id))
+            .filter(|&call_id| !self.cascades.starts.contains_key(call_id))
             .collect();
         let landed: Vec<_> = landed
             .into_iter()
             .map(|call_id| (call_id.to_owned(), self.delays_down(call_id, &touches)))
             .collect();
-        let still_lit: HashSet<String> = lit.iter().map(|touch| touch.call_id.clone()).collect();
+        let late: HashSet<String> = late.iter().map(|touch| touch.call_id.clone()).collect();
+        let starting = self.starting(&touches, now);
+        let flight = self.flight_among(&starting, &touches, now);
+        let starting = self.in_turn(starting);
         let awaited = self.awaited_rows(&touches, now);
-        let came: Vec<_> = self
-            .cascades
-            .awaited
-            .iter()
-            .filter(|((_, path), _)| !self.lacks_row(path))
-            .map(|((call_id, path), &at)| (call_id.clone(), path.clone(), age_at(at, now)))
-            .collect();
 
-        let delays = &mut self.cascades.delays;
-        delays.retain(|call_id, _| still_lit.contains(call_id));
-        delays.extend(landed);
-        for (call_id, path, delay) in came {
-            delays.entry(call_id).or_default().insert(path, delay);
+        let starts = &mut self.cascades.starts;
+        starts.retain(|call_id, _| late.contains(call_id));
+        starts.extend(landed);
+        for (call_id, path, start) in starting {
+            let start = match &flight {
+                Some(flight) if flight.to == path => Start {
+                    motion: Motion::Land,
+                    waits: flight.takes,
+                    ..start
+                },
+                _ => start,
+            };
+            starts.entry(call_id).or_default().insert(path, start);
         }
         self.cascades.awaited = awaited;
+        self.cascades.flight = flight.or(self.cascades.flight.take());
+        self.cascades
+            .flight
+            .take_if(|flight| flight.at(now).is_none());
     }
 
-    /// Each row that a touch waits for at `now`: its file's, and those of the new folders above.
+    /// Awaits each row that a call of `batch` touches and the tree has yet to show, so one that
+    /// comes with the batch still counts as new in the next frame.
+    pub(super) fn await_rows(&mut self, batch: &[Activity]) {
+        let Some(newest) = batch.iter().map(|activity| activity.at).max() else {
+            return;
+        };
+        let Some(touches) = self.shown_touches() else {
+            return;
+        };
+
+        let awaited = self.awaited_rows(&touches, UNIX_EPOCH + Duration::from_millis(newest));
+
+        self.cascades.awaited.extend(awaited);
+    }
+
+    /// Each row that a touch waits for at `now`: its file's, and those of the new folders above. A
+    /// closed folder hides a file, so one waits there only when its call created it.
     fn awaited_rows(
         &self,
         touches: &ShownTouches<'_>,
         now: SystemTime,
-    ) -> HashMap<(String, PathBuf), u64> {
+    ) -> HashMap<(String, PathBuf), Awaited> {
         file_touches(touches, self.root())
-            .filter(|(path, touch)| self.awaits_row(path, touch, now))
-            .flat_map(|(path, touch)| {
-                path.ancestors()
-                    .take_while(|path| self.lacks_row(path))
-                    .map(|path| ((touch.call_id.clone(), path.to_path_buf()), touch.at))
+            .filter(|(_, touch)| is_followed(touch, now))
+            .flat_map(|(file, touch)| {
+                let motion = match touch.badge {
+                    Some(Badge::Edited | Badge::Created) => Motion::Write,
+                    _ => Motion::Cross,
+                };
+                let is_new = touch.badge == Some(Badge::Created);
+                let is_hidden = move |path: &Path| path == file && self.row_of(path).is_none();
+
+                file.ancestors()
+                    .take_while(move |path| self.lacks_row(path) || is_new && is_hidden(path))
+                    .map(move |path| {
+                        let row = (touch.call_id.clone(), path.to_path_buf());
+                        let at = touch.at;
+                        (row, Awaited { at, motion })
+                    })
             })
             .collect()
     }
 
-    /// How long each row on screen that `call_id` touches waits for its light, the top one not at
-    /// all.
-    fn delays_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Duration> {
+    /// The awaited rows that show at `now`, and those that say since the last frame that their
+    /// file was deleted.
+    fn starting(&self, touches: &ShownTouches<'_>, now: SystemTime) -> Vec<Starting> {
+        let followed: Vec<_> = file_touches(touches, self.root())
+            .filter(|(_, touch)| is_followed(touch, now))
+            .collect();
+        let calls: HashSet<&str> = followed.iter().map(|(_, t)| t.call_id.as_str()).collect();
+
+        let came = self
+            .cascades
+            .awaited
+            .iter()
+            .filter(|((call_id, _), _)| calls.contains(call_id.as_str()))
+            .map(|((call_id, path), awaited)| (call_id, path, awaited.at, awaited.motion));
+        let struck = followed
+            .iter()
+            .filter(|(_, touch)| touch.badge == Some(Badge::Deleted))
+            .filter(|(_, touch)| touches.is_lighting(touch))
+            .filter(|(path, touch)| {
+                self.cascades.start(&touch.call_id, path).motion != Motion::Strike
+            })
+            .map(|(path, touch)| (&touch.call_id, *path, touch.at, Motion::Strike));
+
+        came.chain(struck)
+            .filter_map(|(call_id, path, at, motion)| {
+                let row = self.row_of(path)?;
+                let is_deleted = motion == Motion::Strike;
+                (self.rows[row].ghost == is_deleted).then(|| Starting {
+                    call_id: call_id.clone(),
+                    path: path.clone(),
+                    row,
+                    delay: age_at(at, now),
+                    motion,
+                })
+            })
+            .collect()
+    }
+
+    /// When each of `starting` starts: those on screen that change their names one after another
+    /// down the tree, and the rest at once.
+    fn in_turn(&self, starting: Vec<Starting>) -> Vec<(String, PathBuf, Start)> {
+        let on_screen: HashSet<usize> = self.row_indexes_on_screen().collect();
+        let mut changing: Vec<usize> = starting
+            .iter()
+            .filter(|row| row.motion != Motion::Cross && on_screen.contains(&row.row))
+            .map(|row| row.row)
+            .collect();
+        changing.sort_unstable();
+        changing.dedup();
+        let step = theme::stroke_step(changing.len());
+
+        starting
+            .into_iter()
+            .map(|row| {
+                let turn = changing.binary_search(&row.row).unwrap_or_default();
+                let start = Start {
+                    delay: row.delay,
+                    motion: row.motion,
+                    waits: step * u32::try_from(turn).unwrap_or(u32::MAX),
+                };
+                (row.call_id, row.path, start)
+            })
+            .collect()
+    }
+
+    /// When each row on screen that `call_id` touches lights, the top one at once.
+    fn delays_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Start> {
         let lit: Vec<PathBuf> = self
             .rows_on_screen()
             .map(|row| (self.tree.node(row.id), self.tree.path(row.id)))
@@ -117,22 +300,27 @@ impl App {
             .collect();
 
         let step = theme::cascade_step(lit.len());
-        lit.into_iter()
-            .zip((0..).map(|index| step * index))
-            .collect()
+        let starts = (0..).map(|index| Start {
+            delay: step * index,
+            ..Start::default()
+        });
+        lit.into_iter().zip(starts).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use agent_filetree::follow::Followed;
+    use agent_filetree::rex::Visibility;
     use agent_filetree::tree::{SortOrder, Tree};
-    use agent_filetree_core::{Activity, GitAction, Kind, Phase};
+    use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
 
     use super::*;
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::preview::tests::{answer, diff_of};
-    use crate::app::shimmer::tests::{hear, touch};
+    use crate::app::shimmer::tests::{hear, read_of, touch};
     use crate::app::tests::{app, app_with_tree, feed};
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, Folders, MemFs, NOW_MS, ROOT};
 
     const CALL: &str = "call_commit";
@@ -152,7 +340,7 @@ mod tests {
     }
 
     fn delay_ms(app: &App, path: &Path) -> u128 {
-        app.cascades().delay(CALL, path).as_millis()
+        app.cascades().start(CALL, path).delay.as_millis()
     }
 
     fn long_fs() -> MemFs {
@@ -249,10 +437,10 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_is_forgotten_once_its_light_is_out() {
+    fn a_commit_too_old_to_be_lit_is_forgotten() {
         let mut app = long_commit();
 
-        app.advance(at(4_000), &long_fs());
+        app.advance(at(60_000), &long_fs());
 
         assert_eq!(delay_ms(&app, &long_file(19)), 0);
     }
@@ -272,17 +460,202 @@ mod tests {
         app
     }
 
+    /// What the light of `call`, once its row shows, does on `file` in the frame `ms` after the
+    /// fixture's now: its motion, how long into it the light is, and how long it waits.
+    #[track_caller]
+    fn motion_of(app: &App, call: &Activity, file: &str, ms: u64) -> (Motion, u128, u128) {
+        let path = Path::new(ROOT).join(file);
+        let touches = app.shown_touches().unwrap();
+        let mut on_file = touches.rows[&path].iter();
+        let touch = on_file
+            .find(|touch| touch.call_id == call.call_id)
+            .unwrap_or_else(|| panic!("no touch on {file}"));
+        let shimmer = app.cascades().shimmer(touch, &path, at(ms)).unwrap();
+
+        (
+            shimmer.motion,
+            shimmer.age.as_millis(),
+            shimmer.waits.as_millis(),
+        )
+    }
+
+    /// `files` gone from the fixture's root.
+    fn fs_without(files: &[&str]) -> MemFs {
+        let mut fs = test_fs::fixture_fs();
+        let root = fs.dirs.get_mut(Path::new(ROOT)).unwrap();
+        root.retain(|entry| !files.iter().any(|file| entry.name == *file));
+        fs
+    }
+
+    fn deletion_of(file: &str, at: u64) -> Activity {
+        Activity {
+            write_kind: Some(WriteKind::Deleted),
+            ..creation_of(&[file], Phase::Succeeded, at)
+        }
+    }
+
     #[test]
-    fn a_created_files_light_crosses_its_row_from_when_the_row_comes() {
+    fn a_new_file_is_written_from_when_its_row_comes() {
         for end in [50, 60_000] {
             let mut app = created("lib/new.rs", end);
+            let call = creation_of(&["lib/new.rs"], Phase::Started, NOW_MS);
             app.advance(at(end + 250), &test_fs::fixture_fs());
 
             rescan(&mut app, &fs_with(&["lib/new.rs"]), end + 260);
 
-            // 1.11 s to cross 8 cells, and 0.45 s to settle.
-            assert!(app.is_animating(at(end + 1_810)), "ended after {end} ms");
-            assert!(!app.is_animating(at(end + 1_830)), "ended after {end} ms");
+            let lib = Path::new(ROOT).join("lib");
+            assert!(app.tree().find(&lib).is_some());
+            assert_eq!(
+                motion_of(&app, &call, "lib/new.rs", end + 300),
+                (Motion::Write, 40, 60),
+                "ended after {end} ms, below its new folder"
+            );
+        }
+    }
+
+    #[test]
+    fn each_of_several_new_files_is_written_after_the_one_above() {
+        let files = ["a.rs", "b.rs", "c.rs"];
+        let mut app = app();
+        app.set_viewport(20);
+        let call = creation_of(&files, Phase::Succeeded, NOW_MS);
+        touch(&mut app, call.clone());
+        app.advance(at(0), &test_fs::fixture_fs());
+
+        rescan(&mut app, &fs_with(&files), 200);
+
+        let motions = files.map(|file| motion_of(&app, &call, file, 200));
+        assert_eq!(
+            motions,
+            [
+                (Motion::Write, 0, 0),
+                (Motion::Write, 0, 60),
+                (Motion::Write, 0, 120)
+            ]
+        );
+        assert!(app.is_animating(at(1_100)), "the last is still lit");
+    }
+
+    #[test]
+    fn only_a_light_that_writes_or_strikes_takes_the_faster_frames() {
+        let mut app = created("new.rs", 50);
+        assert!(!app.is_stroking(at(50)), "the row has yet to come");
+
+        rescan(&mut app, &fs_with(&["new.rs"]), 300);
+
+        assert!(app.is_stroking(at(300)));
+        assert!(app.is_stroking(at(510)));
+        // Its light still cools, which the shimmer's own frames show.
+        assert!(!app.is_stroking(at(530)));
+        assert!(app.is_animating(at(530)));
+
+        app.set_visibility(Visibility::Hidden);
+        assert!(!app.is_stroking(at(300)));
+    }
+
+    #[test]
+    fn many_new_files_are_all_under_way_within_600_ms() {
+        let files: Vec<String> = (0..18).map(|index| format!("a{index:02}.rs")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let mut app = app();
+        app.set_viewport(40);
+        let call = creation_of(&files, Phase::Succeeded, NOW_MS);
+        touch(&mut app, call.clone());
+        app.advance(at(0), &test_fs::fixture_fs());
+
+        rescan(&mut app, &fs_with(&files), 200);
+
+        let (_, _, last) = motion_of(&app, &call, "a17.rs", 200);
+        assert!((590..=600).contains(&last), "{last}");
+    }
+
+    #[test]
+    fn a_file_whose_call_and_row_come_together_is_written() {
+        let fs = fs_with(&["new.rs"]);
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, read_of("README.md", NOW_MS - 60_000));
+        app.advance(at(0), &test_fs::fixture_fs());
+        let call = Activity {
+            commands: vec!["touch new.rs".into()],
+            write_kind: None,
+            ..creation_of(&["new.rs"], Phase::Succeeded, NOW_MS)
+        };
+        assert!(call.rescan_dir().is_some());
+
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(Followed::Activity(vec![call.clone()])),
+            &fs,
+        );
+        app.advance(at(30), &fs);
+
+        assert_eq!(motion_of(&app, &call, "new.rs", 30), (Motion::Write, 0, 0));
+    }
+
+    #[test]
+    fn a_new_file_in_a_closed_folder_is_written_as_the_folder_opens() {
+        let fs = fs_with(&["docs/new.md"]);
+        let mut app = app();
+        app.set_viewport(30);
+        let call = creation_of(&["docs/new.md"], Phase::Succeeded, NOW_MS);
+        touch(&mut app, call.clone());
+
+        app.advance(at(30), &fs);
+
+        assert_eq!(
+            motion_of(&app, &call, "docs/new.md", 30),
+            (Motion::Write, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_new_file_that_showed_before_its_call_ended_keeps_its_name() {
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, read_of("README.md", NOW_MS - 60_000));
+        rescan(&mut app, &fs_with(&["new.rs"]), 0);
+        let call = creation_of(&["new.rs"], Phase::Succeeded, NOW_MS + 5_000);
+
+        hear(&mut app, call.clone());
+        app.advance(at(5_000), &fs_with(&["new.rs"]));
+
+        let (motion, ..) = motion_of(&app, &call, "new.rs", 5_000);
+        assert_eq!(motion, Motion::Cross);
+    }
+
+    #[test]
+    fn a_row_an_old_call_made_comes_without_a_light() {
+        let mut app = app();
+        app.set_viewport(20);
+        let call = creation_of(&["new.rs"], Phase::Succeeded, NOW_MS - 60_000);
+        touch(&mut app, call);
+
+        rescan(&mut app, &fs_with(&["new.rs"]), 0);
+
+        assert!(!app.is_animating(at(0)));
+    }
+
+    #[test]
+    fn a_deleted_file_is_struck_once_when_its_row_says_so() {
+        let mut app = app();
+        app.set_viewport(20);
+        let call = deletion_of("README.md", NOW_MS);
+        touch(&mut app, call.clone());
+        app.advance(at(0), &test_fs::fixture_fs());
+        let gone = fs_without(&["README.md"]);
+
+        rescan(&mut app, &gone, 200);
+
+        assert_eq!(
+            motion_of(&app, &call, "README.md", 230),
+            (Motion::Strike, 30, 0)
+        );
+        // 150 ms to strike it, 120 ms before the light cools, and 300 ms to cool.
+        assert!(app.is_animating(at(760)));
+        for ms in [780, 1_500, 2_900, 4_000] {
+            app.advance(at(ms), &gone);
+            assert!(!app.is_animating(at(ms)), "struck again at {ms} ms");
         }
     }
 
@@ -296,8 +669,8 @@ mod tests {
 
         let call_id = creation_of(&["lib/new.rs"], Phase::Started, 0).call_id;
         let lib = Path::new(ROOT).join("lib");
-        let delay = app.cascades().delay(&call_id, &lib);
-        assert_eq!(delay, Duration::from_millis(60_260));
+        let start = app.cascades().start(&call_id, &lib);
+        assert_eq!(start.delay, Duration::from_millis(60_260));
     }
 
     #[test]

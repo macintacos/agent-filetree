@@ -8,7 +8,6 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use super::{Columns, Subject, TreeView};
-use crate::app::shimmer_of;
 use crate::ui::saturate;
 
 /// The lights on one row, whose icon and name are `width` cells wide.
@@ -47,7 +46,7 @@ impl Lights<'_> {
 
 impl TreeView<'_> {
     /// What lights a row whose icon and name are `width` cells wide: every call on it, or inside it
-    /// while it is a closed folder, that was not denied and whose light is not out.
+    /// while it is a closed folder, that lights it and whose light is not out.
     pub(super) fn lights(&self, subject: &Subject<'_>, width: u16) -> Lights<'_> {
         let mut shimmers: Vec<(Shimmer, &Touch)> = self
             .touches
@@ -57,11 +56,10 @@ impl TreeView<'_> {
                 touches
                     .on_row(subject.node, &subject.path)
                     .filter_map(|touch| {
-                        let delay = self.cascades.delay(&touch.call_id, &subject.path);
-                        let shimmer = shimmer_of(touch, self.now).after(delay)?;
+                        let shimmer = self.cascades.shimmer(touch, &subject.path, self.now)?;
                         shimmer.is_lit(width).then_some((shimmer, touch))
                     })
-                    .filter(|(_, touch)| !touches.is_denied(touch))
+                    .filter(|(_, touch)| touches.is_lighting(touch))
             })
             .collect();
         shimmers.sort_by_key(|(_, touch)| touch.at);
@@ -119,7 +117,7 @@ impl TreeView<'_> {
 fn lay(cell: &mut Cell, looks: impl Iterator<Item = (Color, Lighting)>, lights: &[Option<Light>]) {
     let row = cell.bg;
     for ((colour, look), light) in looks.zip(lights) {
-        if look.tint == 0.0 && !look.is_marked {
+        if look == Lighting::default() {
             continue;
         }
         if let Some(light) = light {

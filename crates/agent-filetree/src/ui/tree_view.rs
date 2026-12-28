@@ -1,6 +1,7 @@
 //! The file tree: one row per visible node, with its icon, its name, and what there is to say
 //! about it at the right end. A name or a badge takes a hue only for what the agent did.
 
+mod flight;
 mod light;
 mod name;
 mod right_end;
@@ -27,7 +28,7 @@ use ratatui::widgets::Widget;
 
 use crate::app::{
     Cascades, ColumnChoice, CursorState, LineAt, Marks, MenuButton, RepoView, RowLines,
-    ShownTouches, epoch_millis, is_searched,
+    ShownTouches, Tallied, epoch_millis, is_searched,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -129,6 +130,8 @@ impl Widget for TreeView<'_> {
 
             self.draw_row(&subject, &columns, row_area, buf);
         }
+
+        self.draw_flight(&columns, area, buf);
     }
 }
 
@@ -188,6 +191,8 @@ struct Subject<'a> {
     menu_button: Option<MenuButton>,
     is_marked: bool,
     file: Option<FileBadge>,
+    /// Whether it is where a file was before a call moved it within the tree.
+    has_moved: bool,
 }
 
 /// Whether the user is on a row, and how.
@@ -200,11 +205,13 @@ enum Pointed {
 }
 
 impl Subject<'_> {
-    /// What the agent did to it; a ghost stands for a file it deleted.
+    /// What the agent did to it; a ghost stands for a file it deleted, or moved, which the file's
+    /// new row says.
     fn badge(&self) -> Option<Badge> {
         self.file
             .map(|file| file.badge)
             .or(self.row.ghost.then_some(Badge::Deleted))
+            .filter(|_| !self.has_moved)
     }
 
     fn is_folder(&self) -> bool {
@@ -281,6 +288,11 @@ impl<'a> TreeView<'a> {
                 .and_then(|(row, button)| (row == index).then_some(button)),
             is_marked: self.marks.contains(&path),
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
+            has_moved: row.ghost
+                && self
+                    .touches
+                    .as_ref()
+                    .is_some_and(|touches| touches.moved_to(&path).is_some()),
             path,
         }
     }
@@ -471,7 +483,8 @@ impl<'a> TreeView<'a> {
         )
     }
 
-    /// The icon of what the row is, in its type's colour, or dim where git ignores it.
+    /// The icon of what the row is, in its type's colour, or dim where git ignores it or its file
+    /// moved away.
     fn type_icon(&self, subject: &Subject<'_>) -> (&'static str, Color) {
         let (icon, colour) = match subject.node.kind() {
             Kind::Dir if subject.node.is_expanded() => (self.glyphs.folder_open, theme::FOLDER),
@@ -483,7 +496,7 @@ impl<'a> TreeView<'a> {
             Kind::File => self.glyphs.file_icon(&printable(subject.node.name())),
         };
 
-        if subject.is_ignored() {
+        if subject.is_ignored() || subject.has_moved {
             (icon, self.shades.ink(Ink::Dim))
         } else {
             (icon, colour)
@@ -563,8 +576,12 @@ impl<'a> TreeView<'a> {
         let counts = repo
             .line_counts
             .get(&self.tree.relative_path(subject.row.id))
-            .map(|&counts| counts_text(counts, self.glyphs))
-            .filter(|counts| !counts.is_empty());
+            .copied()
+            .unwrap_or_default();
+        if let Some(tallied) = self.cascades.tally(&subject.path, counts, self.now) {
+            return Some(tally_span(tallied, counts, self.glyphs).into());
+        }
+        let counts = Some(counts_text(counts, self.glyphs)).filter(|counts| !counts.is_empty());
         let letter = status
             .filter(|&status| status != GitStatus::Ignored && !subject.is_folder())
             .map(|status| theme::git_status_glyph(status).0.to_owned());
@@ -720,15 +737,48 @@ fn clamped(area: Rect, cells: Range<u16>) -> Rect {
 
 /// `+added −deleted`, each side left out when zero.
 pub(super) fn counts_text(counts: LineCounts, glyphs: &Glyphs) -> String {
-    let LineCounts { added, deleted } = counts;
-    let sides = [("+", added), (glyphs.minus, deleted)];
+    running_text(counts, counts, glyphs)
+}
+
+/// [`counts_text`] of `counts` on their way to `to`, each digit where it is once they are there
+/// and a side blank until it counts something.
+fn running_text(counts: LineCounts, to: LineCounts, glyphs: &Glyphs) -> String {
+    let sides = [
+        ("+", counts.added, to.added),
+        (glyphs.minus, counts.deleted, to.deleted),
+    ];
 
     sides
         .into_iter()
-        .filter(|&(_, lines)| lines > 0)
-        .map(|(sign, lines)| format!("{sign}{}", format_lines(lines)))
+        .filter(|&(_, _, to)| to > 0)
+        .map(|(sign, lines, to)| {
+            let to = format!("{sign}{}", format_lines(to));
+            let running = format!("{sign}{}", format_lines(lines));
+            let cells = to.chars().count();
+            if lines == 0 {
+                return " ".repeat(cells);
+            }
+            // `9.9k` takes a cell more than the `10k` it runs to.
+            if running.chars().count() > cells {
+                to
+            } else {
+                format!("{running:>cells$}")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Counts that run to `to`, in the colour of the call that changed them.
+fn tally_span(tallied: Tallied, to: LineCounts, glyphs: &Glyphs) -> Span<'static> {
+    let style = Style::new().fg(tallied.colour);
+    let style = if tallied.is_heavy {
+        style.add_modifier(Modifier::BOLD)
+    } else {
+        style
+    };
+
+    Span::styled(running_text(tallied.counts, to, glyphs), style)
 }
 
 /// Bytes in binary units: `1023B`, `9.9K`, `12K`.
@@ -1006,6 +1056,7 @@ mod tests {
                 says_age: true,
                 long_file_lines: None,
                 touches: Some(ShownTouches {
+                    root: Path::new(ROOT),
                     rows: &self.touches,
                     feed: &self.feed,
                     hidden_calls: HashSet::new(),

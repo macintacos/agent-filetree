@@ -1,5 +1,6 @@
 //! Every colour, style, glyph and animation timing a view draws comes from here.
 
+pub mod flight;
 pub mod shimmer;
 pub use shimmer::Light;
 
@@ -1148,6 +1149,21 @@ pub fn cascade_step(rows: usize) -> Duration {
     let gaps = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
 
     CASCADE_STEP.min(CASCADE_SPREAD / gaps.max(1))
+}
+
+/// How long after the row above it a row starts to be written or struck, at most.
+const STROKE_STEP: Duration = Duration::from_millis(60);
+
+/// How long after the first row written or struck in one frame the last starts, at most.
+const STROKE_SPREAD: Duration = Duration::from_millis(600);
+
+/// How long after the row above it each of `rows` rows starts to be written or struck when they
+/// change in one frame.
+#[must_use]
+pub fn stroke_step(rows: usize) -> Duration {
+    let gaps = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
+
+    STROKE_STEP.min(STROKE_SPREAD / gaps.max(1))
 }
 
 /// The colour a call shimmers in: its badge's colour, and [`WORKING`] for a call that leaves

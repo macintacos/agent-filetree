@@ -494,9 +494,11 @@ below it. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, whi
 ghost row, a file node outside its folder's children, for each file the shown family
 deleted that its shown folder no longer lists, unless `[activity] kinds` hides its badge;
 the ghost keeps the file's badge through the agent's commit and push. Ghost rows trail
-their folder's listed rows, by name; the tree view strikes their names through. Focus
-switches and folded Activity refresh the rows, so badges and ghosts swap with the shown
-family and come back with it until the store evicts the family.
+their folder's listed rows, by name; the tree view strikes their names through. A moved
+file's old row is a ghost too. `Touch::moved_to` says where it went, which the tree view
+reads through `ShownTouches::moved_to` to draw it dim and without a badge. Focus switches
+and folded Activity refresh the rows, so badges and ghosts swap with the shown family and
+come back with it until the store evicts the family.
 
 `src/app/hands.rs` holds whose the tree's cursor is, the agent's or the user's.
 `app::dispatch` gives it to the user on every action but `KEEP_HOLDER`'s, as do a click on
@@ -578,11 +580,12 @@ a tap's wait for a second. A glide has a faster tick of its own, which runs only
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
 `Shades::light` mixes the light's colours so that the terminal's own text keeps 4.5:1 on
-the brightest ground. `src/ui/tree_view/light.rs` lays it over a drawn row, last of all,
-so nothing else in the row knows of it. It draws every light on the row, the newest call's
-on top, from `App::shown_touches()`, which leaves out the calls `[activity] kinds` hides.
-It skips a denied call's light. Where `Shades` knows no colours, which `NO_COLOR` also
-causes, the same lights draw as bold and an underline.
+the brightest ground. Its `Motion` says what the light does on the row: cross it, write or
+strike its name, or press on it. `src/ui/tree_view/light.rs` lays it over a drawn row,
+last of all, so nothing else in the row knows of it. It draws every light on the row, the
+newest call's on top, from `App::shown_touches()`, which leaves out the calls
+`[activity] kinds` hides. It skips a denied call's light. Where `Shades` knows no colours,
+which `NO_COLOR` also causes, the same lights draw as bold and an underline.
 
 `src/app/cascade.rs` runs a commit's light down the tree. The first `advance` that finds a
 commit's touches lit gives each row on screen that they light a delay, in row order and by
@@ -590,7 +593,23 @@ commit's touches lit gives each row on screen that they light a delay, in row or
 view starts a row's shimmer once its delay has passed. A row that scrolls in later has no
 delay, so it joins the pass under way. A push names no files, so it lights none. A new
 file's light waits in the same table: `Cascades` notes each row that a call waits for, and
-the first `advance` that finds the row starts its light there.
+the first `advance` that finds the row starts its light there, with `Motion::Write`. A
+call and its row can arrive in one batch, so `App::await_rows` notes the rows as soon as
+the store has the call, before any rescan. A deleted file's row starts its
+`Motion::Strike` once the row is a ghost. Rows that start in one frame take turns by
+`theme::stroke_step`.
+
+`src/app/flight.rs` finds the one file that moved in a frame, and `src/theme/flight.rs`
+holds how far it has gone. `src/ui/tree_view/flight.rs` draws it over the finished rows.
+Its new row waits with `Motion::Land`. When several files moved, or the new row is off
+screen, `App::flight_among` gives none and the new rows are written in.
+
+`src/app/tally.rs` runs up line counts. `App::note_recounted` keeps what each path counted
+before git's newest read, and `App::note_tallies` starts a `Tally` on each row whose file
+a followed call edited or created. It runs after `note_cascades` in `advance`, because a
+new row's count waits for its name. It also has the light of an edit press on the name, as
+hard as `shimmer::weight` says. While any of these plays, `App::is_stroking` keeps the
+glide's faster tick running.
 
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
 call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
@@ -1575,8 +1594,11 @@ among the writes and git actions the exit status proves. So a file edited and th
 committed by one command ends as committed, and one edited after the commit ends as
 edited. An edit never comes first, because the feed takes a call's kind from its first
 record when it never saw the call start. A record of this kind is dropped when none of its
-paths exists. A read or an edit lights only files, a search lights folders too, and any
-other program lights only files.
+paths exists. An `mv` or `git mv` of one operand to another is an `Effect::Move`, because
+the line doesn't say whether the second is a folder. `shell_success` gives it a record of
+its own with `Found::Move`, which `resolve` turns into the file's old and new paths when
+the old one is gone and the new one is a file, and drops otherwise. A read or an edit
+lights only files, a search lights folders too, and any other program lights only files.
 
 `unknown_tool` reads every string in a tool's input and, once it succeeded, its output,
 including JSON held in a string. A string whose key contains `path`, `file`, `dir`,
