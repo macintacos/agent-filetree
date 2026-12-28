@@ -90,7 +90,7 @@ impl ShownTouches<'_> {
     }
 
     /// Whether `touch` is shown and its call read or changed a file.
-    pub(super) fn is_on_file(&self, touch: &Touch) -> bool {
+    pub(super) fn shows_file_touch(&self, touch: &Touch) -> bool {
         matches!(
             touch.badge,
             Some(Badge::Read | Badge::Edited | Badge::Created | Badge::Deleted)

@@ -141,12 +141,13 @@ impl App {
             return;
         };
 
-        // A followed touch is always late, so one pass over a long session's touches finds both.
+        // Lights outlast FOLLOW_FOR, so every followed touch is late: one pass over a long session
+        // finds both.
         let late: Vec<_> = late_touches(&touches, self.root(), now).collect();
         let followed: Vec<_> = late
             .iter()
             .copied()
-            .filter(|(_, touch)| touches.is_on_file(touch) && is_followed(touch, now))
+            .filter(|(_, touch)| touches.shows_file_touch(touch) && is_followed(touch, now))
             .collect();
         let landed: HashSet<&str> = late
             .iter()
@@ -719,6 +720,15 @@ mod tests {
         rescan(&mut app, &fs_with(&["new.rs"]), 0);
 
         assert!(!app.is_animating(at(0)));
+    }
+
+    #[test]
+    fn a_row_that_comes_once_its_call_is_no_longer_followed_is_not_written() {
+        let mut app = created("new.rs", 50);
+
+        rescan(&mut app, &fs_with(&["new.rs"]), 10_000);
+
+        assert!(!app.is_stroking(at(10_000)));
     }
 
     #[test]

@@ -30,8 +30,8 @@ impl Flight {
 }
 
 impl App {
-    /// The flight of the one of `followed` that a call moved to one of `starting`, on screen; `None`
-    /// when several moved at once, and while the light cannot fade.
+    /// The flight of the followed file whose call moved it to one of the rows in `starting`, on
+    /// screen; `None` when several moved at once, and while the light cannot fade.
     pub(super) fn flight_among(
         &self,
         starting: &[Starting],
@@ -40,11 +40,11 @@ impl App {
     ) -> Option<Flight> {
         let mut moves = followed
             .iter()
-            .filter_map(|(from, touch)| Some((from, touch, touch.moved_to.as_ref()?)))
+            .filter_map(|(from, touch)| Some((from, touch, touch.moved_to.as_deref()?)))
             .filter_map(|(from, touch, to)| {
                 let to = starting
                     .iter()
-                    .find(|row| row.call_id == touch.call_id && row.path == *to)?;
+                    .find(|row| row.call_id == touch.call_id && row.path == to)?;
                 Some((from, to))
             });
         let (from, to) = moves.next().filter(|_| self.can_fade())?;
@@ -246,6 +246,14 @@ mod tests {
 
         assert_eq!(app.cascades().flight(), None);
         assert!(app.is_animating(test_fs::now() + Duration::from_millis(CAME)));
+    }
+
+    #[test]
+    fn a_file_a_hidden_call_moved_does_not_fly() {
+        let hidden = app_with_config("[activity]\nkinds = [\"read\"]\n");
+        let app = moved(hidden, &[["docs/config.md", "moved.md"]]);
+
+        assert_eq!(app.cascades().flight(), None);
     }
 
     #[test]
