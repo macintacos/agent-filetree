@@ -4,11 +4,10 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::theme::flight;
+use agent_filetree_core::Touch;
 
+use super::App;
 use super::cascade::Starting;
-use super::hands::file_touches;
-use super::shimmer::is_followed;
-use super::{App, ShownTouches};
 
 /// A file that a call moved, from its old row to its new one.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,17 +30,17 @@ impl Flight {
 }
 
 impl App {
-    /// The flight of the file that a call moved to one of `starting`, on screen; `None` when
-    /// several moved at once, and while the light cannot fade.
+    /// The flight of the followed file whose call moved it to one of the rows in `starting`, on
+    /// screen; `None` when several moved at once, and while the light cannot fade.
     pub(super) fn flight_among(
         &self,
         starting: &[Starting],
-        touches: &ShownTouches<'_>,
+        followed: &[(&PathBuf, &Touch)],
         now: SystemTime,
     ) -> Option<Flight> {
-        let mut moves = file_touches(touches, self.root())
-            .filter(|(_, touch)| is_followed(touch, now))
-            .filter_map(|(from, touch)| Some((from, touch, touches.destination(touch)?)))
+        let mut moves = followed
+            .iter()
+            .filter_map(|(from, touch)| Some((from, touch, touch.moved_to.as_deref()?)))
             .filter_map(|(from, touch, to)| {
                 let to = starting
                     .iter()
@@ -247,6 +246,14 @@ mod tests {
 
         assert_eq!(app.cascades().flight(), None);
         assert!(app.is_animating(test_fs::now() + Duration::from_millis(CAME)));
+    }
+
+    #[test]
+    fn a_file_a_hidden_call_moved_does_not_fly() {
+        let hidden = app_with_config("[activity]\nkinds = [\"read\"]\n");
+        let app = moved(hidden, &[["docs/config.md", "moved.md"]]);
+
+        assert_eq!(app.cascades().flight(), None);
     }
 
     #[test]

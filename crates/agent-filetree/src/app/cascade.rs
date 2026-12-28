@@ -141,24 +141,32 @@ impl App {
             return;
         };
 
-        let late: Vec<&Touch> = late_touches(&touches, self.root(), now)
-            .map(|(_, touch)| touch)
+        // Lights outlast FOLLOW_FOR, so every followed touch is late: one pass over a long session
+        // finds both.
+        let late: Vec<_> = late_touches(&touches, self.root(), now).collect();
+        let followed: Vec<_> = late
+            .iter()
+            .copied()
+            .filter(|(_, touch)| touches.shows_file_touch(touch) && is_followed(touch, now))
             .collect();
         let landed: HashSet<&str> = late
             .iter()
-            .filter(|touch| touch.badge == Some(Badge::Committed))
-            .map(|touch| touch.call_id.as_str())
+            .filter(|(_, touch)| touch.badge == Some(Badge::Committed))
+            .map(|(_, touch)| touch.call_id.as_str())
             .filter(|&call_id| !self.cascades.starts.contains_key(call_id))
             .collect();
         let landed: Vec<_> = landed
             .into_iter()
             .map(|call_id| (call_id.to_owned(), self.starts_down(call_id, &touches)))
             .collect();
-        let late_calls: HashSet<String> = late.iter().map(|touch| touch.call_id.clone()).collect();
-        let starting = self.starting(&touches, now);
-        let flight = self.flight_among(&starting, &touches, now);
+        let late_calls: HashSet<String> = late
+            .iter()
+            .map(|(_, touch)| touch.call_id.clone())
+            .collect();
+        let starting = self.starting(&touches, &followed, now);
+        let flight = self.flight_among(&starting, &followed, now);
         let starting = self.in_turn(starting);
-        let awaited = self.awaited_rows(&touches, now);
+        let awaited = self.awaited_rows(&followed);
 
         let starts = &mut self.cascades.starts;
         starts.retain(|call_id, _| late_calls.contains(call_id));
@@ -191,21 +199,21 @@ impl App {
             return;
         };
 
-        let awaited = self.awaited_rows(&touches, UNIX_EPOCH + Duration::from_millis(newest));
+        let now = UNIX_EPOCH + Duration::from_millis(newest);
+        let followed: Vec<_> = file_touches(&touches, self.root())
+            .filter(|(_, touch)| is_followed(touch, now))
+            .collect();
+        let awaited = self.awaited_rows(&followed);
 
         self.cascades.awaited.extend(awaited);
     }
 
-    /// Each row that a touch waits for at `now`: its file's, and those of the new folders above. A
+    /// Each row that one of `followed` waits for: its file's, and those of the new folders above. A
     /// closed folder hides a file, so one waits there only when its call created it.
-    fn awaited_rows(
-        &self,
-        touches: &ShownTouches<'_>,
-        now: SystemTime,
-    ) -> HashMap<(String, PathBuf), Awaited> {
-        file_touches(touches, self.root())
-            .filter(|(_, touch)| is_followed(touch, now))
-            .flat_map(|(file, touch)| {
+    fn awaited_rows(&self, followed: &[(&PathBuf, &Touch)]) -> HashMap<(String, PathBuf), Awaited> {
+        followed
+            .iter()
+            .flat_map(|&(file, touch)| {
                 let motion = match touch.badge {
                     // An edit whose row has yet to come made the file: OpenCode's write tool does
                     // not say so.
@@ -226,12 +234,14 @@ impl App {
             .collect()
     }
 
-    /// The awaited rows that show at `now`, and those that say since the last frame that their
-    /// file was deleted.
-    fn starting(&self, touches: &ShownTouches<'_>, now: SystemTime) -> Vec<Starting> {
-        let followed: Vec<_> = file_touches(touches, self.root())
-            .filter(|(_, touch)| is_followed(touch, now))
-            .collect();
+    /// The awaited rows of `followed` that show at `now`, and those that say since the last frame
+    /// that their file was deleted.
+    fn starting(
+        &self,
+        touches: &ShownTouches<'_>,
+        followed: &[(&PathBuf, &Touch)],
+        now: SystemTime,
+    ) -> Vec<Starting> {
         let followed_calls: HashSet<&str> =
             followed.iter().map(|(_, t)| t.call_id.as_str()).collect();
 
@@ -710,6 +720,15 @@ mod tests {
         rescan(&mut app, &fs_with(&["new.rs"]), 0);
 
         assert!(!app.is_animating(at(0)));
+    }
+
+    #[test]
+    fn a_row_that_comes_once_its_call_is_no_longer_followed_is_not_written() {
+        let mut app = created("new.rs", 50);
+
+        rescan(&mut app, &fs_with(&["new.rs"]), 10_000);
+
+        assert!(!app.is_stroking(at(10_000)));
     }
 
     #[test]

@@ -89,6 +89,14 @@ impl ShownTouches<'_> {
         !self.hidden_calls.contains(touch.call_id.as_str())
     }
 
+    /// Whether `touch` is shown and its call read or changed a file.
+    pub(super) fn shows_file_touch(&self, touch: &Touch) -> bool {
+        matches!(
+            touch.badge,
+            Some(Badge::Read | Badge::Edited | Badge::Created | Badge::Deleted)
+        ) && self.shows(touch)
+    }
+
     /// Whether the call behind `touch` lights the rows it touches: not once it was denied, and not
     /// where a file it moved had been, since the light goes along with the file.
     pub fn is_lighting(&self, touch: &Touch) -> bool {
