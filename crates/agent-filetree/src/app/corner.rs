@@ -749,7 +749,7 @@ mod tests {
         let started = || call("1", Kind::Shell, Phase::Started, 0);
         let read = || call("1", Kind::Read, Phase::Succeeded, 0);
         for (event, ms, wake_ms) in [
-            // Named at two seconds, then counted by the second, the minute and the hour.
+            // Timed from two seconds, then counted by the second, the minute and the hour.
             (started(), 500, Some(1_500)),
             (started(), 2_000, Some(1_000)),
             (started(), 14_300, Some(700)),

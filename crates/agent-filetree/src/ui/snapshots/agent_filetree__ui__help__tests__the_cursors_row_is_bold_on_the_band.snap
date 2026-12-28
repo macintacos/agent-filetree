@@ -32,5 +32,7 @@ Buffer {
         x: 0, y: 7, fg: Rgb(167, 168, 165), bg: Reset, underline: Reset, modifier: NONE,
         x: 1, y: 7, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 12, y: 7, fg: Rgb(167, 168, 165), bg: Reset, underline: Reset, modifier: NONE,
+        x: 31, y: 7, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 33, y: 7, fg: Rgb(167, 168, 165), bg: Reset, underline: Reset, modifier: NONE,
     ]
 }

@@ -324,23 +324,27 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
 /// a new root.
 fn raise(buf: &mut Buffer, shades: &Shades, area: Rect, age: Duration) {
     for (row, cells) in (0..).zip(area.rows()) {
-        let percent = row_arrived(age, row, area.height);
-        if percent == 100 {
+        raise_text(buf, shades, cells, row_arrived(age, row, area.height));
+    }
+}
+
+/// Takes the text in `cells` back to `percent` of its strength.
+fn raise_text(buf: &mut Buffer, shades: &Shades, cells: Rect, percent: u16) {
+    if percent == 100 {
+        return;
+    }
+
+    for at in cells.positions() {
+        let cell = &mut buf[at];
+        // A blank cell shows no text, but a new colour would send it to the terminal again.
+        if cell.symbol() == " " {
             continue;
         }
 
-        for at in cells.positions() {
-            let cell = &mut buf[at];
-            // A blank cell shows no text, but a new colour would send it to the terminal again.
-            if cell.symbol() == " " {
-                continue;
-            }
-
-            let Some(colour) = shades.risen(cell.fg, cell.bg, percent) else {
-                return;
-            };
-            cell.fg = colour;
-        }
+        let Some(colour) = shades.risen(cell.fg, cell.bg, percent) else {
+            return;
+        };
+        cell.fg = colour;
     }
 }
 

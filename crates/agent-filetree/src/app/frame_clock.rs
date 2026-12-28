@@ -9,6 +9,12 @@ pub(super) struct FrameClock {
 }
 
 impl FrameClock {
+    pub(super) fn started_at(now: SystemTime) -> Self {
+        Self {
+            started_at: Some(now),
+        }
+    }
+
     /// Starts it at `now`, unless it has started before.
     pub(super) fn start(&mut self, now: SystemTime) {
         self.started_at.get_or_insert(now);

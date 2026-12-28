@@ -36,7 +36,7 @@ const LEAST_LABEL: usize = 6;
 const UNTYPED: &str = "subagent";
 
 /// What every feed line is drawn against: the root its paths are shown relative to, the
-/// glyphs, the greys, and the instant its age counts back from.
+/// glyphs, the tool signs, the greys, and the instant its age counts back from.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LineContext<'a> {
     pub root: &'a Path,
@@ -244,7 +244,7 @@ impl FeedView<'_> {
     }
 }
 
-/// One feed line: the rails that cross it, a glyph for what happened, what it happened to, then
+/// One feed line: the rails that cross it, the sign of its call, what it happened to, then
 /// what went wrong, who called or where the file is, and the age at the right.
 #[derive(Debug)]
 struct LineView<'a> {

@@ -967,6 +967,23 @@ impl Shades {
         Some(Color::from(mix(background, colour, percent)))
     }
 
+    /// `colour` as it draws `percent` of the way from the colour `from`, or up from the background
+    /// without one. `None` while the terminal's colours are unknown.
+    #[must_use]
+    pub fn turned(&self, from: Option<Color>, colour: Color, percent: u16) -> Option<Color> {
+        if from == Some(colour) {
+            return from;
+        }
+        let plain = self.shade(Ground::Plain, Ground::Plain)?;
+        let full = |colour| shimmer::rgb(plain.text(colour, plain), plain.text);
+
+        Some(Color::from(mix(
+            from.map_or(plain.ground, full),
+            full(colour),
+            percent,
+        )))
+    }
+
     /// What the sign of the call `age` calls before the newest draws in: `colour`, closer to the
     /// background for each, but never under a shape's 3:1.
     #[must_use]
@@ -1184,7 +1201,8 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
     1000 - left.pow(3) / 1000_u64.pow(2)
 }
 
-/// How long the tree's scroll and its cursor take to reach where a jump sent them.
+/// How long the tree's scroll and its cursor take to reach where a jump sent them, and the corner to
+/// change.
 pub const GLIDES: Duration = Duration::from_millis(150);
 
 /// How much of its way a glide has gone at `age`, in thousandths.
@@ -1213,7 +1231,7 @@ const ROW_ARRIVES: Duration = Duration::from_millis(160);
 /// How long the whole tree takes.
 pub const TREE_ARRIVES: Duration = ROWS_SPREAD.saturating_add(ROW_ARRIVES);
 
-/// How far up each row starts, in percent, so that no name is missing from the first frame.
+/// How far up text starts, in percent, so that none is missing from the first frame.
 const ROW_ARRIVES_FROM: u16 = 25;
 
 /// How far up row `row` has come `age` after a new tree of `rows` rows first drew, in percent. Each
@@ -1221,8 +1239,19 @@ const ROW_ARRIVES_FROM: u16 = 25;
 #[must_use]
 pub fn row_arrived(age: Duration, row: u16, rows: u16) -> u16 {
     let delay = ROWS_SPREAD * u32::from(row) / u32::from(rows.max(1));
-    let way_in_thousandths = ease_out(age.saturating_sub(delay), ROW_ARRIVES);
-    let way_in_percent = u16::try_from(way_in_thousandths / 10).unwrap_or(100);
+
+    risen_to(ease_out(age.saturating_sub(delay), ROW_ARRIVES))
+}
+
+/// How far up what is new in the corner has come `age` after it first drew, in percent.
+#[must_use]
+pub fn come_up(age: Duration) -> u16 {
+    risen_to(glided(age))
+}
+
+/// How strong text is, in percent, once it has come `way` thousandths of its way up.
+fn risen_to(way: u64) -> u16 {
+    let way_in_percent = u16::try_from(way / 10).unwrap_or(100);
 
     ROW_ARRIVES_FROM + (100 - ROW_ARRIVES_FROM) * way_in_percent / 100
 }

@@ -19,7 +19,7 @@ use super::mouse::{DOUBLE_CLICK, Target, WHEEL_ROWS};
 use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{self, SWITCH_REGION};
 use super::view::{Direction, View};
-use super::{App, Flow, Notice, QUIT};
+use super::{App, Cause, Flow, Notice, QUIT};
 use crate::ui::shown_paths;
 
 /// `[feed]`: whether the activity feed starts open, and how tall it gets.
@@ -664,7 +664,7 @@ impl App {
                 return Flow::Continue;
             }
         }
-        self.refresh_rows(self.tree.find(&path));
+        self.refresh_rows(Cause::User(self.tree.find(&path)));
         self.show_folder();
 
         Flow::Redraw

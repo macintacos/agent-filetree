@@ -143,9 +143,7 @@ impl App {
         let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
-            let mut clock = FrameClock::default();
-            clock.start(now - HEAD_START);
-            self.glide.clock = clock;
+            self.glide.clock = FrameClock::started_at(now - HEAD_START);
             self.glide.from = Distance {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),

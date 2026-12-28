@@ -8,6 +8,7 @@ mod changed;
 mod columns;
 mod context;
 mod corner;
+mod corner_motion;
 mod feed;
 mod flight;
 mod folds;
@@ -60,6 +61,7 @@ pub use cascade::Cascades;
 pub use changed::{FileToVisit, NEXT_CHANGED};
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::{AgentState, LONG_CALL};
+pub use corner_motion::{CornerIcon, CornerRest};
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::{Grep, HitLine, HitList};
@@ -201,6 +203,7 @@ pub struct App {
     exited: Option<Agent>,
     /// The call the corner last named, if any.
     named: Option<corner::Named>,
+    corner_motion: corner_motion::CornerMotion,
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
@@ -422,6 +425,7 @@ impl App {
             connection: None,
             exited: None,
             named: None,
+            corner_motion: corner_motion::CornerMotion::default(),
             session: None,
             agent_directory: None,
             prompted: None,
@@ -753,22 +757,24 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers or its counts run up, a moved file flies, a menu opens or a tree
-    /// comes up on a new root at `now`, which is what arms the frame tick. A faster one is armed by
-    /// `App::is_gliding` and `App::is_stroking`. Never off screen.
+    /// Whether a row shimmers or its counts run up, a moved file flies, a menu opens, the corner
+    /// changes or a tree comes up on a new root at `now`, which is what arms the frame tick. A
+    /// faster one is armed by `App::is_gliding` and `App::is_stroking`. Never off screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.is_shown()
             && (self.any_moving(now)
                 || self.is_row_moving(now)
                 || self.is_menu_opening(now)
+                || self.is_corner_moving(now)
                 || self.is_arriving(now))
     }
 
-    /// Whether a name is written or struck, a moved file flies or counts run up at `now`, all of
-    /// them so quick that the glide's faster frames show them. Never off screen.
+    /// Whether a name is written or struck, a moved file flies, counts run up or the corner changes
+    /// at `now`, all of them so quick that the glide's faster frames show them. Never off screen.
     pub fn is_stroking(&self, now: SystemTime) -> bool {
         self.is_shown()
             && (self.is_row_moving(now)
+                || self.is_corner_moving(now)
                 || self.any_light(now, |light, _| {
                     light.is_some_and(|light| light.is_stroking())
                 }))
