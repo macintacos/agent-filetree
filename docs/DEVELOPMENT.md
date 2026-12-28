@@ -484,8 +484,9 @@ notes.
    env MISE_DATA_DIR=<install folder>/data MISE_CACHE_DIR=<install folder>/cache MISE_STATE_DIR=<install folder>/state MISE_CONFIG_DIR=<install folder>/config MISE_USE_VERSIONS_HOST=0 mise -C <install folder> exec github:macintacos/agent-filetree@<version> -- agent-filetree --version
    ```
 
-   It prints `agent-filetree <version>`. Name the version, because mise's `latest` skips a
-   release for its first 24 hours.
+   It prints `agent-filetree <version>`, then the link to the release's commit. A `-` and
+   a commit after the version mean the build didn't see its tag. Name the version, because
+   mise's `latest` skips a release for its first 24 hours.
 
    The variables don't change `PATH`, so `mise exec` falls back to a copy already on it
    when the install provides no program. Check that mise installed the program:

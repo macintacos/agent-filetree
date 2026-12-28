@@ -349,9 +349,11 @@ Skip this section if you have no iPhone or iPad with Rex on it.
 3. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
    file beside the tree, then the tree alone with the pane still zoomed. Zoom out again.
 4. Press `ga`. Look for: the focus in OpenCode's pane.
-5. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
-   scrolling to its last row. Press `H`. Look for: the sheet closed, and `dotfiles hidden`
-   in the footer. Press `H` again.
+5. Press `?`. Look for: a sheet of keys in groups, under the version that
+   `agent-filetree --version` prints. Click the version. Look for: its commit on GitHub,
+   on the device you clicked from, and the sheet closed. Press `?`, then `G`. Look for:
+   the sheet scrolling to its last row. Press `H`. Look for: the sheet closed, and
+   `dotfiles hidden` in the footer. Press `H` again.
 
 ## Files a command or an MCP tool names
 
@@ -383,10 +385,10 @@ Before each step:
 
 ## The installer
 
-Skip this section until the version `agent-filetree --version` prints is released, because
-`setup` stops at a version with no tag. It needs a machine with both OpenCode and Claude
-Code. It changes your own config, and moves any plugin entry that points at a checkout to
-the release.
+Skip this section until the number `agent-filetree --version` prints, before any `-`, is
+released, because `setup` stops at a number with no tag. It needs a machine with both
+OpenCode and Claude Code. It changes your own config, and moves any plugin entry that
+points at a checkout to the release.
 
 1. In a Rex pane, run `agent-filetree setup`. Answer `y` to each question about a plugin,
    and `n` to "Open the file tree when an agent starts?" if it asks. Look for: `rex`,

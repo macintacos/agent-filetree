@@ -77,9 +77,9 @@ and keeps its options.
 
 ## The plugins, and registering them by hand
 
-In these sections, `<version>` is the number `agent-filetree --version` prints. Use that
-version, so the plugins match the binary. A package specifier is the string that tells
-OpenCode where to download a plugin.
+In these sections, `<version>` is the number `agent-filetree --version` prints, without
+the `-` and the commit that may follow it. Use that version, so the plugins match the
+binary. A package specifier is the string that tells OpenCode where to download a plugin.
 
 ### The reporter
 
