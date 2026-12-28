@@ -34,6 +34,7 @@ use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::{Glyphs, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
+use agent_filetree::version::Version;
 use agent_filetree::watch::{Backend, Watcher};
 use agent_filetree::{claude, commits, follow, opencode, setup, terminal_colours};
 use agent_filetree_core::Agent;
@@ -133,7 +134,7 @@ fn setup() -> anyhow::Result<()> {
     );
 
     let exe = env::current_exe().context("finding the running binary")?;
-    let env = setup::Env::new(|key| env::var_os(key), env!("CARGO_PKG_VERSION"), exe);
+    let env = setup::Env::new(|key| env::var_os(key), Version::OWN, exe);
 
     setup::run(
         &env,
@@ -216,7 +217,7 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
     )
     .entered();
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        version = %Version::OWN,
         root = %root.display(),
         parent_pid = cli.parent_pid,
         service_file = %service_file.display(),
@@ -242,6 +243,7 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
         .transpose()?;
 
     let mut app = App::new(tree, glyphs, sections);
+    app.set_version(Version::OWN);
     app.note_project(&RealFs);
 
     let result = run_tui(

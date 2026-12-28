@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use tracing::level_filters::LevelFilter;
 
+use agent_filetree::version::Version;
+
 /// A terminal file tree that follows a coding agent's session.
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(version = Version::OWN.to_string(), long_version = Version::OWN.with_url())]
 pub struct Cli {
     /// The terminal pane this companion follows; inside Rex, quitting focuses it. Without
     /// it, follows the most recently active `OpenCode` root session under `--root`.

@@ -12,10 +12,10 @@ use std::process::Output;
 
 use anyhow::Context;
 
+use crate::version::{REPO, Version};
+
 mod claude;
 mod opencode;
-
-const REPO: &str = "macintacos/agent-filetree";
 
 /// The Git tag of `version`'s release, which every plugin installs from.
 fn tag(version: &str) -> String {
@@ -25,7 +25,7 @@ fn tag(version: &str) -> String {
 /// What `setup` reads from its surroundings.
 #[derive(Debug)]
 pub struct Env {
-    pub version: String,
+    pub version: Version,
     /// The running binary, from `std::env::current_exe`.
     pub exe: PathBuf,
     pub path: Option<OsString>,
@@ -39,11 +39,11 @@ pub struct Env {
 
 impl Env {
     /// Reads the variables `setup` needs through `var`.
-    pub fn new(var: impl Fn(&str) -> Option<OsString>, version: &str, exe: PathBuf) -> Self {
+    pub fn new(var: impl Fn(&str) -> Option<OsString>, version: Version, exe: PathBuf) -> Self {
         let config_home = crate::base_dir(var("XDG_CONFIG_HOME"), var("HOME"), ".config");
 
         Self {
-            version: version.to_owned(),
+            version,
             exe,
             path: var("PATH"),
             opencode_config: crate::base_dir(
@@ -143,10 +143,10 @@ impl Terminal<'_> {
 /// When a check fails, no agent is on `PATH`, the input ends early, or an agent couldn't be set
 /// up. Only the last can leave changes behind, because the other agent is still set up.
 pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::Result<()> {
-    let version = &env.version;
-    writeln!(terminal.output, "agent-filetree {version}\n")?;
+    writeln!(terminal.output, "agent-filetree {}\n", env.version)?;
 
     check_path(env, command)?;
+    let version = env.version.number;
     writeln!(
         terminal.output,
         "Checking GitHub for the v{version} release"
@@ -281,14 +281,14 @@ fn check_path(env: &Env, command: RunCommand) -> anyhow::Result<()> {
     }
 
     let expected = format!("agent-filetree {}", env.version);
-    let printed = match command("agent-filetree", &["--version"]) {
+    let printed = match command("agent-filetree", &["-V"]) {
         Ok(output) => String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         Err(e) => format!("an error: {e}"),
     };
     anyhow::ensure!(
         printed == expected,
         "the agent-filetree on your PATH isn't this one:\n  {shown}\n\
-         Its --version gives \"{printed}\", not \"{expected}\".\n\
+         Its -V gives \"{printed}\", not \"{expected}\".\n\
          An older `cargo install` may have left it there.\n{advice}"
     );
 
@@ -399,7 +399,7 @@ mod tests {
                     .find(|(name, _)| *name == key)
                     .map(|(_, value)| value.into())
             },
-            "0.1.0",
+            Version::default(),
             "/bin/agent-filetree".into(),
         )
     }

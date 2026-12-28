@@ -1,0 +1,2 @@
+# `git archive` leaves out .git, so it writes the commit into commit.txt for the build script.
+/crates/agent-filetree/commit.txt export-subst

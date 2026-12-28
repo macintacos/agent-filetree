@@ -593,7 +593,9 @@ pub(crate) mod tests {
     }
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
-        App::new(tree, glyphs, test_fs::sections(text))
+        let mut app = App::new(tree, glyphs, test_fs::sections(text));
+        app.set_version(test_fs::VERSION);
+        app
     }
 
     /// The signs `set` has of its own.
@@ -1757,7 +1759,7 @@ pub(crate) mod tests {
     fn a_palette_covers_the_round_grounds_under_it() {
         let app = drawn("?");
 
-        assert_eq!(shapes(&app), [round(2, 2)], "the sheet's own cursor");
+        assert_eq!(shapes(&app), [round(4, 4)], "the sheet's own cursor");
     }
 
     /// The app on `config` with the `g/` palette full of hits.

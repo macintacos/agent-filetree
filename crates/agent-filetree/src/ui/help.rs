@@ -1,7 +1,9 @@
-//! The keys sheet: each group's keys and what they do, narrow enough to show whole at 28 columns.
+//! The keys sheet: the version, then each group's keys and what they do, narrow enough to show
+//! whole at 28 columns.
 
 use agent_filetree::keymap::Action;
 use agent_filetree::theme::{self, Ink};
+use agent_filetree::version::Version;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -58,8 +60,25 @@ fn sheet_line(app: &App, line: &SheetLine) -> Line<'static> {
     match line {
         SheetLine::Blank => Line::default(),
         SheetLine::Heading(name) => Line::styled(*name, Modifier::BOLD),
+        SheetLine::Version(version) => version_line(app, *version),
         SheetLine::Keys(row) => row_line(app, row),
     }
+}
+
+/// `version 0.1.0-4f2a91c`. The number is in the keys' colour, because pressing it opens the
+/// commit. All of it is dim when no commit is known.
+fn version_line(app: &App, version: Version) -> Line<'static> {
+    let (label, number) = if version.commit.is_some() {
+        (app.shades().ink(Ink::Quiet).into(), theme::HELP_KEY)
+    } else {
+        let dim = app.shades().ink(Ink::Dim).into();
+        (dim, dim)
+    };
+
+    Line::from(vec![
+        Span::styled(format!("{:<KEY_WIDTH$} ", "version"), label),
+        Span::styled(version.to_string(), number),
+    ])
 }
 
 /// `keys    text`, all of it dim when the keys can't run here.
@@ -127,6 +146,7 @@ pub(super) fn footer(app: &App) -> Option<Line<'static>> {
 mod tests {
     use std::time::Duration;
 
+    use agent_filetree::launch::Launch;
     use agent_filetree::theme::GlyphSet;
     use crossterm::event::MouseEventKind;
     use ratatui::Terminal;
@@ -260,6 +280,23 @@ mod tests {
     }
 
     #[test]
+    fn a_click_or_a_tap_on_the_version_opens_its_commit() {
+        for press_at in [click_at, touch_at] {
+            let mut app = typed("?");
+            let (y, _) = line_with(&render_sized(&mut app, 34, 41), "0.1.0-4f2a91c");
+
+            press_at(&mut app, (10, y), 0);
+            app.finish_tap(
+                test_fs::now() + Duration::from_secs(1),
+                &test_fs::fixture_fs(),
+            );
+
+            let url = test_fs::VERSION.commit_url().unwrap();
+            assert_eq!(app.take_launch(), Some(Launch::Link { url }));
+        }
+    }
+
+    #[test]
     fn a_key_that_cannot_run_here_ignores_the_pointer() {
         let mut app = typed("?");
         let (y, _) = line_with(&render_sized(&mut app, 34, TALL), "regex, one folder");
@@ -281,11 +318,11 @@ mod tests {
         }
         render_sized(&mut app, 34, 16);
         let help = app.help().unwrap();
-        assert_eq!((help.cursor(), help.offset()), (0, 3));
+        assert_eq!((help.cursor(), help.offset()), (2, 3));
 
         press(&mut app, "j");
         let help = app.help().unwrap();
-        assert_eq!((help.cursor(), help.offset()), (1, 1));
+        assert_eq!((help.cursor(), help.offset()), (3, 3));
     }
 
     #[test]
