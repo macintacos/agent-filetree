@@ -57,8 +57,8 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | go to the agent's file | `go_to_agent_file` |
-| `w` | next file the agent changed | `next_changed` |
-| `b` | previous file the agent changed | `prev_changed` |
+| `w`, `]f` | next file the agent changed | `next_changed` |
+| `b`, `[f` | previous file the agent changed | `prev_changed` |
 | `]c` | next change, then the next changed file | `next_change` |
 | `[c` | previous change, then the file before | `prev_change` |
 | `m` | menu for this row | `menu` |
@@ -71,10 +71,10 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `gx` | open with the default app | `default_app` |
 | `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
-| `T` | all files, or only those the agent touched | `toggle_touched` |
+| `T`, `<C-w>t` | all files, or only those the agent touched | `toggle_touched` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
 | `zg` | show or hide activity on gitignored files | `toggle_gitignored` |
-| `ga` | go to the agent's pane | `go_to_agent` |
+| `ga`, `<C-w>a` | go to the agent's pane | `go_to_agent` |
 
 More: [Moving and folding](behaviour.md#moving-and-folding),
 [Following the agent](behaviour.md#following-the-agent),
@@ -107,7 +107,7 @@ More: [Moving and folding](behaviour.md#moving-and-folding) and
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `<Space>` | show the file across the window, or go back | `look` |
+| `<Space>`, `<C-w>z` | show the file across the window, or go back | `look` |
 | `P` | keep a peek open under the cursor | `toggle_preview` |
 | `d` | switch between the diff and the file | `toggle_diff` |
 | `<Tab>`, `<C-w>w` | switch tree and page, or activity | `switch_region` |

@@ -11,7 +11,7 @@ use super::{App, Cause, Flow, Notice};
 
 pub const TOGGLE_TOUCHED: Action = Action {
     name: "toggle_touched",
-    default_keys: &["T"],
+    default_keys: &["T", "<C-w>t"],
     description: "all files, or only those the agent touched",
 };
 /// The key actions this module performs.

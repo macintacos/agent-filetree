@@ -2,7 +2,7 @@
 //! Rex window, in a shell in a Rex split below, with the default app, or in Quick Look. Also
 //! opening a link, and the `[editor]` config section.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::num::NonZeroUsize;
@@ -47,6 +47,19 @@ impl TryFrom<String> for Program {
         }
 
         Ok(Self(name.to_owned()))
+    }
+}
+
+impl Program {
+    /// Whether it is Neovim, which a look shows beside the tree.
+    #[must_use]
+    pub fn is_nvim(&self) -> bool {
+        Path::new(&self.0).file_name() == Some(OsStr::new("nvim"))
+    }
+
+    #[must_use]
+    pub fn as_os_str(&self) -> &OsStr {
+        OsStr::new(&self.0)
     }
 }
 

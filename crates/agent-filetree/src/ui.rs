@@ -17,6 +17,7 @@ mod keys;
 mod lanes;
 mod look;
 mod menu;
+mod nvim;
 mod page;
 mod palette;
 mod peek;
@@ -66,13 +67,14 @@ const MEDIUM: u16 = 16;
 ///   key and the counts, a notice or the name search, then the corner). A pane of `TALL` rows sets
 ///   the header and the feed apart with a blank row each.
 /// - The root's path in its project, and on to the cursor's folder once that folder's row has
-///   scrolled away, on the row under the header, which a shorter pane has only while the root is not
-///   the project's top.
+///   scrolled away, then the switch between every file and the touched ones, on the row under the
+///   header, which a shorter pane has only while either shows.
+/// - The keys worth showing, on the row above the footer.
 /// - A file's peek under its row.
-/// - A page, over everything but the footer, or in a frame beside or below the tree in a pane of
-///   100 columns, a loaded picture drawn into its body.
-/// - During a look, all of the above but the page in the tree's own column, and the page over the
-///   rest of the frame, with the agent's status under it.
+/// - A page, over everything but those keys and the footer, or in a frame beside or below the tree
+///   in a pane of 100 columns, a loaded picture drawn into its body.
+/// - During a look, all of the above but the page in the tree's own column, and the page or Neovim
+///   over the rest of the frame, with the agent's status and more keys under it.
 /// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
 ///   header and the footer, or the open menu beside its row.
 /// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
@@ -134,10 +136,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         };
         app.set_viewport(usize::from(rows.height));
         app.set_areas(rows, beside);
-        header::draw_place(frame, app, place);
         if let Some(beside) = beside {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
+        // After the page, which settles whether Neovim has the keys and so what the switch names.
+        header::draw_place(frame, app, place);
         draw_tree(frame, app, rows, now);
         rows
     };
@@ -488,6 +491,7 @@ pub(crate) mod tests {
 
     use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
     use agent_filetree::keymap::KeySequence;
+    use agent_filetree::nvim;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::rex;
@@ -500,6 +504,7 @@ pub(crate) mod tests {
     };
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
+    use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
     use std::sync::atomic::Ordering;
@@ -801,6 +806,39 @@ pub(crate) mod tests {
             })),
         };
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+    }
+
+    /// The pane of a look that [`type_in_nvim`] opens.
+    pub(super) const LOOK: (u16, u16) = (113, 20);
+
+    /// Opens a look on README.md, which the agent edited, and gives its Neovim the keys.
+    pub(super) fn type_in_nvim(app: &mut App) {
+        let fs = test_fs::fixture_fs();
+        press(app, "G");
+        render_pane(app, 34, LOOK.1);
+        press(app, "<Space>");
+        locate(app);
+        flow_for_input(app, &Event::Resize(LOOK.0, LOOK.1), &fs);
+        render_pane(app, LOOK.0, LOOK.1);
+        land_diff(app, 1);
+        render_pane(app, LOOK.0, LOOK.1);
+
+        let shows = nvim::News::Shows {
+            path: Path::new(test_fs::ROOT).join("README.md"),
+            by_user: false,
+        };
+        let screen = nvim::News::Screen(Box::new(nvim::Screen {
+            cells: Buffer::empty(Rect::new(0, 0, 77, 17)),
+            cursor: None,
+            shape: nvim::CursorShape::Block,
+        }));
+        for news in [shows, screen] {
+            flow_for_event(app, AppEvent::Nvim(news), &fs);
+        }
+        render_pane(app, LOOK.0, LOOK.1);
+        press(app, "<Tab>");
+        render_pane(app, LOOK.0, LOOK.1);
+        assert!(app.is_nvim_keyed());
     }
 
     #[test]

@@ -45,9 +45,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
         }
 
         let key = app
-            .keymap()
-            .keys(item.action)
-            .first()
+            .key_for(item.action)
             .map_or_default(|key| key.label(app.glyphs().enter));
         let key = Span::styled(key, shades.ink(Ink::Quiet));
         let item_cells = Rect {

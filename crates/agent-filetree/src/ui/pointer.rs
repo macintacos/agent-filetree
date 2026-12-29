@@ -25,9 +25,7 @@ pub(super) fn line(app: &App, room: usize, now: SystemTime) -> Option<Line<'stat
         });
     let lead = format!("{arrow}{} ", glyphs.badge(pointer.badge));
     let key = app
-        .keymap()
-        .keys(&GO_TO_AGENT_FILE)
-        .first()
+        .key_for(&GO_TO_AGENT_FILE)
         .map_or_default(|key| format!("  {key}"));
 
     let name = printable(OsStr::new(&pointer.name));

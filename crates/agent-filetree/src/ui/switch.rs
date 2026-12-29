@@ -88,7 +88,10 @@ fn parts(app: &App, width: u16) -> Vec<(Span<'static>, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::tests::{app_with_an_edit, click_at, press, render_sized, row_text, typed};
+    use crate::ui::tests::{
+        LOOK, app_with_an_edit, click_at, press, render_pane, render_sized, row_text, type_in_nvim,
+        typed,
+    };
 
     fn switch_row(app: &mut App, width: u16) -> String {
         row_text(&render_sized(app, width, 24), 1)
@@ -116,6 +119,16 @@ mod tests {
         press(&mut app, "T");
 
         assert_eq!(switch_row(&mut app, 24).trim(), "touched 1  T");
+    }
+
+    #[test]
+    fn while_neovim_has_the_keys_the_switch_names_the_one_that_works_there() {
+        let mut app = app_with_an_edit("");
+        type_in_nvim(&mut app);
+
+        let row = row_text(&render_pane(&mut app, LOOK.0, LOOK.1), 1);
+
+        assert!(row.trim_end().ends_with("touched 1  ^wt"), "{row}");
     }
 
     #[test]

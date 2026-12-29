@@ -84,17 +84,29 @@ impl App {
             .then_some(hint(&GO_TO_AGENT, "answer", "answer"));
         let back = Some(hint(&LOOK, "back", "back"));
         if self.active_region() == Region::Tree {
-            return [back, answer].into_iter().flatten().collect();
+            let diff = self.diff_hint().filter(|_| self.is_nvim_shown());
+            return [back, answer, diff].into_iter().flatten().collect();
         }
 
-        [back, answer, self.next_file_hint(), self.diff_hint()]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            back,
+            answer,
+            self.next_file_hint(),
+            self.next_change_hint(),
+            self.diff_hint(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
-    /// Whether a palette, a menu or a search being typed has the keys and is on screen, so that the
-    /// hints don't blink for a picker that may have nothing to list.
+    /// Whether a palette, a menu or a search being typed has the keys.
+    pub(super) fn is_typing_elsewhere(&self) -> bool {
+        self.is_palette_open() || self.search.prompt().is_open()
+    }
+
+    /// As [`Self::is_typing_elsewhere`], but once that is on screen, so that the hints don't blink
+    /// for a picker that may have nothing to list.
     fn is_typing_shown_elsewhere(&self) -> bool {
         self.is_palette_shown() || self.search.prompt().is_open()
     }
@@ -112,13 +124,15 @@ impl App {
         .collect()
     }
 
-    /// The keys for a page that shares the pane with the tree, where no line under it names them.
+    /// The keys for a page or Neovim that shares the pane with the tree, where no line under it
+    /// names them.
     fn beside_hints(&self) -> Vec<Hint> {
         [
             Some(TO_TREE),
             self.is_look_open().then_some(hint(&LOOK, "back", "back")),
             self.fullscreen_beside_hint(),
             self.next_file_hint(),
+            self.next_change_hint(),
             self.diff_hint(),
         ]
         .into_iter()
@@ -186,9 +200,24 @@ impl App {
             .then_some(NEXT_FILE)
     }
 
+    /// `]c`, in Neovim, which has no page's rows to say that there is another.
+    fn next_change_hint(&self) -> Option<Hint> {
+        let has_changes = self.is_nvim_shown() && self.is_cursor_changed();
+
+        has_changes.then_some(hint(&NEXT_CHANGE, "next change", "change"))
+    }
+
     /// `d`, naming the view it goes to, for a file with changes; `None` until one is on screen.
     fn diff_hint(&self) -> Option<Hint> {
         self.shown_content()?;
+        if self.is_nvim_away() {
+            return Some(hint(&TOGGLE_DIFF, "nvim", "nvim"));
+        }
+        if self.is_nvim_shown() {
+            return self
+                .is_cursor_changed()
+                .then_some(hint(&TOGGLE_DIFF, "diff", "diff"));
+        }
         match self.shown_kind() {
             PreviewKind::Diff => Some(hint(&TOGGLE_DIFF, "whole file", "file")),
             PreviewKind::File if self.is_cursor_changed() => {

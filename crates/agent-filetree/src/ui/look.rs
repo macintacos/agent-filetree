@@ -1,5 +1,5 @@
-//! The row under a look's preview: what the agent the look covers is doing, and the keys that
-//! go back to it.
+//! The row under a look's preview: what the agent the look covers is doing, and the keys for the
+//! look and its file.
 
 use std::ffi::OsStr;
 
@@ -16,6 +16,8 @@ use crate::app::{App, LookAreas, Target};
 
 /// The blank cells before each key.
 const HINT_GAP: u16 = 2;
+/// The fewest columns left at which the line takes another key.
+const MIN_STATUS: u16 = 16;
 
 /// Finishes what a look shows beside the tree with its line, and keeps it. Once the look is
 /// closed, it shows on until the pane narrows, so nothing blank flashes up between the file and
@@ -44,7 +46,9 @@ fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
 
     for hint in app.look_hints() {
         let action = hint.action;
-        let Some(hint) = keys::line(app, &hint, hint.words) else {
+        // The rest would leave the agent's status no room.
+        let Some(hint) = keys::line(app, &hint, hint.words).filter(|_| rest.width >= MIN_STATUS)
+        else {
             continue;
         };
         let [before, cells] = Layout::horizontal([

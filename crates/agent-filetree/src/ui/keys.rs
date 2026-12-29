@@ -88,7 +88,7 @@ pub(super) fn line(app: &App, hint: &Hint, words: &'static str) -> Option<Line<'
 
 /// The key of `action` that works now; `None` with none to show for it.
 pub(super) fn key(app: &App, action: &Action) -> Option<Span<'static>> {
-    let key = app.keymap().keys(action).first()?;
+    let key = app.key_for(action)?;
 
     Some(Span::styled(key.label(app.glyphs().enter), theme::HELP_KEY))
 }
