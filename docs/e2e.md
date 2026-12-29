@@ -333,7 +333,14 @@ Skip this section if you have no iPhone or iPad with Rex on it.
    its row. Flick. Look for: the rows running on, then slowing to a stop. Look for: no
    buttons under the top row. Rest the pointer on the top row. Look for: the five icons in
    the branch's place.
-10. Run `rm file-*.txt` in the scratch repo.
+10. If you have an iPad with a mouse or a trackpad, click a row on the Mac, then open the
+    window on the iPad. Before you do anything else there, click a row that isn't
+    highlighted. Look for: that row opening. Scroll. Look for: the rows moving, and the
+    highlight staying on its row. Right-click another row. Look for: that row's menu.
+    Press `<Esc>`, then hold the button on a row and drag down. Look for: the rows you
+    cross marked. Press `<Esc>`, then swipe and tap with a finger. Look for: the highlight
+    moving, and its row opening wherever you tap.
+11. Run `rm file-*.txt` in the scratch repo.
 
 ## The look and the agent's pane
 

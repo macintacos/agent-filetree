@@ -86,6 +86,8 @@ pub(super) struct LookState {
     beside: Option<Beside>,
     /// Where Rex last said the pane sits without a look; `None` outside Rex.
     place: Option<Place>,
+    /// The width a frame opened the look at, until the loop reads the resize to it.
+    opened_at: Option<u16>,
     /// The pane's width when it last changed and Rex was asked again, until Rex answers.
     asked_at: Option<u16>,
     /// Where the tree sat in a look whose zoom is to be undone, until Rex says the pane is not
@@ -536,6 +538,7 @@ impl App {
             && tree.fits(frame.width)
         {
             self.resize_look(frame.width);
+            self.look.opened_at = Some(frame.width);
         }
         self.look.frame_columns = frame.width;
 
@@ -578,6 +581,18 @@ impl App {
             buf.merge(&beside.cells);
             self.rounded.extend(&beside.rounded);
         }
+    }
+
+    /// Whether the resize to `columns` that the loop just read comes from the look's own zoom or its
+    /// undoing. Ask it once for each resize, before `resize_look` moves the look on.
+    pub(super) fn take_look_resize(&mut self, columns: u16) -> bool {
+        let opened_at = self.look.opened_at.take();
+        let is_zoom_under_way = matches!(
+            self.look.stage,
+            Stage::Widening { .. } | Stage::Narrowing(_) | Stage::Locating { tree: Some(_), .. }
+        );
+
+        is_zoom_under_way || opened_at == Some(columns)
     }
 
     /// Moves the look on once the pane is `columns` wide.
@@ -623,7 +638,7 @@ impl App {
 #[cfg(test)]
 pub(super) mod tests {
     use agent_filetree::follow::Followed;
-    use agent_filetree::rex::{ReportedState, Visibility, Window};
+    use agent_filetree::rex::{Device, ReportedState, Visibility, Window};
     use crossterm::event::Event;
 
     use super::*;
@@ -632,6 +647,7 @@ pub(super) mod tests {
 
     use crate::app::mouse::tests::click_at;
     use crate::app::tests::{app, feed, summary};
+    use crate::app::touch::tests::click_on_tablet;
     use crate::app::{AppEvent, Region, Target, flow_for_event, flow_for_input};
     use crate::test_fs;
 
@@ -1062,6 +1078,53 @@ pub(super) mod tests {
         assert!(app.lay_out_look(WIDE).is_some());
 
         assert!(app.is_look_across_window() && app.is_page_shown());
+    }
+
+    /// Draws a frame at `frame` first when `is_drawn_first`, as happens when the pane changes size
+    /// before the loop reads that, then has the loop read it.
+    fn resize_around_a_frame(app: &mut App, frame: Rect, is_drawn_first: bool) {
+        if is_drawn_first {
+            app.lay_out_look(frame);
+        }
+        resize(app, frame);
+    }
+
+    #[test]
+    fn a_tablets_mouse_stays_one_as_the_look_opens_and_closes() {
+        for is_drawn_first in [false, true] {
+            let mut app = narrow_app();
+            press(&mut app, "<Space>");
+            hear(&mut app, News::Place(Some(place(RIGHT))));
+            click_on_tablet(&mut app, (20, 3), 0);
+            app.take_device_question();
+            hear(&mut app, News::Device(Device::Touchscreen));
+
+            resize_around_a_frame(&mut app, WIDE, is_drawn_first);
+            assert!(app.is_look_across_window(), "{is_drawn_first}");
+            assert!(!app.is_by_finger(), "opened, {is_drawn_first}");
+            assert!(app.take_device_question(), "{is_drawn_first}");
+
+            press(&mut app, "<Space>");
+            resize_around_a_frame(&mut app, NARROW, is_drawn_first);
+            assert!(!app.is_look_open(), "{is_drawn_first}");
+            assert!(!app.is_by_finger(), "closed, {is_drawn_first}");
+        }
+    }
+
+    #[test]
+    fn a_size_that_ends_a_look_on_a_touchscreen_starts_with_a_finger() {
+        for is_drawn_first in [false, true] {
+            let mut app = narrow_app();
+            press(&mut app, "<Space>");
+            hear(&mut app, News::Place(Some(place(RIGHT))));
+            resize_around_a_frame(&mut app, WIDE, is_drawn_first);
+            click_on_tablet(&mut app, (20, 3), 0);
+
+            resize_around_a_frame(&mut app, NARROW, is_drawn_first);
+
+            assert!(!app.is_look_open(), "{is_drawn_first}");
+            assert!(app.is_by_finger(), "{is_drawn_first}");
+        }
     }
 
     #[test]

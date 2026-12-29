@@ -189,8 +189,8 @@ Every other action ignores a count.
 
 ## The mouse
 
-This is for a mouse or a trackpad on a computer. On an iPad, they work like
-[a finger](#on-a-phone).
+This is for a mouse or a trackpad. On an iPad, they do the same, except that
+[nothing lights as you point](behaviour.md#a-mouse-on-an-ipad).
 
 A click acts when you let the button go over what you pressed, so to call one off, let go
 somewhere else. A second click counts as one of a pair within 500 ms.
@@ -238,7 +238,7 @@ there you can tap anywhere. A single tap on the tree or in an open menu
 | --- | --- | --- |
 | the tree | swipe up or down | move the highlight that way, a row for each row you cross |
 | the tree | flick | keep it moving after you let go, slower and slower |
-| the tree | tap, or touch and hold | open or close the highlighted folder, or the highlighted file's [peek](behaviour.md#the-peek) |
+| the tree | tap, or on an iPhone touch and hold | open or close the highlighted folder, or the highlighted file's [peek](behaviour.md#the-peek) |
 | the tree | tap twice, within 250 ms | open [the highlighted row's menu](behaviour.md#the-menu-for-a-row) |
 | the highlighted row's `⋮`, or up to five cells left of it | tap | open its menu |
 | the highlighted file's peek | tap | open the file's [page](behaviour.md#the-page) |
@@ -261,11 +261,9 @@ finger can't mark rows or resize the feed, so use [the keys](#keys) for those. R
 on nothing for two fingers or a sideways swipe. A tap with three fingers arrives as a tap
 with one, so it can't do anything else.
 
-A click or a scroll with a trackpad or a mouse on an iPad does what a finger's does,
-because Rex's app [doesn't report where the pointer goes](behaviour.md#a-finger) while no
-button is held. So a click on the tree acts on the highlighted row, not on the one under
-the pointer, and scrolling there moves the highlight. On a computer, both work as
-[The mouse](#the-mouse) says.
+A trackpad or a mouse on an iPad does what [The mouse](#the-mouse) says. You can go back
+and forth between it and your finger. Until your first click, though, scrolling with it
+[moves the highlight](behaviour.md#a-mouse-on-an-ipad), as a swipe does.
 
 ### The header's toggles
 

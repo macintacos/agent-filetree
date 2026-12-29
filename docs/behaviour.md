@@ -1098,8 +1098,8 @@ does.
   - From another machine, it takes a focus within 10 seconds of the pointer moving over
     the pane for a click, even when a key gave it. A click only focuses the pane once the
     pointer has rested for longer, or when it hasn't moved since the pane lost the focus.
-  - After a tap or a swipe, it never takes a focus for a click, because the next tap can
-    land anywhere.
+  - In Rex's iPhone and iPad app, it never takes a focus for a click, because that app
+    sends the click itself.
 - A peek's last row turns bold under the pointer, to say a click opens the page. The line
   above the feed brightens, to say it can be dragged.
 - Over a peek, the wheel scrolls the tree. In the tree the cursor stays on its row, even
@@ -1173,14 +1173,34 @@ app.
 - **Only Rex's iOS app gets this**, on an iPhone or an iPad. The companion asks Rex which
   device you last used its pane from. If you have used it from none yet, it asks which one
   showed it last. It asks when it starts, when the pane changes size or gains the focus,
-  and when a press or a scroll comes with no move of the pointer before it. In that app, a
-  press or a scroll that no move led to is a finger's. Everything else is a mouse's, in
-  Rex and in any other terminal.
-- **A click or a scroll with an iPad's trackpad or mouse counts as a finger's**, because
-  Rex's app reports no moves of the pointer while no button is held.
+  and when a press or a scroll comes with no move of the pointer before it. In any other
+  terminal, and in Rex on a computer, everything is a mouse's.
 - **Your first touch acts as a click or a turn of the wheel** when you last used the pane
   from a Mac, because until you touch it Rex still names the Mac. The
   [buttons](#the-buttons-on-a-touchscreen) come up with that touch too.
+
+### A mouse on an iPad
+
+In Rex's iPad app, a mouse or a trackpad does what it does
+[on a computer](reference.md#the-mouse): a click goes to what is under the pointer, and a
+scroll moves the rows and leaves the highlight on its row.
+
+- **Nothing lights as you point at it**, because Rex's app reports no moves of the pointer
+  while no button is held. The row you last clicked or scrolled over stays lit and has the
+  `⋮`. A right-click opens any row's menu. The [buttons](#the-buttons-on-a-touchscreen)
+  stay under the header, because nothing would bring the toggles up there.
+- **The companion tells a mouse from a finger by what each sends.** Rex sends a tap's
+  press and release together, while a mouse holds the button for longer, so a press still
+  held after 25 ms is a mouse's. A right-click and a drag are always a mouse's.
+- **A scroll counts as whichever you pressed with last.** Until your first click on the
+  iPad, that is a finger, so scrolling moves the highlight. That first click already goes
+  to what is under the pointer, even when you last used the pane on a computer. Scrolling
+  moves the highlight again after the pane changes size, which may mean that you went to
+  your iPhone. The size the pane takes from your iPad at that first click doesn't count,
+  nor does a [look](#the-look) that opens or closes. After a click, a swipe scrolls two
+  rows before the companion sees that it is a finger's: it takes three scrolls in a row
+  that go on from row to row, with no more than 300 ms between them. A slow swipe or a
+  short flick can stay a scroll. Tap once, and the next swipe is a finger's.
 
 ## The header
 
@@ -1227,10 +1247,10 @@ While a palette, the keys sheet or a row's menu is open, the header stays as it 
 
 In Rex on an iPhone or an iPad, the five toggles are
 [a row of buttons](reference.md#the-headers-toggles) under the header, and the header
-keeps the branch. They are there with a trackpad or a mouse too. The row under the
-buttons, blank or with a path, belongs to them: a tap on it presses the button above. For
-3 seconds after a tap, that row says what the next tap does. The buttons work while the
-`/` prompt is open.
+keeps the branch. They are there with [a mouse](#a-mouse-on-an-ipad) too. The row under
+the buttons, blank or with a path, belongs to them: a tap on it presses the button above.
+For 3 seconds after a tap, that row says what the next tap does. The buttons work while
+the `/` prompt is open.
 
 A list or a page covers the buttons. Under 26 columns they show their icons without the
 words. A pane under 12 rows leaves them out, and a tap on the header there shows the

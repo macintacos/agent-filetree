@@ -57,6 +57,11 @@ and draws each frame.
 - **Finding the companion's own checkout may run on the loop.** `checkout_of` in
   `app/rebuild.rs` tries to read one small manifest in each folder above the agent's
   directory, once per press of `R`.
+- **Waiting for a tap's release may hold up the loop.** `flow_for_gesture` in
+  `event_loop.rs` waits up to `TAP_SPAN` (25 ms, less than a frame) after each left press
+  on a touchscreen, to tell a finger's tap from a mouse's click. In Rex it also waits
+  after a left press on a computer that no move to its cell came before, because that may
+  be the first touch from a phone or a tablet.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.

@@ -744,15 +744,16 @@ loop sets to `App::pane_title` after the first frame that shows the root. The lo
 `Event::Mouse` to `app::flow_for_mouse` with the time it read and every other input to
 `flow_for_input`.
 
-Rex keeps the click that focuses a pane and sends only the focus gained, as it does when a
-key moves the focus there. It does send an unfocused pane the pointer's moves. So when the
-pane gains the focus, `App::focusing_click` decides whether a click gave it, and the loop
-follows the focus with the press and release it makes up where the pointer last was.
-`rex::HostMouse` (`src/rex/host_mouse.rs`) reads this Mac's mouse with each mouse event
-and each focus gained. A mouse event that came while that mouse was in use is its own, and
-then a click is a press just now with the pointer still in place. Any other came from
-another machine's Rex, whose button nothing reports, and then a click is a focus soon
-after a move.
+On a computer, Rex keeps the click that focuses a pane and sends only the focus gained, as
+it does when a key moves the focus there. It does send an unfocused pane the pointer's
+moves. So when the pane gains the focus, `App::focusing_click` decides whether a click
+gave it, and the loop follows the focus with the press and release it makes up where the
+pointer last was. `rex::HostMouse` (`src/rex/host_mouse.rs`) reads this Mac's mouse with
+each mouse event and each focus gained. A mouse event that came while that mouse was in
+use is its own, and then a click is a press just now with the pointer still in place. Any
+other came from another machine's Rex, whose button nothing reports, and then a click is a
+focus soon after a move. On a touchscreen it makes up no click, because Rex's iPhone and
+iPad app sends the click itself.
 
 Rex's iPhone app sends what a finger does as mouse input. Measured with
 1.0.4-preview.2506, it sends:
@@ -760,22 +761,46 @@ Rex's iPhone app sends what a finger does as mouse input. Measured with
 - one turn of the wheel for each row a finger crosses, on the cell the finger is on, and
   after a flick more turns on the last cell, slower and slower, for about three seconds
 - a press and its release at once for a tap, for a finger held in place, and for a tap
-  with three fingers
+  with three fingers; on an iPad, nothing for a finger held in place
 - nothing for a tap or a drag with two fingers, or for a sideways swipe
 - no moves, and nothing when a finger lands for a swipe or lifts after one
 
+An iPad's trackpad or mouse differs from that in what it sends:
+
+- a press, then its release 51 to 216 ms later, and the same for the right button
+- the cells it crosses while a button is held, and no moves while none is
+- turns of the wheel that all come on the pointer's cell
+- the press that gives the pane the focus, right after the focus gained
+
 A computer's mouse reports a move to a cell before it presses or turns the wheel there. So
-`App::note_pointing` takes a press or a turn with no such move for a finger's, but only
-while Rex says the pane is on a phone or a tablet (`TouchInput::device`): some terminals
-report no moves at all. While no button is held, the app sends no moves of an iPad's
-trackpad or mouse either, so their presses and turns count as a finger's. The question is
-due at the start. `App::ask_device` makes it due again on a new size, on a focus and on
-such a press or turn from a computer, once for each cell. While an answer is on its way,
-it waits for that answer and is then asked once more. `App::take_device_question` hands it
-to the loop. When the answer names another device, `App::device_found` forgets the mouse's
-last cell and the pointer, so a touch on that cell is a finger's. From then on a
-touchscreen counts as used by a finger, and a computer as used by a mouse, until the next
-input says otherwise.
+`App::note_pointing` looks for a finger only where no such move came, and only while Rex
+says the pane is on a phone or a tablet (`TouchInput::device`): some terminals report no
+moves at all. There, `flow_for_gesture` in the event loop waits up to `TAP_SPAN` after a
+left press for its release. When none comes, it calls `App::hold_press` before it passes
+the press on, so the press already goes to a mouse's target. Any other button is a
+mouse's. A turn of the wheel counts as what the last press came from, or as a finger's
+once two turns in a row each go on to another row the way a finger takes the rows, in one
+direction and within `CROSSING_GAP` of the turn before (`Turn::is_crossed_to`). One such
+turn is not enough, because a mouse can drift over a row's edge as its wheel turns. Turns
+on one cell never show a mouse, because a short flick sends those too.
+`App::note_new_size` goes back to a finger and drops a mouse's press, because a phone and
+a tablet are the same `Device`. It is not called for a size that the look's own zoom gave
+the pane, which `App::take_look_resize` tells, even when a frame opened the look before
+the loop read the resize. The question is due at the start. `App::ask_device` makes it due
+again on a new size, on a focus and on such a press or turn from a computer, once for each
+cell. While an answer is on its way, it waits for that answer and is then asked once more.
+`App::take_device_question` hands it to the loop. When the answer names another device,
+`App::device_found` forgets the mouse's last cell and the pointer, so a touch on that cell
+is a finger's. From then on a touchscreen counts as used by a finger, and a computer as
+used by a mouse, until the next input says otherwise.
+
+The first press on a tablet comes while Rex's last answer is still the computer, and the
+answer, the tablet's size and the release can follow it in any order. So
+`App::is_press_timed` also has `flow_for_gesture` time a left press in Rex that no move to
+its cell came before. When that press, or one of another button, is a mouse's and only its
+drags and release follow it (`TouchInput::is_first_press`), `App::device_found` keeps the
+mouse, its pointer and its press, and `App::note_new_size` ignores the first size after
+the answer.
 
 `src/app/touch.rs` holds that and what a finger does. Its `Pointing` is the mouse or the
 finger. For a finger, `App::aimed_at` turns the target under it into the cursor's row.

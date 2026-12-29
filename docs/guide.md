@@ -106,7 +106,8 @@ Rex's iPhone and iPad app, swipe up or down to move the highlight, tap to open t
 highlighted row, and tap twice for its menu. You can tap anywhere on the tree. In the
 menu, swipe to an item and tap anywhere to run it. To close the menu, tap twice; a single
 tap beside it runs the item too. The buttons under the top row sort the tree, close or
-open every folder, and more. See [On a phone](reference.md#on-a-phone).
+open every folder, and more. See [On a phone](reference.md#on-a-phone). With a mouse or a
+trackpad on an iPad, click as you would on a computer.
 
 ## Watch the agent work
 
