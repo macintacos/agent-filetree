@@ -3,8 +3,68 @@
 *Audience: coding agents changing how agent-filetree looks, moves, or reads, and the
 people who maintain its design direction.*
 
-Each entry records one design pick: what was asked, what was compared, what won, and why.
-Add new entries at the top, dated.
+Each entry records one design pick: what was asked, what was compared, if anything, what
+won, and why. Add new entries at the top, dated.
+
+## 2026-12-29: Fullscreen is the user's own Neovim
+
+- **Asked:** "maybe for the large preview, instead of having a custom editor, we could
+  embed neovim so that the user can have an experience that they're familiar with", with
+  "the filetree on the right" and its "animated activity while the user is looking at the
+  larger preview".
+- **Won:** a look draws the user's Neovim in its frame, with their config and colours. The
+  companion runs it with no terminal and draws the screen it describes, so the tree goes
+  on moving beside it, in the same pane.
+- **Keys:** Neovim gets every key but a few, because a user who knows it expects the rest
+  to work. The companion keeps `]c` and `[c` for changes, `]f` and `[f` for the agent's
+  files, and `<C-w>` keys for the tree, the touched files, the agent and the way out.
+  Those are where Neovim already keeps its own steps and window moves. `<Space>` and
+  `<Tab>` stay Neovim's, because `<Space>` is a common leader key.
+- **Unsaved edits:** Neovim outlives the look, the first `q` warns, and swap files keep
+  what a crash would lose.
+- **Replaces:** the page and the git pager in a look, for text and for users whose editor
+  is Neovim. `d` still shows the pager's diff there. The page over a narrow pane stays,
+  because 34 columns don't hold a Neovim with its status line and gutter.
+- **Why inside the companion:** `e` already opens the editor in a pane of its own, which
+  floats over the window and so hides the tree.
+- **Costs:** a Neovim process for each companion that has opened a look, and a short wait
+  the first time, while the page shows.
+
+## 2026-12-29: The keys that help are on screen
+
+- **Asked:** "there needs to be more affordances in the UI to help the user understand",
+  as "tastefully made" helper labels. "I know the "?" menu is there, but that should be a
+  last resort."
+- **Won:** one quiet row above the footer that names about three keys for what is under
+  the cursor, the same on a peek's last row, and more of them under a look. A press on one
+  runs it.
+- **Replaces:** "`?` is the footer's only key hint", from the brief, and the exception
+  that kept keys off the screen.
+- **Why about three:** the row has to be read at a glance in 34 columns. It names the next
+  steps from here, and the keys sheet has the rest.
+- **Costs:** a row of the tree in a pane of 16 rows or more. `[footer] key_hint` gives it
+  back.
+
+## 2026-12-29: All files, or the touched ones
+
+- **Asked:** "allow a user to switch between views that show all of the files in the
+  filetree or to only show the files that were "touched" by the agent in this session".
+- **Won:** a switch under the header, `all  touched 5  T`, that names both views, how many
+  files the second holds, and the key. It works in the tree and in a look, and from inside
+  Neovim.
+- **Why there:** the row was blank most of the time, and a view that hides files has to
+  say so where the user looks for them.
+
+## 2026-12-29: A peek on the terminal's own background
+
+- **Asked:** previews look "barebones", and don't "pick up the user's color scheme at
+  all", with "the background of the mini preview" the likeliest fault.
+- **Won:** no ground under a peek. A line in the accent down its left side joins it to its
+  row, and only changed lines have a ground.
+- **Code colours:** each part of code takes the slot that terminal themes tune for it:
+  strings yellow, functions green, types cyan, keywords magenta, numbers blue, and
+  comments slot 8.
+- **Replaces:** the `Hover` ground under a peek, and two-face's `ansi` colours.
 
 ## 2026-12-28: The corner changes quickly and quietly
 

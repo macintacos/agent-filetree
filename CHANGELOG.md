@@ -4,8 +4,17 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- **Shows a file in your own Neovim, beside the tree.** Press Space on a file for `fullscreen`: it fills the Rex window in Neovim, with your config, plugins and colours, while the tree still follows the agent. `Ctrl-w z` puts everything back, and edits you haven't saved stay. This needs `nvim` as your `[editor] command`, which is the default. The guide has the other keys.
+- **Names the most useful keys on screen**: above the bottom row, in a peek, and under a file that fills the window. They change with what the cursor is on, and a click on one runs it. To hide the first two, set `key_hint = false` under `[footer]`.
+- **Shows only the files the agent touched** when you press `T`, or click `touched` under the project's name. `T` again shows every file, with your folders as they were.
+- Adds second keys for actions you can now use in Neovim: `]f` and `[f` for the next and previous changed file, `Ctrl-w z` for fullscreen, `Ctrl-w a` for the agent's pane and `Ctrl-w t` for `T`.
+
 ### Changed
 
+- Draws a peek on your terminal's own background, beside a thin line, in place of a grey block.
+- Gives code the colours your terminal's theme picks for it, such as strings in yellow, functions in green and comments in its comment colour, so a peek and a page look closer to your editor.
 - Works with a mouse or a trackpad on an iPad as on a computer. In Rex's iPad app, a click acts on the row under the pointer, a right-click opens that row's menu, a drag marks rows or resizes the feed, and scrolling moves the rows and not the highlight. It used to treat a mouse there as a finger. Rex's app doesn't report where the pointer goes until you click or scroll, so nothing lights as you point at it, and scrolling moves the highlight until your first click. Taps and swipes work as before.
 
 ## 0.2.0

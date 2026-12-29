@@ -65,21 +65,28 @@ must also hold from 28 to 48 columns and at 16 rows.
   and leave with it, so a narrow pane rests on content.
 - **On a touchscreen, show each control and make it look like a button.** A finger has no
   hover, so a control that waits for one can't be found. The header's toggles, `?`, the
-  corner's icon, and the chevron and `⤢` of a page over the tree each lie on a ground of
-  their own, and the toggles have words too. The menu's button is on the cursor's row. A
-  tap close to a small control presses it.
+  corner's icon, the switch, each hint, and the chevron and `⤢` of a page over the tree
+  each lie on a ground of their own, and the toggles have words too. The menu's button is
+  on the cursor's row. A tap close to a small control presses it.
 - **On a phone, let the finger move the cursor and a tap act on it.** A row is thinner
   than a fingertip, so nobody has to hit one. A swipe moves the cursor of the tree or of a
   row's menu one row for each row the finger crosses, the way the finger goes. A tap
   anywhere on the tree acts on the row under that cursor. Two taps open that row's menu,
   and two more close it. While the menu is open, a tap anywhere in the pane runs its item.
-  On the tree, only that row's peek, with its `⤢`, and its `⋮` have taps of their own.
-  What has no cursor to act on, such as a page, moves with the finger. With no menu open,
-  a swipe moves only what it started on, whatever the finger crosses. A mouse never gets
-  any of this, on an iPad either.
-- **Use vim keys everywhere, and give each action a pointer.** `?` is the footer's only
-  key hint. It opens the keys sheet, which groups every key, filters them and runs the one
-  pressed.
+  On the tree, only that row's peek, with its hints or its `⤢`, and its `⋮` have taps of
+  their own. What has no cursor to act on, such as a page, moves with the finger. With no
+  menu open, a swipe moves only what it started on, whatever the finger crosses. A mouse
+  never gets any of this, on an iPad either.
+- **Use vim keys everywhere, and give each action a pointer.** `?` opens the keys sheet,
+  which groups every key, filters them and runs the one pressed.
+- **Name the next few keys where the user is looking.** Nobody should need the keys sheet
+  to find the way to a bigger view or back out of one. A quiet row names three or so keys
+  that help with what is under the cursor, and changes with it. It never names a key that
+  would do nothing. The keys sheet is for everything else.
+- **Show a file at length in the user's own editor.** A look puts their Neovim beside the
+  tree, with their colours and keys, because no viewer of the companion's would be as
+  familiar. The companion keeps only the keys that go to another change, another file, the
+  tree, the touched files, the agent or the way out.
 - **Give the name the room.** In a narrow pane, drop counts, folders and words before you
   cut a name.
 - **Say trouble in words.** A denial, a failure or a missing agent gets a word beside its
@@ -88,8 +95,9 @@ must also hold from 28 to 48 columns and at 16 rows.
   or `TERM` is `dumb` or `linux`, and Nerd otherwise.
 - **Frame only what stands beside the tree.** A page beside or below the tree, and a look,
   take a box-drawing frame, and the feed takes a rule above it. A frame around anything in
-  a narrow pane costs two columns of code, so the peek, the page over the pane, the
-  header, the footer and the lists have none.
+  a narrow pane costs two columns of code, so the page over the pane, the header, the
+  footer and the lists have none. A peek takes one line down its left side, which joins it
+  to its row.
 - **In the tree, make only what is live bold**: the row a running call touches, the
   focused cursor's row and the control under the pointer. The ground under the last two
   tells them from the first. A long file's line count is the one exception. Elsewhere bold
