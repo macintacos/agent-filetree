@@ -1489,9 +1489,9 @@ mod tests {
             feed.map(|y| y - 2)
         );
 
-        // The header, the blank row under it and one more stay.
+        // The header, the switch's row, the blank row under it and one more stay.
         press(&mut app, "99<C-w>+");
-        assert_eq!(feed_top(&render_sized(&mut app, 34, 30)), Some(3));
+        assert_eq!(feed_top(&render_sized(&mut app, 34, 30)), Some(4));
     }
 
     #[test]

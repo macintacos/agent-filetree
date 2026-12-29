@@ -14,7 +14,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 
-use super::{cells, cut_end, feed, ground, printable, root_name, saturate, toggles};
+use super::{cells, cut_end, feed, ground, printable, root_name, saturate, switch, toggles};
 use crate::app::{App, Target, Toggle};
 
 /// The fewest cells of a cut branch's name worth showing.
@@ -165,10 +165,11 @@ fn commits_apart(branch: &Branch, glyphs: &Glyphs) -> String {
     counts.join(" ")
 }
 
-/// Draws in `row`, the one under the header, the root's path in its project, while the root is not
-/// the project's top. The path goes on, quieter, to the cursor's folder once that folder's row has
-/// scrolled away.
-pub(super) fn draw_place(frame: &mut Frame, app: &App, row: Rect) {
+/// Draws in `row`, the one under the header, the switch between every file and the touched ones, and
+/// before it the root's path in its project, while the root is not the project's top. The path goes
+/// on, quieter, to the cursor's folder once that folder's row has scrolled away.
+pub(super) fn draw_place(frame: &mut Frame, app: &mut App, row: Rect) {
+    let row = switch::draw(frame, app, row);
     let folder = app.folder_above();
     let folder = folder.as_deref().unwrap_or(app.root());
     let path = printable(relative(folder, app.project()));
@@ -657,8 +658,8 @@ mod tests {
         for (keys, width, expected) in [
             ("gg", 40, ""),
             // The folder's own row is still the first on screen, then it is not.
-            ("22j", 40, ""),
-            ("23j", 40, "crates/api/src"),
+            ("21j", 40, ""),
+            ("22j", 40, "crates/api/src"),
             ("30j", 40, "crates/api/src"),
             ("30j", 14, "crates/api/src"),
             ("30j", 13, "~/api/src"),

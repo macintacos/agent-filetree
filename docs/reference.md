@@ -71,6 +71,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `gx` | open with the default app | `default_app` |
 | `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
+| `T` | all files, or only those the agent touched | `toggle_touched` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
 | `zg` | show or hide activity on gitignored files | `toggle_gitignored` |
 | `ga` | go to the agent's pane | `go_to_agent` |

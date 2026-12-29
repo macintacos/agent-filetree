@@ -24,6 +24,7 @@ mod indent;
 mod insert_path;
 mod inspect;
 mod jump;
+mod key_hints;
 mod launch;
 mod loader;
 mod look;
@@ -51,6 +52,7 @@ mod step;
 mod tally;
 mod toggles;
 pub(crate) mod touch;
+mod touched;
 mod view;
 pub(crate) mod watcher_health;
 pub(crate) mod wrap;
@@ -70,7 +72,8 @@ pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use indent::Indent;
 pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
-pub use look::{Expander, GO_TO_AGENT, LOOK, LookAreas};
+pub use key_hints::Hint;
+pub use look::{Expander, LookAreas};
 pub use marks::{MAX_MARKS, Marks};
 pub use menu::{MENU, MenuButton};
 pub use mouse::{Target, flow_for_mouse};
@@ -87,6 +90,7 @@ pub use shimmer::{AutoCollapse, Shimmer};
 pub use tally::Tallied;
 pub use toggles::Toggle;
 pub use touch::TAP_SPAN;
+pub use touched::TOGGLE_TOUCHED;
 pub use view::Direction;
 
 use std::collections::{BTreeSet, HashMap};
@@ -239,6 +243,8 @@ pub struct App {
     hands: hands::Hands,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
+    /// The files the tree was last cut down to; `None` while it shows every file.
+    touched: Option<BTreeSet<PathBuf>>,
     quit_by_user: bool,
     rebuild: rebuild::Rebuild,
 }
@@ -446,6 +452,7 @@ impl App {
             paste: None,
             attached_by_session: HashMap::new(),
             details_shown: false,
+            touched: None,
             quit_by_user: false,
             rebuild: rebuild::Rebuild::default(),
         }
@@ -861,6 +868,7 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| toggles::perform(self, action))
             .or_else(|| hidden::perform(self, action))
+            .or_else(|| touched::perform(self, action, fs))
             .or_else(|| activity::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
@@ -1280,6 +1288,7 @@ fn shows_in_tree(action: &Action) -> bool {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        touched::ACTIONS,
         activity::ACTIONS,
         marks::ACTIONS,
         &[&navigate::NAVIGATE_UP],
@@ -1327,6 +1336,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        touched::ACTIONS,
         activity::ACTIONS,
         look::ACTIONS,
         preview::ACTIONS,
@@ -2059,6 +2069,12 @@ mod tests {
             "",
             "I",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=shown",
+        ),
+        (
+            "toggle_touched",
+            "",
+            "T",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
         ),
         (
             "toggle_dotfiles",

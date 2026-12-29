@@ -11,9 +11,9 @@ expression: "lines(\"package.json\",\n\"{\\n  \\\"name\\\": \\\"demo\\\",\\n  \\
         Span::from("\"").blue(),
         Span::from(":"),
         Span::from(" "),
-        Span::from("\"").green(),
-        Span::from("demo").green(),
-        Span::from("\"").green(),
+        Span::from("\"").yellow(),
+        Span::from("demo").yellow(),
+        Span::from("\"").yellow(),
         Span::from(","),
     ]),
     Line::from_iter([
@@ -23,7 +23,7 @@ expression: "lines(\"package.json\",\n\"{\\n  \\\"name\\\": \\\"demo\\\",\\n  \\
         Span::from("\"").blue(),
         Span::from(":"),
         Span::from(" "),
-        Span::from("2").yellow(),
+        Span::from("2").blue(),
         Span::from(","),
     ]),
     Line::from_iter([
@@ -33,7 +33,7 @@ expression: "lines(\"package.json\",\n\"{\\n  \\\"name\\\": \\\"demo\\\",\\n  \\
         Span::from("\"").blue(),
         Span::from(":"),
         Span::from(" "),
-        Span::from("true").yellow(),
+        Span::from("true").blue(),
     ]),
     Line::from("}"),
 ]

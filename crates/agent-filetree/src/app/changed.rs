@@ -21,7 +21,7 @@ pub(super) const PREV_CHANGED: Action = Action {
     default_keys: &["b"],
     description: "previous file the agent changed",
 };
-const NEXT_CHANGE: Action = Action {
+pub(super) const NEXT_CHANGE: Action = Action {
     name: "next_change",
     default_keys: &["]c"],
     description: "next change, then the next changed file",
@@ -124,7 +124,12 @@ impl App {
     /// Whether `w` goes to another file from the page's.
     pub(super) fn has_next_file_to_visit(&self) -> bool {
         self.shown_path()
-            .is_some_and(|from| self.files_to_visit().iter().any(|&file| file != from))
+            .is_some_and(|from| self.has_file_to_visit_past(Some(from)))
+    }
+
+    /// Whether `w` visits a file other than `from`.
+    pub(super) fn has_file_to_visit_past(&self, from: Option<&Path>) -> bool {
+        self.files_to_visit().iter().any(|&file| Some(file) != from)
     }
 
     /// The file `w` goes to from the page's; `None` when it would stay.
@@ -175,7 +180,7 @@ impl App {
     }
 
     /// Whether the tree can show `path`.
-    fn has_place_for(&self, path: &Path) -> bool {
+    pub(super) fn has_place_for(&self, path: &Path) -> bool {
         path.starts_with(self.root()) && !self.tree.hides(path)
     }
 }

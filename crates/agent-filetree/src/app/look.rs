@@ -274,12 +274,19 @@ impl App {
             } => Some(Expander::Restore),
             Stage::Open { .. } => None,
             _ if self.inspected().is_some() || self.preview.mode == Mode::Hidden => None,
-            _ => {
-                let place = self.look.place.as_ref()?;
-                let (_, zoom) = across(place, self.look.tree_columns)?;
-                (zoom == Zoom::Look).then_some(Expander::Expand)
-            }
+            _ => self.has_room_for_look().then_some(Expander::Expand),
         }
+    }
+
+    /// Whether a look would show a file larger, by filling a window the pane is only part of.
+    pub(super) fn has_room_for_look(&self) -> bool {
+        let look = self
+            .look
+            .place
+            .as_ref()
+            .and_then(|place| across(place, self.look.tree_columns));
+
+        look.is_some_and(|(_, zoom)| zoom == Zoom::Look)
     }
 
     /// Whether a look is open or on its way.
@@ -691,7 +698,7 @@ pub(super) mod tests {
     }
 
     /// Resizes the pane to `frame` and draws it, as the loop does.
-    fn resize(app: &mut App, frame: Rect) -> Option<LookAreas> {
+    pub(in crate::app) fn resize(app: &mut App, frame: Rect) -> Option<LookAreas> {
         let resized = Event::Resize(frame.width, frame.height);
         flow_for_input(app, &resized, &test_fs::fixture_fs());
         app.lay_out_look(frame)

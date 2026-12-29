@@ -17,7 +17,8 @@ use super::prompt::{self, Edit, Prompt, Query};
 use super::view::View;
 use super::{App, FEED_ONLY, Flow, HELP, QUIT, dispatch};
 
-/// `[footer]`: whether the footer shows the help action's first key.
+/// `[footer]`: whether the footer shows the help action's key, and the row above it and a peek
+/// theirs.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct FooterSection {
@@ -100,7 +101,7 @@ const SHEET: &[Group] = &[
             ),
             One("toggle_diff", "diff or whole file"),
             One("toggle_preview", "keep a peek open"),
-            One("look", "the whole window"),
+            One("look", "fullscreen"),
             One("quick_look", "Quick Look"),
         ],
     },
@@ -230,6 +231,7 @@ const SHEET: &[Group] = &[
                 ],
             ),
             One("toggle_details", "size, lines, age"),
+            One("toggle_touched", "all or touched"),
             One("toggle_dotfiles", "dotfiles"),
             One("toggle_gitignored", "gitignored files"),
         ],
@@ -579,7 +581,8 @@ impl App {
         self.help.as_ref()
     }
 
-    /// Whether `[footer] key_hint` lets the footer show the help key.
+    /// Whether `[footer] key_hint` lets the footer show the help key, and the row above it and a
+    /// peek theirs.
     pub fn is_key_hint_shown(&self) -> bool {
         self.sections.footer.key_hint
     }

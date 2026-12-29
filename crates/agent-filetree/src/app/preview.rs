@@ -40,7 +40,7 @@ pub(super) const SWITCH_REGION: Action = Action {
     default_keys: &["<Tab>", "<C-w>w"],
     description: "switch tree and page, or activity",
 };
-const TOGGLE_DIFF: Action = Action {
+pub(super) const TOGGLE_DIFF: Action = Action {
     name: "toggle_diff",
     default_keys: &["d"],
     description: "switch between the diff and the file",
@@ -614,7 +614,7 @@ impl App {
         line: NonZeroUsize,
         fs: &impl Fs,
     ) -> io::Result<bool> {
-        let revealed = self.tree.reveal(path, fs);
+        let revealed = self.reveal(path, fs);
         if !matches!(revealed, Ok(Some(_))) {
             // A path the tree can't show may still have opened folders above it.
             self.refresh_rows(Cause::User(self.cursor_node()));
@@ -962,7 +962,10 @@ impl App {
                     &preview.hunks,
                     preview.change,
                     calls,
-                    peek::tallest(self.view.height().get()),
+                    peek::Space {
+                        tallest: peek::tallest(self.view.height().get()),
+                        has_keys: self.is_key_hint_shown(),
+                    },
                 ))
             });
 

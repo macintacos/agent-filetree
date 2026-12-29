@@ -137,6 +137,15 @@ impl RowKey {
     }
 }
 
+/// How much of a folder shows; the default is a collapsed one.
+#[derive(Debug, Default, Clone)]
+struct Fold {
+    expanded: bool,
+    /// The names of the only children an expanded folder shows, once [`Tree::sift`] opened it;
+    /// `None` shows all. By name, because a file deleted and written again is a new node.
+    sifted: Option<HashSet<OsString>>,
+}
+
 /// A file, folder or symlink in the tree.
 #[derive(Debug, Clone)]
 pub struct Node {
@@ -146,10 +155,7 @@ pub struct Node {
     len: u64,
     modified: Option<SystemTime>,
     git_status: Option<GitStatus>,
-    expanded: bool,
-    /// The names of the only children an expanded folder shows, once [`Tree::sift`] opened it;
-    /// `None` shows all. By name, because a file deleted and written again is a new node.
-    sifted: Option<HashSet<OsString>>,
+    fold: Fold,
     /// `None` until the folder is first loaded.
     children: Option<Vec<NodeId>>,
     scan: ScanState,
@@ -186,15 +192,7 @@ impl Node {
 
     #[must_use]
     pub fn is_expanded(&self) -> bool {
-        self.expanded
-    }
-
-    fn lets_through(&self, child: &OsStr) -> bool {
-        self.expanded
-            && self
-                .sifted
-                .as_ref()
-                .is_none_or(|shown| shown.contains(child))
+        self.fold.expanded
     }
 
     /// The file's or folder's background scan state; symlinks stay `Unscanned`.
@@ -215,6 +213,15 @@ enum Opening {
     Whole,
     /// The next name on the way alone.
     Sifted,
+}
+
+/// The paths a tree is cut down to; see [`Tree::show_only`].
+#[derive(Debug)]
+struct Cut {
+    /// Each path given and the folders above it, relative to the root.
+    paths: HashSet<PathBuf>,
+    /// How each node was folded before the cut, by its place in the arena.
+    folds: Vec<Fold>,
 }
 
 /// What changed in a folder listed again. A later variant outranks an earlier one, so `max` merges
@@ -241,6 +248,8 @@ pub struct Tree {
     /// Ghost nodes by root-relative path. They hang off their folder but are never among
     /// its children.
     ghosts: HashMap<PathBuf, NodeId>,
+    /// `None` while the tree shows every path.
+    cut: Option<Cut>,
 }
 
 impl Tree {
@@ -264,12 +273,15 @@ impl Tree {
                 len: 0,
                 modified: None,
                 git_status: None,
-                expanded: true,
-                sifted: None,
+                fold: Fold {
+                    expanded: true,
+                    sifted: None,
+                },
                 children: None,
                 scan: ScanState::Unscanned,
             }],
             ghosts: HashMap::new(),
+            cut: None,
         };
 
         tree.load(ROOT, fs)?;
@@ -329,21 +341,111 @@ impl Tree {
     pub fn has_open_folder(&self) -> bool {
         self.children(ROOT).iter().any(|&id| {
             let node = self.node(id);
-            node.expanded && !self.filter.hides(&node.name)
+            node.fold.expanded && !self.filter.hides(&node.name)
         })
     }
 
-    /// Whether the folder `id` is expanded and shows every child the name filter does.
+    /// Whether the folder `id` is expanded and shows every child it can: all the name filter does,
+    /// or in a cut tree, all the cut does.
     #[must_use]
     pub fn shows_whole(&self, id: NodeId) -> bool {
-        let node = self.node(id);
+        if self.is_cut() {
+            return self.node(id).fold.expanded;
+        }
 
-        node.expanded
+        self.node(id).fold.expanded
             && self
                 .children(id)
                 .iter()
                 .map(|&child| &self.node(child).name)
-                .all(|name| node.lets_through(name) || self.filter.hides(name))
+                .all(|name| self.lets_through(id, name) || self.filter.hides(name))
+    }
+
+    /// Whether the open folder `dir` shows its child `name`, whatever the name filter does.
+    fn lets_through(&self, dir: NodeId, name: &OsStr) -> bool {
+        let fold = &self.node(dir).fold;
+
+        fold.expanded
+            && match &self.cut {
+                Some(cut) => cut.paths.contains(&self.relative_path(dir).join(name)),
+                None => fold
+                    .sifted
+                    .as_ref()
+                    .is_none_or(|shown| shown.contains(name)),
+            }
+    }
+
+    /// Whether the tree is cut down to some paths; see [`Tree::show_only`].
+    #[must_use]
+    pub fn is_cut(&self) -> bool {
+        self.cut.is_some()
+    }
+
+    /// Whether the tree is cut and leaves out `path`, which takes the forms [`Tree::find`] takes. One
+    /// outside the root is not left out.
+    #[must_use]
+    pub fn cuts(&self, path: &Path) -> bool {
+        self.cut.as_ref().is_some_and(|cut| {
+            self.relative_components(path).is_some_and(|names| {
+                !names.is_empty() && !cut.paths.contains(&names.iter().collect::<PathBuf>())
+            })
+        })
+    }
+
+    /// Cuts the tree down to `paths` and the folders above them, opening those above each path new
+    /// to the cut. A folder left with one folder and nothing else shares that folder's row.
+    /// [`Tree::show_all`] puts the folds back as they were before the first cut. Paths take the
+    /// forms [`Tree::find`] takes, and one outside the root is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error from listing a folder, after the rest of the paths open.
+    pub fn show_only<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a Path>,
+        fs: &impl Fs,
+    ) -> io::Result<()> {
+        let paths: BTreeSet<PathBuf> = paths
+            .into_iter()
+            .filter_map(|path| Some(self.relative_components(path)?.iter().collect()))
+            .collect();
+        let old = self.cut.take();
+        let is_new = |path: &PathBuf| old.as_ref().is_none_or(|cut| !cut.paths.contains(path));
+        let added: Vec<PathBuf> = paths.iter().filter(|path| is_new(path)).cloned().collect();
+        let folds = old.map_or_else(
+            || self.nodes.iter().map(|node| node.fold.clone()).collect(),
+            |cut| cut.folds,
+        );
+
+        let mut first_err = None;
+        for path in added {
+            if let Err(err) = self.open_down_to(&path, Opening::Whole, fs) {
+                first_err.get_or_insert(err);
+            }
+        }
+
+        let with_folders = paths.iter().flat_map(|path| path.ancestors());
+        self.cut = Some(Cut {
+            paths: with_folders.map(Path::to_path_buf).collect(),
+            folds,
+        });
+
+        first_err.map_or(Ok(()), Err)
+    }
+
+    /// Ends the cut and folds each folder as it was before; one first listed since is closed.
+    pub fn show_all(&mut self, fs: &impl Fs) {
+        let Some(cut) = self.cut.take() else {
+            return;
+        };
+
+        let folds = cut.folds.into_iter().chain(iter::repeat(Fold::default()));
+        for (node, fold) in self.nodes.iter_mut().zip(folds) {
+            node.fold = fold;
+        }
+
+        // One closed during the cut was not listed again as its files changed.
+        self.relist_expanded_below(ROOT, fs);
     }
 
     /// The node's absolute path: `root()` joined with its root-relative path.
@@ -399,7 +501,7 @@ impl Tree {
 
         let mut dir = ROOT;
         for name in names {
-            if !self.node(dir).expanded {
+            if !self.node(dir).fold.expanded {
                 return false;
             }
             let Some(child) = self.child(dir, name) else {
@@ -423,7 +525,7 @@ impl Tree {
             .iter()
             .try_fold(ROOT, |dir, name| {
                 self.child(dir, name)
-                    .filter(|_| self.node(dir).lets_through(name))
+                    .filter(|_| self.lets_through(dir, name))
             })
             .is_some()
     }
@@ -436,14 +538,14 @@ impl Tree {
     ///
     /// Returns the folder's listing error; it then stays collapsed with its last listing.
     pub fn expand(&mut self, id: NodeId, fs: &impl Fs) -> io::Result<()> {
-        self.nodes[id.0].sifted = None;
+        self.nodes[id.0].fold.sifted = None;
         self.open(id, fs)
     }
 
     /// [`Tree::expand`], leaving a sifted folder sifted.
     fn open(&mut self, id: NodeId, fs: &impl Fs) -> io::Result<()> {
         let node = self.node(id);
-        if !node.is_dir() || node.expanded {
+        if !node.is_dir() || node.fold.expanded {
             return Ok(());
         }
 
@@ -451,7 +553,7 @@ impl Tree {
         // ponytail: re-lists even a folder load_ancestors just listed; skip a fresh listing
         // if reveal gets slow.
         self.load(id, fs)?;
-        self.nodes[id.0].expanded = true;
+        self.nodes[id.0].fold.expanded = true;
 
         if relisting {
             self.relist_expanded_below(id, fs);
@@ -467,9 +569,9 @@ impl Tree {
         let mut stack = vec![id];
         while let Some(folder) = stack.pop() {
             stack.extend(self.expanded_children(folder));
-            let node = &mut self.nodes[folder.0];
-            if node.sifted.take().is_some() || folder == id {
-                node.expanded = false;
+            let fold = &mut self.nodes[folder.0].fold;
+            if fold.sifted.take().is_some() || folder == id {
+                fold.expanded = false;
             }
         }
 
@@ -495,7 +597,7 @@ impl Tree {
                 continue;
             }
 
-            if !node.expanded || node.sifted.is_some() {
+            if !node.fold.expanded || node.fold.sifted.is_some() {
                 if expanded_count == EXPAND_ALL_MAX_FOLDERS {
                     break;
                 }
@@ -517,8 +619,7 @@ impl Tree {
     /// Collapses every folder and cancels the scans below depth 0.
     pub fn collapse_all(&mut self) {
         for node in &mut self.nodes[1..] {
-            node.expanded = false;
-            node.sifted = None;
+            node.fold = Fold::default();
             // Depth-0 rows stay visible, so their scans keep running.
             if node.parent != Some(ROOT) {
                 node.scan.cancel();
@@ -628,14 +729,14 @@ impl Tree {
             if !self.node(id).is_dir() {
                 return Ok(None);
             }
-            if !self.node(id).expanded {
+            if !self.node(id).fold.expanded {
                 self.open(id, fs)?;
-                self.nodes[id.0].sifted = (opening == Opening::Sifted).then(HashSet::new);
+                self.nodes[id.0].fold.sifted = (opening == Opening::Sifted).then(HashSet::new);
             }
             let Some(child) = self.child(id, name) else {
                 return Ok(None);
             };
-            if let Some(shown) = &mut self.nodes[id.0].sifted {
+            if let Some(shown) = &mut self.nodes[id.0].fold.sifted {
                 shown.insert((*name).to_owned());
             }
             id = child;
@@ -693,7 +794,7 @@ impl Tree {
         let mut id = ROOT;
         for name in names {
             match self.child(id, name) {
-                Some(child) if self.node(child).expanded => id = child,
+                Some(child) if self.node(child).fold.expanded => id = child,
                 _ => return Ok(Relisted::Unchanged),
             }
         }
@@ -778,7 +879,7 @@ impl Tree {
     /// Whether the open folder `id` lists `name` and leaves it out.
     #[must_use]
     pub fn leaves_out(&self, id: NodeId, name: &OsStr) -> bool {
-        !self.node(id).lets_through(name) && self.child(id, name).is_some()
+        !self.lets_through(id, name) && self.child(id, name).is_some()
     }
 
     /// The nodes `row` names, the deepest first; on the row for what a folder leaves out, the folder.
@@ -792,7 +893,8 @@ impl Tree {
     }
 
     /// A pre-order walk of the expanded folders, each folder's `ghosts_by_folder` after its listed
-    /// rows, leaving out hidden names and everything below them, and what a sifted folder leaves out.
+    /// rows, leaving out hidden names and everything below them, and what a sift or the cut leaves
+    /// out.
     fn rows(&self, ghosts_by_folder: &HashMap<NodeId, Vec<NodeId>>) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut stack = Vec::new();
@@ -801,7 +903,7 @@ impl Tree {
         while let Some(next) = stack.pop() {
             let row = self.join_folders(next, ghosts_by_folder);
             rows.push(row);
-            if let Some(id) = row.entry().filter(|&id| self.node(id).expanded) {
+            if let Some(id) = row.entry().filter(|&id| self.node(id).fold.expanded) {
                 self.push_listing(id, row.depth + 1, row.dimmed, ghosts_by_folder, &mut stack);
             }
         }
@@ -831,10 +933,12 @@ impl Tree {
             .iter()
             .copied()
             .filter(is_named)
-            .partition(|&id| self.node(dir).lets_through(&self.node(id).name));
+            .partition(|&id| self.lets_through(dir, &self.node(id).name));
         let gone = ghosts_by_folder.get(&dir).into_iter().flatten().copied();
 
-        if let Some(count) = NonZeroUsize::new(left_out.len()) {
+        if !self.is_cut()
+            && let Some(count) = NonZeroUsize::new(left_out.len())
+        {
             stack.push(Row {
                 dimmed: is_dir_dimmed,
                 ..row(dir, RowKind::Rest(count))
@@ -849,8 +953,8 @@ impl Tree {
         stack.extend(shown.into_iter().rev().map(|id| row(id, listed)));
     }
 
-    /// `row`, moved down to the folder that shares it: while its folder is sifted to one folder and
-    /// has no ghost, that one.
+    /// `row`, moved down to the folder that shares it: while its folder is sifted, or cut, to one
+    /// folder and has no ghost, that one.
     fn join_folders(&self, mut row: Row, ghosts_by_folder: &HashMap<NodeId, Vec<NodeId>>) -> Row {
         while let RowKind::Entry { joined } = row.kind
             && !ghosts_by_folder.contains_key(&row.id)
@@ -867,16 +971,16 @@ impl Tree {
         row
     }
 
-    /// The folder that is all a sifted folder `id` shows.
+    /// The folder that is all a sifted, or cut, folder `id` shows.
     fn only_folder(&self, id: NodeId) -> Option<NodeId> {
-        let node = self.node(id);
-        if !node.expanded || node.sifted.is_none() {
+        let fold = &self.node(id).fold;
+        if !fold.expanded || (fold.sifted.is_none() && !self.is_cut()) {
             return None;
         }
 
         let mut shown = self.children(id).iter().copied().filter(|&child| {
             let name = &self.node(child).name;
-            node.lets_through(name) && !self.filter.hides(name)
+            self.lets_through(id, name) && !self.filter.hides(name)
         });
         let only = shown.next().filter(|&child| self.node(child).is_dir())?;
 
@@ -912,8 +1016,7 @@ impl Tree {
             len: 0,
             modified: None,
             git_status: self.statuses.get(&relative).copied(),
-            expanded: false,
-            sifted: None,
+            fold: Fold::default(),
             children: None,
             scan: ScanState::Blank,
         });
@@ -1082,8 +1185,7 @@ impl Tree {
                 kind,
                 len: entry.len,
                 modified: entry.modified,
-                expanded: false,
-                sifted: None,
+                fold: Fold::default(),
                 children: None,
                 scan: ScanState::Unscanned,
             });
@@ -1130,7 +1232,7 @@ impl Tree {
         self.children(id)
             .iter()
             .copied()
-            .filter(|&child| self.node(child).expanded)
+            .filter(|&child| self.node(child).fold.expanded)
             .collect()
     }
 

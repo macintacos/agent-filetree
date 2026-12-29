@@ -3,7 +3,6 @@
 
 use std::ffi::OsStr;
 
-use agent_filetree::keymap::Action;
 use agent_filetree::rex::{AgentStatus, ReportedState};
 use agent_filetree::theme::{self, Glyphs, Ink, Shades};
 use ratatui::Frame;
@@ -12,8 +11,8 @@ use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::{MARGIN, cut_end, printable, saturate};
-use crate::app::{App, GO_TO_AGENT, LOOK, LookAreas, Target};
+use super::{MARGIN, cut_end, keys, printable, saturate};
+use crate::app::{App, LookAreas, Target};
 
 /// The blank cells before each key.
 const HINT_GAP: u16 = 2;
@@ -43,7 +42,11 @@ fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
     // Lines the text up with what the frame above holds.
     let mut rest = area.inner(Margin::new(1, 0)).inner(MARGIN);
 
-    for (action, hint) in hints(app, &shades) {
+    for hint in app.look_hints() {
+        let action = hint.action;
+        let Some(hint) = keys::line(app, &hint, hint.words) else {
+            continue;
+        };
         let [before, cells] = Layout::horizontal([
             Constraint::Fill(1),
             Constraint::Length(saturate(hint.width())),
@@ -75,39 +78,6 @@ fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Span::styled(words, message.style), message_area);
 }
 
-/// The keys to show, last first, each with what it does. None while the keys go to another part
-/// of the pane, which gives them another meaning.
-fn hints(app: &App, shades: &Shades) -> Vec<(&'static Action, Line<'static>)> {
-    if app.is_feed_active() || app.is_palette_shown() || app.search().prompt().is_open() {
-        return Vec::new();
-    }
-    let waits = app.agent_status().is_some_and(|status| waits(status.state));
-
-    [
-        Some((&LOOK, "back")),
-        waits.then_some((&GO_TO_AGENT, "answer")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|(action, what)| {
-        let key = app.keymap().keys(action).first()?;
-        let hint = Line::from(vec![
-            Span::styled(key.label(app.glyphs().enter), theme::HELP_KEY),
-            Span::styled(format!(" {what}"), shades.ink(Ink::Quiet)),
-        ]);
-        Some((action, hint))
-    })
-    .collect()
-}
-
-/// Whether the agent goes on only once the user answers it.
-fn waits(state: ReportedState) -> bool {
-    match state {
-        ReportedState::NeedsPermission | ReportedState::NeedsUser | ReportedState::Failed => true,
-        ReportedState::Working | ReportedState::Done | ReportedState::Idle => false,
-    }
-}
-
 /// What to say of the agent, then its own message; `None` for an idle one.
 fn said(
     status: &AgentStatus,
@@ -132,7 +102,7 @@ fn said(
         ReportedState::Done => ("", " is done", quiet),
         ReportedState::Idle => return None,
     };
-    let (mark_style, style, message_style) = if waits(status.state) {
+    let (mark_style, style, message_style) = if status.state.needs_answer() {
         let style = style.add_modifier(Modifier::BOLD);
         (style, style, Style::new())
     } else {
@@ -240,7 +210,8 @@ mod tests {
         let looking = render_pane(&mut app, 113, 16);
 
         let (narrow, wide) = (narrow.backend().buffer(), looking.backend().buffer());
-        for y in 0..16 {
+        // The row of keys names what they do now.
+        for y in (0..16).filter(|&y| y != 14) {
             for x in 0..PANE {
                 assert_eq!(wide[(113 - PANE + x, y)], narrow[(x, y)], "{x} {y}");
             }

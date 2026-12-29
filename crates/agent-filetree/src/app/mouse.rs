@@ -340,7 +340,9 @@ impl App {
                 Some(LineAt::Row(index)) => index,
                 Some(LineAt::Block(row)) => {
                     self.place_target(area, Target::Peek);
-                    let is_last = self.peek().is_some_and(|peek| row + 1 == peek.height());
+                    let is_last = self
+                        .peek()
+                        .is_some_and(|peek| !peek.has_keys && row + 1 == peek.height());
                     if is_last && let Some(control) = expander_target(self, area) {
                         self.place_target(control, Target::Expander);
                     }
