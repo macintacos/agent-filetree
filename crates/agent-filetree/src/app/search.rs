@@ -223,16 +223,16 @@ fn apply(app: &mut App, edit: &Edit) -> Flow {
     Flow::Redraw
 }
 
-/// Records a batch from the current walk, less the paths the tree hides, moving to the first match
-/// while the prompt is open, or when `<CR>` asked for it before any arrived; a batch from an older
-/// walk is dropped.
+/// Records a batch from the current walk, less the paths the tree hides or cuts, moving to the first
+/// match while the prompt is open, or when `<CR>` asked for it before any arrived; a batch from an
+/// older walk is dropped.
 pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
     if found.generation != app.search.generation {
         return Flow::Continue;
     }
 
     let mut paths = found.paths;
-    paths.retain(|path| !app.tree.hides(path));
+    paths.retain(|path| !app.tree.hides(path) && !app.tree.cuts(path));
     app.search.walk.matches.extend(paths.iter().cloned());
     app.search.walk.done = found.done;
     app.search.note_rows(&app.tree, &app.rows);

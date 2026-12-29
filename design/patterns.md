@@ -10,11 +10,11 @@ lists what each key and click does, and [`docs/behaviour.md`](../docs/behaviour.
 how each part behaves; this file says how the result looks and why it gives way as it
 does.
 
-From top to bottom, the pane holds the header, the root's path while the tree is in a
-folder inside the project, a blank row, the tree, the activity feed while it is open,
-another blank row, and the footer. The blank rows need a pane of 24 rows. On a touchscreen
-the [buttons](#buttons-on-a-touchscreen) come right under the header. A page covers the
-header, the buttons and the tree.
+From top to bottom, the pane holds the header, the row with the root's path and the
+switch, a blank row, the tree, the activity feed while it is open, the row of hints, and
+the footer. The blank row needs a pane of 24 rows, and the hints one of 16. On a
+touchscreen the [buttons](#buttons-on-a-touchscreen) come right under the header. A page
+covers the header, the buttons and the tree.
 
 The widths in this file count the pane's columns. The code measures the text area, which
 is two narrower, because the pane's first and last column hold no text.
@@ -238,8 +238,15 @@ row of the cursor's folder has scrolled off. The way from the root to that folde
 `Ink::Quiet`. A path too long is cut from the left. When not even its last name fits, the
 whole path is cut from the right instead.
 
-What gives way, in order: the words of the right end, the right end, the end of the
-branch, the branch, and last the end of the project.
+`ui/switch.rs` draws the switch at the right end of that row, once the agent has touched a
+file: `all  touched 5  T`. The side in force is bold, the other `Ink::Quiet`, and the key
+in the accent. `touched` takes the accent too while it is in force, because the tree then
+hides files. The path keeps ten cells, so a narrow pane shows the side in force alone, and
+a press on it switches. A pane under 16 rows gives the switch a row only while the tree is
+cut.
+
+What gives way in the header, in order: the words of the right end, the right end, the end
+of the branch, the branch, and last the end of the project.
 
 While the pointer is on the header, `ui/toggles.rs` draws five toggles in place of the
 branch: sort, folds, auto-collapse, keeping a peek open, and details. Each is three cells
@@ -267,12 +274,35 @@ What gives way: under 26 columns the words don't fit, so the icons stand alone, 
 under 12 rows has no buttons. A list covers the buttons. A search with no results yet
 draws under them.
 
-`ground::raise_control` puts the same ground under `?`, the corner's icon, and the chevron
-and `⤢` of a page over the tree, with a blank cell at each side of the glyph. These stay
-one row tall, so `App::nearest_control` lets a tap up to three cells beside one, or one
-row above or below it, press it. One that lands on the tree or a peek still presses the
-control. One on a line of the feed or on a button does what that says. In a page's header
-the `⤢` wins over the way back.
+`ground::raise_control` puts the same ground under `?`, the corner's icon, the switch,
+each hint, and the chevron and `⤢` of a page over the tree, with a blank cell at each
+side. A hint is its words alone there, such as `fullscreen`, with three cells between two,
+because there is no key to press. These stay one row tall, so `App::nearest_control` lets
+a tap up to three cells beside one, or one row above or below it, press it. One that lands
+on the tree or a peek still presses the control. One on a line of the feed or on a button
+does what that says. In a page's header the `⤢` wins over the way back.
+
+## Hints
+
+`ui/keys.rs` draws a row of hints, each a key in `HELP_KEY` and what it does in
+`Ink::Quiet`, two cells apart: `h back  space fullscreen  w next file`. `app/key_hints.rs`
+says which, the most useful first, for each place:
+
+- **Above the footer**, for whatever has the keys. It is there in every pane of 16 rows or
+  more, unless `[footer] key_hint` is off, and blank while a list, a menu or a prompt has
+  the keys, so the tree never jumps.
+- **On a peek's last row**, for its file.
+- **Under a look**, at the right end of its line.
+
+Name three or so, in one to three plain words that say where the key leads, not what it is
+called: `next file`, `to the tree`. Leave out a key that would do nothing now. Every view
+that names a key takes it from `App::key_for`, never from the keymap, because Neovim has
+its own use for most keys while it has them. The words are the same as the keys sheet's
+and the menu's for the same thing, so a look is `fullscreen` in all three.
+
+What gives way: the hints after the third, then the long words for short ones, such as
+`full`, then the last hints. Under the pointer a hint takes `Hover`, as every control
+does, and a press runs its key.
 
 ## Footer
 
@@ -358,9 +388,10 @@ rule or resizes it with a key.
 ## Peek
 
 `ui/peek.rs` draws a few lines of a file under its row: the change the agent made, or the
-start of a file with none. It has no frame. It lies on `Hover` across the whole width, so
-that it reads as part of its row. The file keeps its icon, because only a folder's icon
-changes when it opens.
+start of a file with none. It lies on the terminal's own background, so code has the
+colours it has in an editor. A line in the accent down column 0 joins it to its row, and
+turns in at the last one. The file keeps its icon, because only a folder's icon changes
+when it opens.
 
 The peek folds while its row's menu is open, and while its page is in a frame beside it.
 Going back from a page to a changed file's peek always shows the diff, at the change
@@ -374,11 +405,13 @@ less to show. The cursor passes over it. Its rows, from the top:
    The oldest calls leave first. Peeks under 6 rows leave out the trail and the trouble.
 2. **Trouble:** why the last call was denied or failed, in red, such as
    `Permission denied: edit`.
-3. **Code:** the sign in column 1 and the code in column 3, indented as on a page. A long
-   line is cut with `…`, because a peek shows what changed and the page shows all of it.
-4. **Place**, in `Ink::Quiet`: `line 41 · 1 of 2 changes`, or `81 more lines`. At its
-   right end stand the enter key's glyph, because a click anywhere on the peek opens the
-   page, and the control that gives the file the whole window.
+3. **Code:** the sign beside the line and the code two columns on, indented as on a page.
+   A changed line's ground starts at its sign. A long line is cut with `…`, because a peek
+   shows what changed and the page shows all of it.
+4. **Place**, in `Ink::Quiet`: `line 41 · 1 of 2 changes`, or `81 more lines`.
+5. **[Hints](#hints):** `↵ page  space fullscreen  h close`. A peek under 6 rows leaves
+   them out. The place then ends with the enter key's glyph, because a click anywhere on
+   the peek opens the page, and with the control that gives the file the whole window.
 
 ## Page
 
@@ -466,21 +499,33 @@ field.
 
 A look gives a file the whole Rex window. `app/look.rs` asks Rex to zoom the pane, and the
 tree keeps its width, its side and its scroll, so nothing the user was reading moves. The
-page fills the rest, in its frame, with the user's own pager where it has the width for
-one.
+file fills the rest, in a frame.
+
+What fills the frame is the user's own Neovim when that is their editor, so that reading
+and editing the file is what they know. `ui/nvim.rs` copies its screen as it is, on the
+whole inside of the frame. It opens a changed file at its first change, or at the line the
+user was on in the page. Lines added since the last commit lie on the user's `DiffAdd`,
+and deleted ones show between them on `DiffDelete`, so the agent's work stands out in
+their own scheme. The terminal's cursor is Neovim's while Neovim has the keys, in the
+shape it asks for. `app/nvim.rs` keeps the few keys that go to another change, another
+file, the tree, the touched files, the agent or the way out. `d` from the tree trades it
+for the page of the diff, with the user's own pager. A folder, a picture and whatever else
+isn't text show their page too, and so does every file for a user of another editor.
 
 It is the last of three steps: `l` goes from the row to its peek, to its page, to the
 whole window, and `h` goes back one step at a time. `<Space>` goes straight to the window
 from the tree and leaves the keys there. `ui/expander.rs` draws the control that does the
-same for the pointer, at the end of a page's header, a frame's title and a peek's last
-row. It shows only where Rex can give the pane the window. Without that room, `<Space>`
-opens the page in the pane and `l` stops at the page. Every way out puts the panes back as
-they were, and the file stays drawn until they are, so the pane never stands empty.
+same for the pointer, at the end of a page's header, a frame's title and a peek's last row
+when the row names no keys. It shows only where Rex can give the pane the window. Without
+that room, `<Space>` opens the page in the pane and `l` stops at the page. Every way out
+puts the panes back as they were, and the file stays drawn until they are, so the pane
+never stands empty.
 
 `ui/look.rs` draws the row under the frame. At the left it says what the agent in the
-covered pane is doing, or what it needs. At the right are the keys that go back, and
-`ga answer` while the agent waits. In a narrow window the status loses its end before a
-key goes.
+covered pane is doing, or what it needs. At the right are the [hints](#hints), for the
+tree or for the file, whichever has the keys. `back` is the last, so it stays in the
+corner. `ga answer` joins while the agent waits. The status keeps 16 cells, so in a narrow
+window the hints furthest from `back` go first, then the status loses its end.
 
 ## Keys sheet
 

@@ -52,6 +52,8 @@ pub fn log_panics() {
         );
         let _ = crossterm::execute!(
             std::io::stdout(),
+            crossterm::cursor::SetCursorStyle::DefaultUserShape,
+            crossterm::event::DisableBracketedPaste,
             crossterm::event::DisableFocusChange,
             crossterm::event::DisableMouseCapture,
             crossterm::terminal::SetTitle("")

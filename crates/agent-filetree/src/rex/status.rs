@@ -30,6 +30,12 @@ impl ReportedState {
     fn waits_for_user(self) -> bool {
         matches!(self, Self::NeedsPermission | Self::NeedsUser)
     }
+
+    /// Whether the agent goes on only once the user answers it.
+    #[must_use]
+    pub fn needs_answer(self) -> bool {
+        self.waits_for_user() || self == Self::Failed
+    }
 }
 
 /// The status to show from `records`, the JSON `program_status` answers with: the first record

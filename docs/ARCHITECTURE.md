@@ -358,10 +358,11 @@ the variant in `flow_for_event`; a producer that fails ends the loop with an err
 input thread is the exception: it can't be joined, so it sends to the channel directly.
 The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
-`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
-described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
-queue. Dropping one cancels its token, closes the queue and joins the thread: the first
-three stop their running job, and the others ignore the token and finish what is queued.
+`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster`, `rex::Link` and
+`nvim::Link`, described below, each own a `Worker` (`src/worker.rs`), one background
+thread and its job queue. Dropping one cancels its token, closes the queue and joins the
+thread: the first three stop their running job, and the others ignore the token and finish
+what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, and between connections falls back to the state file while its `pid`
@@ -704,8 +705,22 @@ new scan requests, so folders a key or event expands get their sizes and line co
 fills in through `.gitattributes`, or in a checkout, from git. `src/version.rs` turns it
 into the `Version` that `--version` prints and that tops the keys sheet.
 
-`src/app/help.rs` also owns the `[footer]` section: `ui/footer.rs` asks
-`App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key.
+`src/app/help.rs` also owns the `[footer]` section. `App::is_key_hint_shown` reads its
+`key_hint`. `ui/footer.rs` asks it whether to draw the help key, `ui/keys.rs` the row
+above the footer, `ui/switch.rs` the switch's key, and `src/app/preview.rs` a peek's row
+of keys. The line under a look doesn't ask.
+
+The keys on screen: `src/app/key_hints.rs` picks them, as `Hint`s, from what has the keys
+now: `App::key_hints` for the row above the footer, `peek_hints` for a peek's last row and
+`look_hints` for the line under a look. `src/ui/keys.rs` lays out as many as fit, takes
+each one's key from `App::key_for`, and places a `Target::Key` on it for a click.
+
+Only the touched files: `src/app/touched.rs` binds `T`. `App::touched_files` reads them
+from the shown family's badges and running calls, and `App::cut_to_touched` hands them to
+`Tree::show_only` after each change. That cuts the tree to those paths and the folders
+above them, and keeps the folds from before for `Tree::show_all`. `App::reveal` ends the
+cut when it goes to a path that the cut leaves out. `src/ui/switch.rs` draws the switch in
+the row under the header.
 
 `src/app/pane.rs` owns the `[pane]` section. `App::pane_title` is the root's name, after
 `title_icon` when that is set.
@@ -864,14 +879,15 @@ covers only a crash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
-the first 8 KiB, highlights with syntect and two-face's `ansi` theme, and renders control
-characters inert in caret notation. One `Previewer` thread reads the first path that opens
-at once, and of those that follow within `PREVIEW_PAUSE`, 100 ms, only the last (`Jobs` in
-`src/preview/worker.rs`). It caches file results by path, length and modified time. The
-app requests a file as its peek or page opens, and for a folder its diff. The loop submits
-the request before drawing and once more after it, and results come back as
-`AppEvent::Previewed`. In a pane wide enough for a pager, the first diff goes out after
-the draw, because its pager needs the page's width.
+the first 8 KiB, highlights with syntect and two-face's `ansi` theme, whose slots `SLOTS`
+in `src/preview/highlight.rs` replaces with those that terminal themes tune for each part
+of code, and renders control characters inert in caret notation. One `Previewer` thread
+reads the first path that opens at once, and of those that follow within `PREVIEW_PAUSE`,
+100 ms, only the last (`Jobs` in `src/preview/worker.rs`). It caches file results by path,
+length and modified time. The app requests a file as its peek or page opens, and for a
+folder its diff. The loop submits the request before drawing and once more after it, and
+results come back as `AppEvent::Previewed`. In a pane wide enough for a pager, the first
+diff goes out after the draw, because its pager needs the page's width.
 
 A file's peek and page: `src/app/preview.rs` holds which of them shows (`Mode`), what
 going back from a page returns to (`Back`), and the one `Loader` both read, so opening a
@@ -1178,8 +1194,31 @@ pane, while the rung above a page (`App::climb`) gives the page the keys and doe
 without room. Such a page's `Back::BeforeLook` makes going back from it close the look.
 `App::expander` says what the control on an open file does, from the last place Rex gave,
 which a new width of the pane asks for again, and `src/ui/expander.rs` draws that control
-on a page's header, its frame and a peek's last row. `run_tui` closes a look on the way
-out, before the focus goes back.
+on a page's header and its frame, and on a peek's last row while that names no keys.
+`run_tui` closes a look on the way out, before the focus goes back.
+
+Neovim in a look: `nvim::Link` (`src/nvim.rs`) runs the user's `nvim --embed`, which has
+no terminal of its own. It takes requests on its standard input and describes its screen
+on its standard output, as MessagePack-RPC, remote calls in a binary format. The `Link`'s
+`Worker` starts Neovim and writes to it. A second thread, which lives as long as that
+Neovim, reads from it. So the loop waits on neither. The screen comes a line at a time
+(Neovim's `ext_linegrid`). `src/nvim/grid.rs` keeps the cells, and `src/ui/nvim.rs` copies
+them into the look's frame. Colours are 24-bit when `COLORTERM` says that the terminal
+draws them, and the terminal's own 256 otherwise.
+
+`src/nvim/setup.lua` runs in Neovim before the user's config. It marks what differs from
+`HEAD`, maps the companion's keys over the user's, keeps swap files on, and tells the
+companion which file shows, how many buffers hold unsaved edits, and which of its actions
+a key asked for. These come back as `nvim::News`, through `AppEvent::Nvim`.
+
+`src/app/nvim.rs` holds the state: whether Neovim runs, the requests to hand over before
+the next draw, and where it was drawn. `App::lay_out_nvim` decides, as the frame is laid
+out, between Neovim and the page. Neovim starts with the first look. It lives until the
+companion ends, so unsaved edits outlast a look, or until the user quits it, and then the
+next look starts another. The preview still loads the same file, for the frame's title,
+for where the first change is, and for the page that shows until Neovim has drawn.
+Dropping the `Link` sends SIGTERM, on which Neovim writes its swap files, and kills it
+after `END_LIMIT`, 3 s.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

@@ -192,8 +192,12 @@ impl App {
     }
 
     /// How long until the next folder that activity opened is due to close; `None` while none
-    /// waits.
+    /// waits, or while the tree shows only touched files, whose folders stay as they are.
     pub(super) fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
+        if self.is_touched_only() {
+            return None;
+        }
+
         let delay = self.collapse_delay();
         let family = self.shown_family();
         self.shimmer
@@ -213,6 +217,10 @@ impl App {
     /// Closes each folder activity opened `delay_seconds` after the last call below it ends, and
     /// forgets it. One holding the cursor is the user's now, so it is only forgotten.
     fn collapse_due(&mut self, now: SystemTime) {
+        if self.is_touched_only() {
+            return;
+        }
+
         let delay = self.collapse_delay();
         // A field borrow, so `collapsing` can borrow mutably beside it.
         let family = self.store.shown();
@@ -262,11 +270,13 @@ impl App {
             .collect()
     }
 
-    /// Brings the tree up to `now` before a frame: reveals the files the user's newest prompt
-    /// named and those the agent touches, and closes each folder that activity opened
-    /// `delay_seconds` after the last call below it ends.
+    /// Brings the tree up to `now` before a frame: cuts one that shows only touched files to those
+    /// touched by now, reveals the files the user's newest prompt named and those the agent
+    /// touches, and closes each folder that activity opened `delay_seconds` after the last call
+    /// below it ends.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         self.end_hover(now);
+        self.cut_to_touched(fs);
         self.reveal_prompted(now, fs);
         self.light_on_disk(now, fs);
         self.follow_agent(now, fs);
@@ -414,6 +424,10 @@ impl App {
     /// [`Self::reveal_touched`] for one of many files: returns whether the rows need a refresh,
     /// which walks the whole tree, instead of making it.
     fn open_above(&mut self, path: &Path, at: u64, fs: &impl Fs) -> bool {
+        if self.tree.cuts(path) {
+            return false;
+        }
+
         let closed = self.closed_ancestors(path);
         let opens = !self.tree.shows(path) && !self.tree.lacks(path);
         if opens && let Err(error) = self.tree.sift(path, fs) {
@@ -428,6 +442,9 @@ impl App {
     /// Records the `closed` folders the reveal of `path` opened, and stamps every folder
     /// activity opened above `path` with `at`, while auto-collapse is on.
     fn note_opened(&mut self, path: &Path, closed: Vec<PathBuf>, at: u64) {
+        if self.is_touched_only() {
+            return;
+        }
         let Some(opened) = &mut self.shimmer.collapsing else {
             return;
         };

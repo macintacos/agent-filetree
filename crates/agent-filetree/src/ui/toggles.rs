@@ -130,15 +130,11 @@ fn glyph(app: &App, toggle: Toggle) -> Span<'static> {
     }
 }
 
-/// What a click on `toggle` does now, then its first key, in `width` columns: the key is left out
-/// when both do not fit, and then the words are cut.
+/// What a click on `toggle` does now, then its key, in `width` columns: the key is left out when
+/// both do not fit, and then the words are cut.
 pub(super) fn hint(app: &App, toggle: Toggle, width: usize) -> Line<'static> {
     let effect = click_effect(app, toggle);
-    let key = app
-        .keymap()
-        .keys(toggle.action(app))
-        .first()
-        .map(ToString::to_string);
+    let key = app.key_for(toggle.action(app)).map(ToString::to_string);
 
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
     let with_key = key.map(|key| {

@@ -1,5 +1,6 @@
 //! The keys that open the node under the cursor outside the companion.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use agent_filetree::keymap::Action;
@@ -68,6 +69,11 @@ fn shell_dir(app: &App, id: NodeId, path: PathBuf) -> PathBuf {
 }
 
 impl App {
+    /// The program that edits files.
+    pub fn editor(&self) -> &OsStr {
+        self.sections.editor.command.as_os_str()
+    }
+
     /// Asks Rex for an editor on the node under the cursor, started in the tree's root so the
     /// editor finds the project.
     fn edit(&mut self) {

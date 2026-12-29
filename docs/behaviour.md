@@ -455,6 +455,29 @@ closed or toggled with a fold key or a click is never closed for you, and neithe
 holding your cursor when its time comes. `zA` turns auto-collapse on or off until the
 companion quits, as the footer says, and forgets the folders that activity opened so far.
 
+### Only the touched files
+
+`T` cuts the tree down to the files the agent touched this session and the folders that
+lead to them. `T` again brings every file back, with the folders open as they were before.
+
+The right end of [the row under the header](#the-row-under-the-header) says which of the
+two shows, as in `all  touched 5  T`. A click on the other side, or on the key, switches.
+When the row has no room for both, it shows only the one that is on, and a click on that
+switches too. The switch appears once the agent has touched a file. In a pane under 16
+rows it shows only while the tree is cut.
+
+- A file counts when the agent read, changed or committed it, and while a call reads or
+  changes it. A call that failed doesn't count, and neither does one that
+  [`activity.kinds`](config.md#activity-kinds) or
+  [`activity.gitignored`](config.md#config-keys) leaves out, or a file the tree doesn't
+  show. [OpenCode's sidebar](#the-count-in-opencodes-sidebar) counts changed files alone,
+  so its number can be lower.
+- Files join as the agent touches them, and their folders open.
+  [Auto-collapse](#auto-collapse) waits until every file shows again.
+- `/` finds names among the touched files alone.
+- Going to a file the agent hasn't touched, such as a `g/` hit, brings every file back.
+- With nothing touched yet, `T` only says `no agent file here`.
+
 ### The menu for a row
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
@@ -551,16 +574,18 @@ A file opens the way a folder does, a step at a time. `l` unfolds a peek under i
 `l` again gives the file the whole pane, and a third `l` [the whole window](#the-look).
 `h` goes back a step each time. A symlink opens the same way.
 
-The `⤢` at the end of a peek's last row and of a page's header goes straight to the whole
-window. It is a different sign in a Nerd Font, and `<>` with
-[`theme.glyphs`](config.md#config-keys) set to `text`. It shows only where the window has
-more room than the pane, as [the look](#the-look) says. The `↵` on a peek's last row
-stands for `<CR>`, which opens the page.
+`<Space>` goes straight to the whole window, as does a click on the `⤢` at the end of a
+page's header, or of a peek's last row when that names no keys. That is a different sign
+in a Nerd Font, and `<>` with [`theme.glyphs`](config.md#config-keys) set to `text`. It
+shows only where the window has more room than the pane, as [the look](#the-look) says. A
+peek and a page [name these keys](#the-keys-on-screen) themselves, and call the whole
+window `fullscreen`.
 
 ### The peek
 
 The peek takes a third of the tree's height, 4 to 12 rows, and fewer when it has less to
-show. The cursor passes over it. Its rows are, from the top:
+show. It lies on the terminal's own background, and a line down its left side joins it to
+the file's row. The cursor passes over it. Its rows are, from the top:
 
 - The calls the agent made on the file, oldest first, each as its badge and how long ago.
   The oldest leave when the pane is narrow, and the whole row in a pane of few rows. When
@@ -570,6 +595,10 @@ show. The cursor passes over it. Its rows are, from the top:
   changes. A long line is cut. An empty file says `empty file`, and one that isn't text
   says so with its size, as in `binary · 10 KB`.
 - Where that is, as in `line 41 · 1 of 2 changes`, or how many lines follow.
+- The keys for this file: `↵ page`, `space fullscreen` where the window has the room, and
+  `h close`. A peek under 6 rows leaves them out, and so does
+  [`footer.key_hint`](config.md#config-keys) set to `false`. The row above then ends with
+  the `↵` and the `⤢`.
 
 One peek is open at a time, so opening another closes the first. `]c` and `[c` step it
 through the file's changes. `P` keeps one open under the cursor as it moves, and `P` again
@@ -592,8 +621,8 @@ of 16 rows or fewer shows only the header.
   pager draws by its rows.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
   changed file. In a diff the pager draws they go from file to file.
-- `w` and `b` go to the next and previous changed file. The page's last row names the next
-  one, and a click on it goes there.
+- `w` and `b`, or `]f` and `[f`, go to the next and previous changed file. The page's last
+  row names the next one, and a click on it goes there.
 - The page on screen stays until the next one is ready. When that takes over 200 ms, the
   next one's header shows over `loading…`.
 - `l`, `<Space>` or a click on the `⤢` shows the file across the window.
@@ -693,30 +722,59 @@ that go last are:
 - Files with `.min.`, `.test.` or `_test.` in their name, such as `app.min.js`,
   `app.test.ts` and `store_test.go`.
 
+## The keys on screen
+
+The companion names the most useful keys where they work, each with what it does there:
+
+- **Above the footer**, for whatever has the keys: the row under the cursor, the page or
+  the feed. On a file in Rex, for example, `l peek  ↵ page  space fullscreen`. With a page
+  beside the tree, `fullscreen` is there from both, while the window has the room.
+- **On a peek's last row**, for its file. When the peek is too short for them, the row
+  above the footer names `page` and `fullscreen`.
+- **Under a look**, at the right: the keys for the tree or for the file, whichever has
+  them.
+
+A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys), and a key
+that would do nothing isn't named, such as `w` when the agent changed no other file. While
+a list, a menu or the `/` prompt has the keys, the row above the footer is blank.
+
+A narrow pane shortens the words, as in `space full`, then leaves out the least useful
+keys. Under a look, the key that goes back always stays. A pane under 16 rows has no row
+above the footer. In Rex on an iPhone or an iPad, the words stand alone as buttons,
+because there is no key to press.
+
+With [`footer.key_hint`](config.md#config-keys) set to `false`, the row above the footer
+and a peek's keys go, and so do the `?` in the footer and the key of the switch under the
+header. The keys under a look stay, because they say how to leave it.
+
 ## The look
 
 In a narrow pane a line of code doesn't fit, so the look lends the file the whole Rex
 window. The tree keeps its width, its side and its scroll, and the file fills the rest.
+The tree goes on following the agent there. When your editor is Neovim, the file opens
+[in Neovim](#neovim-in-the-look); otherwise its page shows.
 
 There are two ways in:
 
-- `l` on the file's page, or a click on the `⤢` of its page or its peek. The page has the
+- `l` on the file's page, or a click on the `⤢` of its page or its peek. The file has the
   keys, on the line you were on, and `h` goes back to what you came from.
-- `<Space>`, from anywhere. In the tree the keys stay there, so moving the cursor changes
-  the file you see. `l`, `<CR>` or `<Tab>` moves them to the file, and `h` moves them back
-  to the tree. On a page, `<Space>` does what `l` does.
+- `<Space>`, or a click on the word `fullscreen`, from anywhere. In the tree the keys stay
+  there, so moving the cursor changes the file you see. `l`, `<CR>` or `<Tab>` moves them
+  to the file, and `h` moves them back to the tree. On a page, `<Space>` does what `l`
+  does. Neovim has [other keys](#neovim-in-the-look) for going back.
 
 Going back always puts the panes back as they were. A pane you had zoomed yourself stays
 zoomed. These end the look:
 
-- `<Space>`, `<Esc>`, `q` or a click on the `⤡` in the frame's title.
+- `<Space>`, `<Esc>` or `q`, except in Neovim, where `<C-w>z` does.
+- A click on the `⤡` in the frame's title.
 - `P`, which then keeps a peek open or stops.
 - Something deleting the file you are looking at.
 - Anything that makes the pane narrow again, such as zooming out in Rex.
 
 The line under the file says what the agent in the covered pane is doing, or what it needs
-from you. `ga` goes to its pane, which ends the look. A click on a key in that line
-presses it.
+from you, and names [the most useful keys](#the-keys-on-screen). `ga` goes to the agent's
+pane, which ends the look.
 
 There is no `⤢`, `l` does nothing on a page, and `<Space>` opens the file's page in the
 pane instead, when:
@@ -727,6 +785,61 @@ pane instead, when:
 
 In a pane you zoomed yourself there is no `⤢` either, and `<Space>` shows the file beside
 the tree.
+
+### Neovim in the look
+
+While [`editor.command`](config.md#config-keys) is `nvim`, its default, a look shows the
+file in your own Neovim, with your config, plugins and colours. It runs inside the
+companion, so the tree stays beside it. A changed file opens at its first change, and any
+other at its first line. From the file's page, it opens at the line you were on. Lines
+added since the last commit lie on your colour scheme's background for added lines,
+`DiffAdd`, and the deleted ones show between them on its `DiffDelete`.
+
+`l`, `<CR>`, `<Tab>` or a click takes the keys into Neovim. There every key is Neovim's
+own, apart from these. They win over your own mappings in normal mode:
+
+| Keys | Do |
+| --- | --- |
+| `]c`, `[c` | go to the next or previous change, then on to the next or previous changed file |
+| `]f`, `[f` | go to the next or previous file the agent changed |
+| `<C-w>w` | goes to Neovim's next window, then from the last one to the tree |
+| `<C-w>l` | goes to the window on the right, then to the tree; `<C-w>h` when the tree is on the left |
+| `<C-w>t` | switches the tree between all files and [the touched ones](#only-the-touched-files) |
+| `<C-w>z` | ends the look |
+| `<C-w>a` | goes to the agent's pane, which ends the look |
+
+If you [remap](config.md#remapping-keys) one of these actions, Neovim takes only its keys
+that start with `Ctrl`, `]` or `[`, because any other key types or edits there.
+
+While the keys are in Neovim, each key the companion shows is one that works there: the
+switch under the header shows `^wt`, not `T`. What has no key there shows without one, as
+the agent's file does in [the corner](#the-corner), and the `?` in the footer goes.
+
+- When you open another file in Neovim, the tree's cursor goes to it, if the tree can show
+  it. Moving the cursor in the tree opens that file in Neovim.
+- `d`, from the tree, shows the page of the diff in Neovim's place, and `d` again brings
+  Neovim back.
+- `:q` in the last window ends Neovim and the look. The next look starts it again.
+- When the agent changes the file, Neovim reads it again. When you have unsaved edits in
+  it, Neovim asks which text to keep.
+
+**Unsaved edits stay.** Ending the look leaves Neovim running with your edits, and the
+next look shows them. Quitting the companion while there are some says
+`unsaved: quit again?` first. That holds only until your next key or click, so a `q` after
+another key asks again. [A rebuild](#rebuilding-the-companion) restarts without asking.
+
+Neovim also keeps your edits in its swap files, the copies it can recover from, even if
+your config turns those off. So after a second `q`, a rebuild, a crash or a closed pane,
+it offers to recover them when you next open the file. Text you haven't given a file name
+counts as unsaved too, but no file you open brings that text back.
+
+The page shows in place of Neovim for a folder, a picture, a file that isn't text and a
+deleted file. It also shows when Neovim isn't on the companion's `PATH` or ends before it
+shows a file, and [the log](reference.md#files) then says why. It needs Neovim 0.12 or
+later.
+
+Your config can tell that it runs here, for example to leave out a file tree of its own:
+`vim.g.agent_filetree` is `true` before the config loads.
 
 ## Opening a file elsewhere
 
@@ -743,7 +856,8 @@ the tree.
 - `ga` goes to the pane the companion was opened from. With none, or outside Rex, the
   footer says so.
 - `q` leaves the companion and goes to that pane too. On a page, in the feed and during
-  [the look](#the-look) it only goes back.
+  [the look](#the-look) it only goes back. With [unsaved edits](#neovim-in-the-look) in
+  Neovim, the first `q` only warns you.
 
 ## Name search
 
@@ -1167,9 +1281,10 @@ app.
 - **With no menu open, a tap anywhere else acts at once**: on a `⤢`, a page's header, a
   list, the feed, a button or the footer.
 - **You don't have to hit a small control exactly.** A tap up to three cells beside `?`,
-  the icon in the bottom corner, a page's header or a `⤢`, or on the row above or below
-  one, presses it, even when it lands on the tree or a peek. Near the `⤢` in a page's
-  header, the `⤢` wins. A tap on a line of the feed or on a button does what that says.
+  the icon in the bottom corner, a page's header, a `⤢`, a named key or the switch under
+  the header, or on the row above or below one, presses it, even when it lands on the tree
+  or a peek. Near the `⤢` in a page's header, the `⤢` wins. A tap on a line of the feed or
+  on a button does what that says.
 - **Only Rex's iOS app gets this**, on an iPhone or an iPad. The companion asks Rex which
   device you last used its pane from. If you have used it from none yet, it asks which one
   showed it last. It asks when it starts, when the pane changes size or gains the focus,
@@ -1258,22 +1373,25 @@ toggles in it for 3 seconds.
 
 ### The row under the header
 
-While the pointer is off the header, the row under it, or under the buttons, says where
-the tree is in the project:
+While the pointer is off the header, the row under it, or under the buttons, holds
+[the switch](#only-the-touched-files) between all files and the touched ones at its right
+end. The rest of it says where the tree is in the project:
 
 - **At the project's top**, it is blank until the row of the cursor's folder scrolls off
-  the top. Then it shows that folder's path. A pane under 24 rows has no such row.
+  the top. Then it shows that folder's path. A pane under 24 rows has this row only while
+  the switch shows.
 - **In a folder inside the project**, it shows the path of the tree's root, such as
   `crates/core`, in a pane of any height. Once the row of the cursor's folder scrolls off,
   the path goes on to that folder in a quieter colour.
 
 Paths start at the project's top and are cut from the left to fit. When not even the last
-name fits, the path is cut from the right instead. A click on the row does nothing, except
-under a button.
+name fits, the path is cut from the right instead. A click on the path does nothing,
+except under a button.
 
 ## The footer
 
-The footer is the companion's last row. From left to right:
+The footer is the companion's last row, under [the row of keys](#the-keys-on-screen). From
+left to right:
 
 - `?`, which opens [the keys sheet](#the-keys-sheet) on a click, or in its place a
   [search you kept](#name-search).

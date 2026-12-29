@@ -30,8 +30,10 @@ pub struct Peek {
     /// Whether what went wrong with the last call has the row after the trail.
     pub has_trouble: bool,
     pub body: PeekBody,
-    /// What its last row says; `None` leaves out the row.
+    /// What the row under its body says; `None` leaves out the row.
     pub place: Option<Place>,
+    /// Whether its last row shows the keys for its file.
+    pub has_keys: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,20 +67,30 @@ pub(super) struct Calls {
     pub(super) has_trouble: bool,
 }
 
+/// What a peek may take of the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Space {
+    pub(super) tallest: usize,
+    /// Whether one tall enough shows keys.
+    pub(super) has_keys: bool,
+}
+
 impl Peek {
-    /// A peek of `content` at most `tallest` rows tall, at the change at index `change` of a diff's
+    /// A peek of `content` in `space`, at the change at index `change` of a diff's
     /// `hunks`; never padded.
     pub(super) fn new(
         content: &Content,
         hunks: &[Range<usize>],
         change: usize,
         calls: Calls,
-        tallest: usize,
+        space: Space,
     ) -> Self {
+        let Space { tallest, has_keys } = space;
         let has_trail = calls.are_any && tallest >= LEAST_WITH_TRAIL;
         let has_trouble = has_trail && calls.has_trouble;
-        let above = usize::from(has_trail) + usize::from(has_trouble);
-        let room = tallest.saturating_sub(above + 1);
+        let has_keys = has_keys && tallest >= LEAST_WITH_TRAIL;
+        let around_body = [has_trail, has_trouble, has_keys].map(usize::from);
+        let room = tallest.saturating_sub(around_body.iter().sum::<usize>() + 1);
 
         let (body, place) = match content {
             Content::Diff { patch, .. } => match hunks.get(change) {
@@ -110,6 +122,7 @@ impl Peek {
             has_trouble,
             body,
             place,
+            has_keys,
         }
     }
 
@@ -134,6 +147,7 @@ impl Peek {
             .chain(lines.map(PeekRow::Line))
             .chain(notice)
             .chain(self.place.map(PeekRow::Place))
+            .chain(self.has_keys.then_some(PeekRow::Keys))
     }
 }
 
@@ -148,6 +162,8 @@ pub enum PeekRow {
     Line(usize),
     Notice,
     Place(Place),
+    /// The keys for the file.
+    Keys,
 }
 
 fn is_blank(line: &Line<'_>) -> bool {
@@ -189,6 +205,14 @@ mod tests {
         are_any: true,
         has_trouble: false,
     };
+
+    /// The space of a tree whose peeks show no keys.
+    fn space(tallest: usize) -> Space {
+        Space {
+            tallest,
+            has_keys: false,
+        }
+    }
 
     fn text(lines: &[&str]) -> Content {
         Content::Text {
@@ -234,7 +258,7 @@ mod tests {
     fn a_short_change_shows_whole_and_leaves_no_blank_rows() {
         let (content, hunks) = diff(&[(3, 2), (1, 1)]);
 
-        let peek = Peek::new(&content, &hunks, 0, CALLS, 12);
+        let peek = Peek::new(&content, &hunks, 0, CALLS, space(12));
 
         assert_eq!(peek.body, PeekBody::Lines(2..7));
         assert_eq!(peek.height(), 7, "the trail, five lines and the place");
@@ -252,7 +276,7 @@ mod tests {
     fn a_long_change_shows_from_two_lines_above_it() {
         let (content, hunks) = diff(&[(9, 20)]);
 
-        let peek = Peek::new(&content, &hunks, 0, NO_CALLS, 10);
+        let peek = Peek::new(&content, &hunks, 0, NO_CALLS, space(10));
 
         assert_eq!(peek.body, PeekBody::Lines(9..18));
         assert_eq!(peek.height(), 10);
@@ -262,7 +286,7 @@ mod tests {
     fn a_change_near_its_hunks_end_fills_the_peek_from_above() {
         let (content, hunks) = diff(&[(9, 1)]);
 
-        let peek = Peek::new(&content, &hunks, 0, NO_CALLS, 6);
+        let peek = Peek::new(&content, &hunks, 0, NO_CALLS, space(6));
 
         assert_eq!(peek.body, PeekBody::Lines(7..12));
     }
@@ -271,7 +295,7 @@ mod tests {
     fn four_rows_go_to_the_change_and_its_place() {
         let (content, hunks) = diff(&[(5, 5)]);
 
-        let peek = Peek::new(&content, &hunks, 0, CALLS, 4);
+        let peek = Peek::new(&content, &hunks, 0, CALLS, space(4));
 
         assert!(!peek.has_trail);
         assert_eq!(peek.body, PeekBody::Lines(7..10));
@@ -280,18 +304,24 @@ mod tests {
 
     #[test]
     fn a_file_shows_from_its_first_line_with_text() {
-        let long = Peek::new(&text(&["", " ", "a", "b", "c", "d"]), &[], 0, NO_CALLS, 4);
+        let long = Peek::new(
+            &text(&["", " ", "a", "b", "c", "d"]),
+            &[],
+            0,
+            NO_CALLS,
+            space(4),
+        );
         assert_eq!(long.body, PeekBody::Lines(2..5));
         assert_eq!(long.place, Some(Place::Above(1)));
 
-        let short = Peek::new(&text(&["a"]), &[], 0, NO_CALLS, 4);
+        let short = Peek::new(&text(&["a"]), &[], 0, NO_CALLS, space(4));
         assert_eq!((short.height(), short.place), (2, Some(Place::Whole(1))));
     }
 
     #[test]
     fn a_file_with_no_lines_to_show_says_why_in_one_row() {
         for content in [text(&[]), Content::Binary { len: 9 }] {
-            let peek = Peek::new(&content, &[], 0, NO_CALLS, 12);
+            let peek = Peek::new(&content, &[], 0, NO_CALLS, space(12));
 
             assert_eq!((&peek.body, peek.height()), (&PeekBody::Notice, 1));
         }

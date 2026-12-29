@@ -28,36 +28,60 @@ pub struct Highlighter {
     theme: Theme,
 }
 
+/// What two-face's `ansi` theme colours otherwise: scopes, then their slot, `None` for the
+/// terminal's text colour. Terminal themes name slot 8 for comments and tune the rest to the part
+/// each has here, so code looks as it does in an editor with the same theme.
+const SLOTS: &[(&str, Option<u8>)] = &[
+    ("comment, punctuation.definition.comment", Some(8)),
+    ("string, constant.other.symbol", Some(3)),
+    ("constant, constant.numeric, variable.language", Some(4)),
+    (
+        "entity.name.function, support.function, support.function.any-method, variable.function, \
+         keyword.other.special-method, meta.require, entity.other.attribute-name",
+        Some(2),
+    ),
+    (
+        "entity.name, entity.name.class, entity.name.type.class, entity.other.inherited-class, \
+         support.class, support.type",
+        Some(6),
+    ),
+    ("entity.name.tag", Some(5)),
+    ("variable.parameter", None),
+    (HEADING, Some(4)),
+];
+const HEADING: &str = "markup.heading, markup.heading punctuation.definition.heading.begin, \
+                       markup.heading entity.name.section";
+
 impl Highlighter {
-    /// two-face's syntaxes and its `ansi` theme, with Markdown headings made bold.
+    /// two-face's syntaxes and its `ansi` theme, with [`SLOTS`] and bold Markdown headings.
     ///
     /// # Panics
     ///
-    /// Never in practice: it parses one constant scope selector.
+    /// Never in practice: it parses constant scope selectors.
     #[must_use]
     pub fn load() -> Highlighter {
         let mut theme = two_face::theme::extra()
             .get(EmbeddedThemeName::Ansi)
             .clone();
-        theme.scopes.push(ThemeItem {
-            // As specific as the theme's own heading rules, which would otherwise win on the
-            // `#` and the title.
-            scope: "markup.heading, markup.heading punctuation.definition.heading.begin, \
-                    markup.heading entity.name.section"
+        let ours = SLOTS.iter().map(|&(scopes, slot)| ThemeItem {
+            scope: scopes
                 .parse::<ScopeSelectors>()
                 .expect("a constant scope selector"),
             style: StyleModifier {
-                // The ansi theme's encoding: alpha 0 means `r` is a palette index; 4 is blue.
+                // The ansi theme's encoding: alpha 0 means `r` is a palette index, and 1 the
+                // terminal's text colour.
                 foreground: Some(Color {
-                    r: 4,
+                    r: slot.unwrap_or(0),
                     g: 0,
                     b: 0,
-                    a: 0,
+                    a: u8::from(slot.is_none()),
                 }),
                 background: None,
-                font_style: Some(FontStyle::BOLD),
+                font_style: (scopes == HEADING).then_some(FontStyle::BOLD),
             },
         });
+        // Of two as specific as each other, the first wins.
+        theme.scopes.splice(0..0, ours);
 
         Highlighter {
             syntaxes: two_face::syntax::extra_newlines(),
@@ -276,6 +300,32 @@ mod tests {
             .unwrap();
         assert_eq!(fn_span.style.fg, Some(Color::Magenta));
         assert!(lines[0].spans.iter().all(|span| span.style.bg.is_none()));
+    }
+
+    #[test]
+    fn code_takes_the_slots_terminal_themes_give_each_part() {
+        let text = "// why\nconst MAX: u16 = 12;\nfn load(name: &str) -> Store { open(\"a\") }\n";
+        let lines = lines("main.rs", text);
+        let colour = |word: &str| {
+            let mut spans = lines.iter().flat_map(|line| &line.spans);
+            let span = spans.find(|span| span.content.contains(word));
+            span.unwrap_or_else(|| panic!("no {word} in {lines:?}"))
+                .style
+                .fg
+        };
+
+        for (word, slot) in [
+            ("why", Some(Color::Indexed(8))),
+            ("const", Some(Color::Magenta)),
+            ("MAX", Some(Color::Blue)),
+            ("12", Some(Color::Blue)),
+            ("load", Some(Color::Green)),
+            ("name", None),
+            ("open", Some(Color::Green)),
+            ("\"", Some(Color::Yellow)),
+        ] {
+            assert_eq!(colour(word), slot, "{word}");
+        }
     }
 
     #[test]

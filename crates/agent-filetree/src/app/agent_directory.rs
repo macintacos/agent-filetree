@@ -218,6 +218,8 @@ impl App {
             return false;
         }
 
+        // The folds to keep are those of the whole tree.
+        self.tree.show_all(fs);
         self.note_folds();
         self.note_selection();
         let left_at = self.selection.left_at.clone().or_else(|| {

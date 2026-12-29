@@ -8,16 +8,20 @@ reads in the terminal split beside a coding agent. It covers every surface the c
 draws:
 
 - the tree, its rows, their badges and a row's menu
-- the header with its toggles, and the footer with its corner
+- the header with its toggles, the switch under it, and the footer with its corner
+- the hints above the footer, in a peek and under a look
 - the activity feed, and the view of one of its calls
 - a file's peek, page, framed preview and look
 - the keys sheet, the `g/` palette, the jump picker, and the name search's prompt
 
-These files use four words for how a file shows and where the agent's state does:
+These files use five words: for how a file shows, for a key named on screen, and for where
+the agent's state shows:
 
 - **Peek:** a few lines of a file, unfolded under its row.
 - **Page:** the whole file or its diff, over the tree or in a frame beside it.
-- **Look:** a page across the whole Rex window.
+- **Look:** a page across the whole Rex window, or the user's own Neovim in the page's
+  place. On screen it is called `fullscreen`.
+- **Hint:** a key named on screen beside what it does, as in `w next file`.
 - **Corner:** the footer's right end, which says what the agent is doing. A ground's own
   corners are always called round corners.
 

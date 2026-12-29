@@ -282,7 +282,7 @@ impl App {
         let look = if is_across_window {
             "put the panes back"
         } else {
-            "the whole window"
+            "fullscreen"
         };
 
         let is_file = !row.is_ghost() && node.kind() != &Kind::Dir;
@@ -385,7 +385,7 @@ mod tests {
                 [
                     "> open the page",
                     "edit",
-                    "the whole window",
+                    "fullscreen",
                     "Quick Look",
                     "give to the agent",
                     "name in the prompt",

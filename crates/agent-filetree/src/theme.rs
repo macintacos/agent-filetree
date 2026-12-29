@@ -762,7 +762,8 @@ pub struct TerminalColours {
 }
 
 impl TerminalColours {
-    fn is_light_on_dark(&self) -> bool {
+    #[must_use]
+    pub fn is_light_on_dark(&self) -> bool {
         luminance(self.foreground) > luminance(self.background)
     }
 }

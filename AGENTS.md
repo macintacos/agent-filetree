@@ -175,7 +175,8 @@ these:
 - the installer: what `agent-filetree setup` checks, asks and writes
 - what the badges, the feed and the cursor row show
 - which files a tool call lights
-- the header, the footer or its corner, or the look's line
+- the header or its switch, the keys named on screen, the footer or its corner
+- the look's line, or the Neovim a look shows a file in
 - a file's peek and page, with its diff: which pager draws it, its timeout, what of its
   output shows, the order of a folder's files, and the notices drawn for it
 

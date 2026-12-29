@@ -168,6 +168,7 @@ mod tests {
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
+    use crate::ui::keys;
     use crate::ui::tests::{
         app_with_glyphs, band_rows, click_at, press, render_sized, row_text, typed,
         van_helsing_shades,
@@ -240,10 +241,11 @@ mod tests {
         insta::assert_snapshot!("searching", draw(&mut app).backend());
     }
 
-    /// The rows under the query line, which is on the row after the header.
+    /// The rows between the query line, which is on the row after the header, and the row of keys.
     fn rows_under_the_query(app: &mut App, height: u16) -> Vec<String> {
         let terminal = render_sized(app, 34, height);
-        (2..height - 1).map(|y| row_text(&terminal, y)).collect()
+        let end = height - 1 - keys::rows(app, height);
+        (2..end).map(|y| row_text(&terminal, y)).collect()
     }
 
     #[test]

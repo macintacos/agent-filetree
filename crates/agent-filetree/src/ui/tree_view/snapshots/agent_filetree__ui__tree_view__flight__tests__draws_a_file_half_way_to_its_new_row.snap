@@ -3,6 +3,7 @@ source: crates/agent-filetree/src/ui/tree_view/flight.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
+"                 all  touched 2  T"
 "                                  "
 "+ .git                          5m"
 "- crates                          "
@@ -23,6 +24,5 @@ expression: terminal.backend()
 ". modified.rs                     "
 ". README.md                       "
 "                                  "
-"                                  "
-"                                  "
+"l open  w next file  / find       "
 "?                             E  *"

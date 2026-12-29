@@ -13,20 +13,20 @@ use super::{App, Flow, Notice};
 
 pub const NEXT_CHANGED: Action = Action {
     name: "next_changed",
-    default_keys: &["w"],
+    default_keys: &["w", "]f"],
     description: "next file the agent changed",
 };
 pub(super) const PREV_CHANGED: Action = Action {
     name: "prev_changed",
-    default_keys: &["b"],
+    default_keys: &["b", "[f"],
     description: "previous file the agent changed",
 };
-const NEXT_CHANGE: Action = Action {
+pub(super) const NEXT_CHANGE: Action = Action {
     name: "next_change",
     default_keys: &["]c"],
     description: "next change, then the next changed file",
 };
-const PREV_CHANGE: Action = Action {
+pub(super) const PREV_CHANGE: Action = Action {
     name: "prev_change",
     default_keys: &["[c"],
     description: "previous change, then the file before",
@@ -70,14 +70,17 @@ pub struct FileToVisit {
 }
 
 impl App {
-    /// Goes to the next change of the page or the peek under the cursor, then to the next file `w`
-    /// visits. With neither open, starts at the cursor's file if it has changes.
+    /// Goes to the next change of the page, Neovim or the peek under the cursor, then to the next file
+    /// `w` visits. With none open, starts at the cursor's file if it has changes.
     fn step_change(&mut self, direction: Direction, fs: &impl Fs) -> Flow {
         if self.inspected().is_some() {
             self.step_page(direction);
             return Flow::Redraw;
         }
         self.leave_feed();
+        if self.step_nvim(direction) {
+            return Flow::Redraw;
+        }
 
         let is_open = self.is_page_shown() || self.is_peek_on_cursor();
         // Its changes are not known yet, and leaving would skip them.
@@ -94,19 +97,31 @@ impl App {
         }
 
         if is_open || !self.is_cursor_changed() {
-            let files = owned(&self.files_to_visit());
-            if files.is_empty() {
-                self.notice = Some(Notice::NoAgentFile);
-                return Flow::Redraw;
-            }
-            self.step_through(files, direction, 1, fs);
+            return self.step_changed_file(direction, fs);
         }
+        self.open_first_change(direction);
+
+        Flow::Redraw
+    }
+
+    /// Goes to the next file `w` visits, at its first change on the way there.
+    pub(super) fn step_changed_file(&mut self, direction: Direction, fs: &impl Fs) -> Flow {
+        let files = owned(&self.files_to_visit());
+        if files.is_empty() {
+            self.notice = Some(Notice::NoAgentFile);
+            return Flow::Redraw;
+        }
+        self.step_through(files, direction, 1, fs);
+        self.open_first_change(direction);
+
+        Flow::Redraw
+    }
+
+    fn open_first_change(&mut self, direction: Direction) {
         self.open_change(match direction {
             Direction::Next => Landing::Change(0),
             Direction::Prev => Landing::LastChange,
         });
-
-        Flow::Redraw
     }
 
     /// The place of `path` among the files `w` visits; `None` when it is not one of them.
@@ -124,7 +139,12 @@ impl App {
     /// Whether `w` goes to another file from the page's.
     pub(super) fn has_next_file_to_visit(&self) -> bool {
         self.shown_path()
-            .is_some_and(|from| self.files_to_visit().iter().any(|&file| file != from))
+            .is_some_and(|from| self.has_file_to_visit_past(Some(from)))
+    }
+
+    /// Whether `w` visits a file other than `from`.
+    pub(super) fn has_file_to_visit_past(&self, from: Option<&Path>) -> bool {
+        self.files_to_visit().iter().any(|&file| Some(file) != from)
     }
 
     /// The file `w` goes to from the page's; `None` when it would stay.
@@ -175,7 +195,7 @@ impl App {
     }
 
     /// Whether the tree can show `path`.
-    fn has_place_for(&self, path: &Path) -> bool {
+    pub(super) fn has_place_for(&self, path: &Path) -> bool {
         path.starts_with(self.root()) && !self.tree.hides(path)
     }
 }

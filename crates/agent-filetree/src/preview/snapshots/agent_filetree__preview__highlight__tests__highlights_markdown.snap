@@ -27,12 +27,12 @@ expression: "lines(\"README.md\",\n\"# Title\\n\\nSome **bold**, *italic* and `c
     Line::default(),
     Line::from_iter([
         Span::from("```"),
-        Span::from("rust").yellow(),
+        Span::from("rust").blue(),
     ]),
     Line::from_iter([
         Span::from("fn").magenta(),
         Span::from(" "),
-        Span::from("main").blue(),
+        Span::from("main").green(),
         Span::from("("),
         Span::from(")"),
         Span::from(" "),

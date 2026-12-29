@@ -40,7 +40,7 @@ pub(super) const SWITCH_REGION: Action = Action {
     default_keys: &["<Tab>", "<C-w>w"],
     description: "switch tree and page, or activity",
 };
-const TOGGLE_DIFF: Action = Action {
+pub(super) const TOGGLE_DIFF: Action = Action {
     name: "toggle_diff",
     default_keys: &["d"],
     description: "switch between the diff and the file",
@@ -280,7 +280,11 @@ impl PreviewState {
 /// Performs `action` when it is one of this module's.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     match action {
-        a if a == &TOGGLE_DIFF => app.toggle_diff(),
+        a if a == &TOGGLE_DIFF => {
+            if !app.trade_nvim() {
+                app.toggle_diff();
+            }
+        }
         a if a == &TOGGLE_PREVIEW => app.toggle_kept_peek(),
         a if a == &SWITCH_REGION => match app.preview.mode {
             Mode::Beside { .. } => app.enter_page(),
@@ -347,7 +351,7 @@ impl App {
         self.active_region() == Region::Page || self.inspected().is_some()
     }
 
-    /// Whether an open page takes the whole pane but the open feed and the footer.
+    /// Whether an open page takes the whole pane but the open feed, the row of keys and the footer.
     pub fn is_page_covering(&self) -> bool {
         self.is_page_open() && !self.is_look_across_window() && !self.has_room_beside()
     }
@@ -532,10 +536,28 @@ impl App {
 
     /// The line the peek's change starts on.
     fn peek_line(&self) -> Option<NonZeroUsize> {
+        self.change_line(self.preview.hunks.get(self.preview.change)?)
+    }
+
+    fn change_line(&self, hunk: &Range<usize>) -> Option<NonZeroUsize> {
         let patch = self.preview.patch()?;
-        let hunk = self.preview.hunks.get(self.preview.change)?;
 
         patch.lines[patch.first_change(hunk)].number
+    }
+
+    /// Where the file's page goes once it is next laid out.
+    pub(super) fn page_landing(&self) -> Option<Landing> {
+        self.preview.page.landing()
+    }
+
+    /// The line of the loaded file at [`Self::page_landing`].
+    pub(super) fn landing_line(&self) -> Option<NonZeroUsize> {
+        let hunks = &self.preview.hunks;
+        match self.page_landing()? {
+            Landing::Line(line) => Some(line),
+            Landing::Change(change) => self.change_line(hunks.get(change)?),
+            Landing::LastChange => self.change_line(hunks.last()?),
+        }
     }
 
     /// Lays the page out in a body `width` columns wide and `height` rows tall, and asks again for
@@ -614,7 +636,7 @@ impl App {
         line: NonZeroUsize,
         fs: &impl Fs,
     ) -> io::Result<bool> {
-        let revealed = self.tree.reveal(path, fs);
+        let revealed = self.reveal(path, fs);
         if !matches!(revealed, Ok(Some(_))) {
             // A path the tree can't show may still have opened folders above it.
             self.refresh_rows(Cause::User(self.cursor_node()));
@@ -827,7 +849,7 @@ impl App {
 
     /// Switches the open file between its diff and its lines, its page staying on its line, or opens
     /// the page of the cursor's diff when nothing on it is open.
-    fn toggle_diff(&mut self) {
+    pub(super) fn toggle_diff(&mut self) {
         let is_open = match self.preview.mode {
             Mode::Hidden => false,
             Mode::Peek => self.is_peek_on_cursor(),
@@ -962,7 +984,10 @@ impl App {
                     &preview.hunks,
                     preview.change,
                     calls,
-                    peek::tallest(self.view.height().get()),
+                    peek::Space {
+                        tallest: peek::tallest(self.view.height().get()),
+                        has_keys: self.is_key_hint_shown(),
+                    },
                 ))
             });
 
@@ -1029,7 +1054,7 @@ impl App {
     /// Points a peek that stays under the cursor, or a page, at the cursor's node; the file keeps
     /// its view while it stays the same one, but a peek of a file git now sees otherwise opens in
     /// the view for that. Closes a peek whose row the tree no longer shows.
-    fn follow_cursor(&mut self) {
+    pub(super) fn follow_cursor(&mut self) {
         match self.preview.mode {
             Mode::Hidden | Mode::Peek if self.preview.keeps_peek => self.follow_with_peek(),
             Mode::Hidden => return,

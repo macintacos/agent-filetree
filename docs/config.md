@@ -29,8 +29,8 @@ open = ["l"]
 open_page = ["<CR>"]
 navigate_up = ["-"]
 go_to_agent_file = ["f"]
-next_changed = ["w"]
-prev_changed = ["b"]
+next_changed = ["w", "]f"]
+prev_changed = ["b", "[f"]
 next_change = ["]c"]
 prev_change = ["[c"]
 menu = ["m"]
@@ -43,9 +43,10 @@ shell = ["t"]
 default_app = ["gx"]
 quick_look = ["gq"]
 toggle_details = ["I"]
+toggle_touched = ["T", "<C-w>t"]
 toggle_dotfiles = ["H"]
 toggle_gitignored = ["zg"]
-go_to_agent = ["ga"]
+go_to_agent = ["ga", "<C-w>a"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -55,7 +56,7 @@ toggle_auto_collapse = ["zA"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
-look = ["<Space>"]
+look = ["<Space>", "<C-w>z"]
 toggle_preview = ["P"]
 toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
@@ -150,13 +151,17 @@ command = "nvim"
 | `shimmer.enabled` | `true` | `true` (a [light](behaviour.md#shimmer) crosses the rows the agent is working on and leaves a glow, [the corner's](behaviour.md#the-corner) signs and words come up in steps, a new, deleted, moved or edited file's row [moves](behaviour.md#how-a-changed-files-row-moves), a row's menu opens in steps, the tree [glides](behaviour.md#moving-and-folding) to where a jump goes, a fast scroll [slows to a stop](behaviour.md#moving-and-folding), and the tree's rows [fade in](behaviour.md#following-the-agents-directory) in another folder), `false` (none of them) | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true` (folders the agent's activity opened [close again](behaviour.md#auto-collapse)), `false`; `zA` switches it until the companion quits | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | how long after the agent's last call below a folder ends it closes, in whole seconds, at least 1 | `src/app/shimmer.rs` |
-| `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
+| `footer.key_hint` | `true` | `true` ([the most useful keys](behaviour.md#the-keys-on-screen) show above the footer and in a peek, and `?` in the footer), `false` (they don't; [the keys on screen](behaviour.md#the-keys-on-screen) says what stays) | `src/app/help.rs` |
 | `branch_row.upstream` | `false` | `true` (the row under the header names the branch's upstream, such as `origin/main`, while the pointer rests on the header; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
 | `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi`, `go` and `gr` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (only below, and only when the palette is at least 17 rows tall) | `src/app/palette.rs` |
 | `pane.title_icon` | `""` | text such as `"🌲"`, or any icon your terminal's font has, to put before the name of the tree's root in the pane's title, which Rex shows, with a space between them; empty or blank shows the name alone; spaces around the text and control characters in it are dropped; `theme.glyphs` doesn't change it | `src/app/pane.rs` |
 | `preview.position` | `"auto"` | where [a page](behaviour.md#the-page) goes in a pane of 100 columns or more: `auto` and `beside` (beside the tree), `below` (under it); a narrower pane gives the page all its room, so the key does nothing there | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](behaviour.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
+
+When `editor.command` names `nvim`, a file shown `fullscreen` opens
+[in Neovim](behaviour.md#neovim-in-the-look) too. The companion starts that one itself,
+from its own `PATH`. With any other editor, `fullscreen` shows the file's page.
 
 `theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
 boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8, or where
@@ -185,22 +190,22 @@ lights are mixed from the colours of the calls they stand for.
 
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
-| `black` | 0 | nothing of its own; syntax highlighting and pagers may use it |
+| `black` | 0 | nothing of its own; pagers may use it |
 | `red` | 1 | deleted files and lines, denied calls, errors, conflicts, broken links, and the footer's messages about what a key could not do |
-| `green` | 2 | files the agent created, the icons of shell scripts, added lines, and in a diff that lists files, the letter of an added or untracked one |
-| `yellow` | 3 | files the agent edited, the icons of JavaScript, JSON and licence files, warnings, and in a diff that lists files, the letter of a modified or renamed one |
-| `blue` | 4 | folders, read files, and the icons of Markdown, TypeScript, Python and Docker files |
-| `magenta` | 5 | the icons of Rust files, `Cargo.toml` and `Cargo.lock`, images, and the instruction files an agent loads, such as `AGENTS.md`; syntax highlighting in a peek or a page |
-| `cyan` | 6 | the icons of other TOML files, of YAML, Go and TSX files, and of symlinks, and the accent: running calls, the corner's icon while the agent works, keys on the keys sheet, the file the corner points at, the active region's border, and a diff's hunk headers |
-| `white` | 7 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_black` | 8 | muted text, when your terminal doesn't report its colours |
-| `bright_red` | 9 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_green` | 10 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_yellow` | 11 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_blue` | 12 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_magenta` | 13 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_cyan` | 14 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_white` | 15 | nothing of its own; syntax highlighting and pagers may use it |
+| `green` | 2 | files the agent created, the icons of shell scripts, added lines, and in a diff that lists files, the letter of an added or untracked one; the names of functions in code |
+| `yellow` | 3 | files the agent edited, the icons of JavaScript, JSON and licence files, warnings, and in a diff that lists files, the letter of a modified or renamed one; strings in code |
+| `blue` | 4 | folders, read files, and the icons of Markdown, TypeScript, Python and Docker files; numbers, constants and headings in code |
+| `magenta` | 5 | the icons of Rust files, `Cargo.toml` and `Cargo.lock`, images, and the instruction files an agent loads, such as `AGENTS.md`; keywords in code |
+| `cyan` | 6 | the icons of other TOML files, of YAML, Go and TSX files, and of symlinks, and the accent: running calls, the corner's icon while the agent works, [the keys on screen](behaviour.md#the-keys-on-screen) and on the keys sheet, the line beside a peek, the file the corner points at, the active region's border, and a diff's hunk headers; types in code |
+| `white` | 7 | nothing of its own; pagers may use it |
+| `bright_black` | 8 | comments in code, and muted text when your terminal doesn't report its colours |
+| `bright_red` | 9 | nothing of its own; pagers may use it |
+| `bright_green` | 10 | nothing of its own; pagers may use it |
+| `bright_yellow` | 11 | nothing of its own; pagers may use it |
+| `bright_blue` | 12 | nothing of its own; pagers may use it |
+| `bright_magenta` | 13 | nothing of its own; pagers may use it |
+| `bright_cyan` | 14 | nothing of its own; pagers may use it |
+| `bright_white` | 15 | nothing of its own; pagers may use it |
 
 - Syntax highlighting uses these colours too, so it follows your overrides. So does a diff
   pager's output in the 16 colours. A pager's 24-bit colours don't change, and neither do
@@ -211,9 +216,10 @@ lights are mixed from the colours of the calls they stand for.
   itself is for any other name, unless the agent changed the file in its latest turn. It
   is also for the committed and pushed badges, and for the icon of a file type the table
   doesn't name.
-- The companion adjusts a colour's contrast only in the tree, on the cursor row and on the
-  control under the pointer, and only when your terminal reports its colours. Elsewhere,
-  pick a colour that reads on your terminal's background.
+- The companion adjusts a colour's contrast only in the tree, in the code of a peek and a
+  page, on the cursor row and on the control under the pointer, and only when your
+  terminal reports its colours. Elsewhere, pick a colour that reads on your terminal's
+  background.
 - `NO_COLOR` turns overrides off, along with every other colour.
 
 ## Tool signs

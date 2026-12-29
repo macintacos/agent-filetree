@@ -230,13 +230,15 @@ command." Look for:
 
 1. Ask the agent to add a line to README.md without committing it, then press `l` on
    README.md. Look for: a peek under its row, with the glyph and age of each call on the
-   file, the new line on a green ground, and `1 change` in its last row. `j` moves to the
-   next file, past the peek.
-2. Move back up and press `l` again. Look for: the file over the whole pane but the
-   footer, with its name, its line counts and its folder at the top. Press `d`. Look for:
-   the whole file. Press `d` again for the diff. Press `m`, then `<Esc>`. Look for: a menu
-   under the page's header, then the page on the same line. Press `h` twice. Look for: the
-   peek, then the tree where you left it.
+   file, the new line on a green ground, `1 change`, and a last row that names the keys
+   `↵ page`, `space fullscreen` and `h close`. `j` moves to the next file, past the peek.
+   Look for: the row above the footer naming other keys on a folder than on a file. On a
+   closed folder, click `open` there, then `close`. Look for: the folder doing each.
+2. On README.md, with its peek open, press `l` again. Look for: the file over the whole
+   pane but the footer, with its name, its line counts and its folder at the top. Press
+   `d`. Look for: the whole file. Press `d` again for the diff. Press `m`, then `<Esc>`.
+   Look for: a menu under the page's header, then the page on the same line. Press `h`
+   twice. Look for: the peek, then the tree where you left it.
 3. Press `<CR>` on README.md, move down a few lines and press `A`. Look for: the activity
    below the page, which stays on its line, as the footer's left end says. Press `<C-w>j`,
    then `<Space>`. Look for: the call's page in its place. Press `h` twice. Look for:
@@ -250,7 +252,10 @@ command." Look for:
    for: a peek that follows the cursor. Rest the pointer on the header. Look for: five
    toggles in place of the branch. Rest it on the fourth. Look for: what a click does and
    `P`, in the row below. Click it. Look for: the peek folding.
-6. Press `d` on `src`. Look for: a page of the folder's diff. Press `h`.
+6. Press `d` on `src`. Look for: a page of the folder's diff. Press `h`. Press `T`. Look
+   for: only the files the agent touched, with `touched` lit under the header. Click `all`
+   there, or `touched` when it stands alone. Look for: every file again, with the folders
+   as they were.
 7. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
    frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
    `j`. Look for: the frame's accent leaving with the keys, and the page following the
@@ -345,18 +350,29 @@ Skip this section if you have no iPhone or iPad with Rex on it.
 ## The look and the agent's pane
 
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree
-   where it was, and src/main.rs beside it. Move the cursor. Look for: the other file.
-   Press `<Space>`. Look for: every pane back as it was, and the file in view until then.
-2. On README.md, press `l` twice. Look for: a sign like a full-screen button at the end of
-   the peek's last row, then of the page's header. Move down a few lines and press `l`.
-   Look for: the companion filling the window, the keys on the page, on the same line, and
-   a matching sign at the end of the frame's title. Press `h`. Look for: every pane back,
-   and the page on that line. Press `h`, then click the sign on the peek. Look for: the
-   whole window again. Click the sign in the frame's title. Look for: the peek.
-3. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
+   where it was, and src/main.rs beside it in your own nvim, in your colours. Move the
+   cursor. Look for: the other file. Press `<Space>`. Look for: every pane back as it was,
+   and the file in view until then.
+2. Ask the agent to wait 20 seconds and then edit src/lib.rs. Meanwhile, on README.md,
+   press `<Space>`, then `<CR>`. Look for: nvim's cursor on the line the agent added,
+   which lies on green, and the keys under it changing. Wait for the edit. Look for: the
+   row of src/lib.rs lighting up beside nvim. Press `]f` until src/lib.rs shows. Look for:
+   the tree's cursor on it too. Press `<C-w>w`, then `<CR>`. Look for: the keys going to
+   the tree and back.
+3. Type `ix`, then `<Esc>` and `<C-w>z`. Look for: every pane back. Press `q`. Look for:
+   `unsaved: quit again?` in the footer, and the companion still there. Press `<Space>`,
+   then `<CR>`. Look for: your `x` still in nvim. Press `u`, then type `:q` and press
+   `<CR>`. Look for: every pane back.
+4. On README.md, press `<CR>`. Look for: a sign like a full-screen button at the end of
+   the page's header. Move down a few lines and press `l`. Look for: the companion filling
+   the window, nvim on the same line, and a matching sign at the end of the frame's title.
+   Click that sign. Look for: every pane back, and the page. Press `h`, then `l`, and
+   click `fullscreen` on the peek's last row. Look for: the whole window again. Press
+   `<Space>`. Look for: every pane back.
+5. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
    file beside the tree, then the tree alone with the pane still zoomed. Zoom out again.
-4. Press `ga`. Look for: the focus in OpenCode's pane.
-5. Press `?`. Look for: a sheet of keys in groups, under the version that
+6. Press `ga`. Look for: the focus in OpenCode's pane.
+7. Press `?`. Look for: a sheet of keys in groups, under the version that
    `agent-filetree --version` prints. Click the version. Look for: its commit on GitHub,
    on the device you clicked from, and the sheet closed. Press `?`, then `G`. Look for:
    the sheet scrolling to its last row. Press `H`. Look for: the sheet closed, and

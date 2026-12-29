@@ -197,11 +197,7 @@ fn longest(forms: Vec<Line<'static>>, room: u16) -> Line<'static> {
 fn hints(app: &App) -> Vec<Line<'static>> {
     let effect = if app.is_feed_shown() { "hide" } else { "show" };
     let words = [format!(" {effect} activity "), " activity ".to_owned()];
-    let key = app
-        .keymap()
-        .keys(&TOGGLE_FEED)
-        .first()
-        .map(|key| format!("{key} "));
+    let key = app.key_for(&TOGGLE_FEED).map(|key| format!("{key} "));
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
 
     let mut hints: Vec<Line> = words
@@ -445,9 +441,7 @@ impl<'a> Wording<'a> {
     fn changed(self, files: usize, app: &App) -> Vec<Line<'static>> {
         let noun = if files == 1 { "file" } else { "files" };
         let key = app
-            .keymap()
-            .keys(&NEXT_CHANGED)
-            .first()
+            .key_for(&NEXT_CHANGED)
             .map_or_default(|key| format!("  {key}"));
 
         self.plain([
@@ -521,8 +515,8 @@ mod tests {
     use crate::app::{App, AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS};
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, click_at, land_diff, mouse_at, press, render_after,
-        row_text, typed, van_helsing_shades,
+        LOOK, app_with_config, app_with_glyphs, click_at, land_diff, mouse_at, press, render_after,
+        render_pane, row_text, type_in_nvim, typed, van_helsing_shades,
     };
 
     fn follow(app: &mut App, followed: Followed) {
@@ -967,6 +961,17 @@ mod tests {
                 assert!(cell.symbol() == " " || cell.fg == quiet, "{x} at {width}");
             }
         }
+    }
+
+    #[test]
+    fn while_neovim_has_the_keys_the_corner_names_the_one_that_works_there() {
+        let mut app = finished(&["README.md", "docs/config.md"], "");
+        type_in_nvim(&mut app);
+
+        let terminal = render_pane(&mut app, LOOK.0, LOOK.1);
+
+        let row = row_text(&terminal, LOOK.1 - 1);
+        assert!(row.contains("2 files changed  ]f"), "{row}");
     }
 
     #[test]

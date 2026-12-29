@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="Run the Rust and Bun test suites through xtask test; pass targets to run only some, or opencode or claude for a live test"
+#MISE tools={neovim="0.13"}
 #MISE raw_args=true
+# Not in mise.toml, where it would come before the user's own nvim; preflight pins the same version.
 
 set -euo pipefail
 

@@ -13,14 +13,17 @@ mod header;
 mod help;
 mod inspect;
 mod jump;
+mod keys;
 mod lanes;
 mod look;
 mod menu;
+mod nvim;
 mod page;
 mod palette;
 mod peek;
 mod pointer;
 mod search;
+mod switch;
 mod toggles;
 mod trail;
 mod tree_view;
@@ -53,6 +56,8 @@ pub(crate) const MARGIN: Margin = Margin::new(1, 0);
 
 /// The fewest rows a pane has for the blank ones that set the header and the feed apart.
 const TALL: u16 = 24;
+/// The fewest rows a pane has for the switch's row while nothing needs that row.
+const MEDIUM: u16 = 16;
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
@@ -62,13 +67,14 @@ const TALL: u16 = 24;
 ///   key and the counts, a notice or the name search, then the corner). A pane of `TALL` rows sets
 ///   the header and the feed apart with a blank row each.
 /// - The root's path in its project, and on to the cursor's folder once that folder's row has
-///   scrolled away, on the row under the header, which a shorter pane has only while the root is not
-///   the project's top.
+///   scrolled away, then the switch between every file and the touched ones, on the row under the
+///   header, which a shorter pane has only while either shows.
+/// - The keys worth showing, on the row above the footer.
 /// - A file's peek under its row.
-/// - A page, over everything but the footer, or in a frame beside or below the tree in a pane of
-///   100 columns, a loaded picture drawn into its body.
-/// - During a look, all of the above but the page in the tree's own column, and the page over the
-///   rest of the frame, with the agent's status under it.
+/// - A page, over everything but those keys and the footer, or in a frame beside or below the tree
+///   in a pane of 100 columns, a loaded picture drawn into its body.
+/// - During a look, all of the above but the page in the tree's own column, and the page or Neovim
+///   over the rest of the frame, with the agent's status and more keys under it.
 /// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
 ///   header and the footer, or the open menu beside its row.
 /// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
@@ -84,12 +90,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let look = app.lay_out_look(frame.area());
     let pane = look.map_or(frame.area(), |look| look.tree);
     let text = pane.inner(MARGIN);
-    let is_tall = pane.height >= TALL;
-    let [header, bar, place, body, footer] = Layout::vertical([
+    let [header, bar, place, body, keys, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(toggles::bar_rows(app, pane.height)),
-        Constraint::Length(u16::from(is_tall) + u16::from(app.root() != app.project())),
+        Constraint::Length(place_rows(app, pane.height)),
         Constraint::Fill(1),
+        Constraint::Length(keys::rows(app, pane.height)),
         Constraint::Length(1),
     ])
     .areas(text);
@@ -104,7 +110,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.clear_rounded();
     let tree_rows = if app.is_page_covering() {
         let over = Rect {
-            height: text.height - footer.height - feed.height,
+            height: text.height - footer.height - keys.height - feed.height,
             ..text
         };
         // The tree keeps the viewport it had, so going back finds it where it was.
@@ -130,10 +136,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         };
         app.set_viewport(usize::from(rows.height));
         app.set_areas(rows, beside);
-        header::draw_place(frame, app, place);
         if let Some(beside) = beside {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
+        // After the page, which settles whether Neovim has the keys and so what the switch names.
+        header::draw_place(frame, app, place);
         draw_tree(frame, app, rows, now);
         rows
     };
@@ -142,6 +149,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         look::draw_beside(frame, app, look);
     }
 
+    let hints = app.key_hints();
+    keys::draw(frame, app, keys, &hints);
     footer::draw(frame, app, footer, now);
     let under_header = bar.union(place).union(body);
     let has_no_bar = app.is_page_covering() || app.is_list_shown();
@@ -183,6 +192,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         ColourOutput::Colours => override_slots(frame.buffer_mut(), app.slot_overrides()),
         ColourOutput::None => drop_colours(frame.buffer_mut()),
     }
+}
+
+/// The rows under the header: one for the root's path and the switch, while either shows, and in a
+/// tall pane a blank one. A pane too short to spare the switch a row has it only while it is on.
+fn place_rows(app: &App, height: u16) -> u16 {
+    let has_path = app.root() != app.project();
+    let has_switch = app.is_touched_only() || height >= MEDIUM && switch::is_shown(app);
+
+    u16::from(has_path || has_switch) + u16::from(height >= TALL)
 }
 
 /// Takes every colour out of the frame. Under `NO_COLOR` crossterm writes a change of colour as an
@@ -310,14 +328,12 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     }
 
     peek::draw(frame, app, area, now);
+    peek::draw_keys(frame, app, area);
 
     if let Some(cells) = app.pressed_icon() {
         ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
     }
     ground::draw_ends(frame, app, area);
-    if let Some(card) = peek::card(app, area) {
-        ground::round_card(app, card);
-    }
 }
 
 /// Takes the text of the tree in `area` back to where it is `age` after the tree began to come up on
@@ -475,6 +491,7 @@ pub(crate) mod tests {
 
     use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
     use agent_filetree::keymap::KeySequence;
+    use agent_filetree::nvim;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::rex;
@@ -487,6 +504,7 @@ pub(crate) mod tests {
     };
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
+    use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
     use std::sync::atomic::Ordering;
@@ -716,7 +734,13 @@ pub(crate) mod tests {
 
     /// The fixture app following `ses_a`, whose feed holds one edit, after `keys`.
     pub(super) fn app_with_an_edit(keys: &str) -> App {
-        let mut app = app(test_fs::fixture());
+        let mut app = with_an_edit(app(test_fs::fixture()));
+        press(&mut app, keys);
+        app
+    }
+
+    /// `app`, once the agent has edited README.md.
+    pub(super) fn with_an_edit(mut app: App) -> App {
         let fs = test_fs::fixture_fs();
         let edit = Activity {
             tool: "edit".into(),
@@ -735,7 +759,6 @@ pub(crate) mod tests {
         for followed in [Followed::Target(target), Followed::Activity(vec![edit])] {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
         }
-        press(&mut app, keys);
         app
     }
 
@@ -785,6 +808,39 @@ pub(crate) mod tests {
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
     }
 
+    /// The pane of a look that [`type_in_nvim`] opens.
+    pub(super) const LOOK: (u16, u16) = (113, 20);
+
+    /// Opens a look on README.md, which the agent edited, and gives its Neovim the keys.
+    pub(super) fn type_in_nvim(app: &mut App) {
+        let fs = test_fs::fixture_fs();
+        press(app, "G");
+        render_pane(app, 34, LOOK.1);
+        press(app, "<Space>");
+        locate(app);
+        flow_for_input(app, &Event::Resize(LOOK.0, LOOK.1), &fs);
+        render_pane(app, LOOK.0, LOOK.1);
+        land_diff(app, 1);
+        render_pane(app, LOOK.0, LOOK.1);
+
+        let shows = nvim::News::Shows {
+            path: Path::new(test_fs::ROOT).join("README.md"),
+            by_user: false,
+        };
+        let screen = nvim::News::Screen(Box::new(nvim::Screen {
+            cells: Buffer::empty(Rect::new(0, 0, 77, 17)),
+            cursor: None,
+            shape: nvim::CursorShape::Block,
+        }));
+        for news in [shows, screen] {
+            flow_for_event(app, AppEvent::Nvim(news), &fs);
+        }
+        render_pane(app, LOOK.0, LOOK.1);
+        press(app, "<Tab>");
+        render_pane(app, LOOK.0, LOOK.1);
+        assert!(app.is_nvim_keyed());
+    }
+
     #[test]
     fn the_pages_cursor_row_is_on_the_band_and_keeps_its_lines_tint() {
         let shades = van_helsing_shades();
@@ -798,14 +854,14 @@ pub(crate) mod tests {
 
         // A column of the page, beside the tree: its three added lines, under the border.
         let buffer = terminal.backend().buffer();
-        let drawn = [2, 3, 4].map(|y| buffer[(60, y)].bg);
+        let drawn = [3, 4, 5].map(|y| buffer[(60, y)].bg);
         let added = [Ground::Plain, Ground::Band, Ground::Plain].map(|step| {
             let style = shades.over(Ground::Added, step, Color::Reset);
             style.unwrap().bg.unwrap()
         });
         assert_eq!(drawn, added);
         assert_eq!(
-            [2, 3, 4].map(|y| buffer[(41, y)].bg),
+            [3, 4, 5].map(|y| buffer[(41, y)].bg),
             added,
             "past the border"
         );
@@ -1401,10 +1457,10 @@ pub(crate) mod tests {
         };
         let mut app = app_with_an_edit("A");
         app.set_shades(&van_helsing_shades());
-        assert_eq!(grounds(&mut app, band), [2]);
+        assert_eq!(grounds(&mut app, band), [3]);
 
         press(&mut app, "<C-w>j");
-        assert_eq!(grounds(&mut app, hover), [2], "the tree's");
+        assert_eq!(grounds(&mut app, hover), [3], "the tree's");
         assert_eq!(grounds(&mut app, band), [16], "the activity's");
 
         mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), 20, 4);
@@ -1658,7 +1714,7 @@ pub(crate) mod tests {
             let terminal = render_pane(&mut app, 34, 16);
             let y = (0..16).find(|&y| row_text(&terminal, y).contains(&name[..9]));
             let y = y.expect("the file's row");
-            press(&mut app, &format!("{}j{keys}", y - 1));
+            press(&mut app, &format!("{}j{keys}", y - 2));
 
             for ms in (0..2_000).step_by(33) {
                 let terminal = render_pane_after(&mut app, (34, 16), Duration::from_millis(ms));
@@ -1686,7 +1742,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_row_and_its_peek_are_one_card() {
+    fn a_peek_leaves_its_rows_ground_round_on_its_own() {
         let mut app = drawn("7jl");
         let job = app.take_preview_request().expect("a request");
         let done = PreviewDone {
@@ -1701,15 +1757,7 @@ pub(crate) mod tests {
 
         render_pane(&mut app, 34, 16);
 
-        assert_eq!(shapes(&app), [round(8, 10)]);
-
-        // Off the file's row, only the peek below it is lit.
-        press(&mut app, "gg");
-        render_pane(&mut app, 34, 16);
-
-        let hover = app.shades().colour(Ground::Plain, Ground::Hover);
-        let card = shapes(&app).iter().position(|shape| *shape == round(8, 10));
-        assert_eq!(room(&app)[card.expect("the card")], [None, hover]);
+        assert_eq!(shapes(&app), [round(8, 8)]);
     }
 
     #[test]

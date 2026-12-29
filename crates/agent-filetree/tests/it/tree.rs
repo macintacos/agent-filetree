@@ -1405,3 +1405,83 @@ fn a_folder_shows_whole_once_nothing_is_left_out() {
     assert!(tree.shows_whole(docs));
     assert!(!tree.shows_whole(id(&tree, "crates/core/src")));
 }
+
+fn show_only(tree: &mut Tree, paths: &[&str]) {
+    tree.show_only(paths.iter().map(Path::new), &RealFs)
+        .unwrap();
+}
+
+#[test]
+fn a_cut_tree_shows_its_files_alone_and_counts_no_rest() {
+    let (_dir, mut tree) = crates_tree();
+
+    show_only(&mut tree, &["crates/app/src/ui/rail.rs", "README.md"]);
+
+    assert_eq!(
+        outline(&tree),
+        ["crates/app/src/ui", "  rail.rs", "README.md"]
+    );
+    assert!(tree.is_cut());
+}
+
+#[test]
+fn an_uncut_tree_has_the_folds_it_had_before() {
+    let (_dir, mut tree) = crates_tree();
+    sift(&mut tree, "crates/app/src/ui/rail.rs");
+    let before = outline(&tree);
+
+    show_only(&mut tree, &["README.md", "crates/app/src/ui/feed.rs"]);
+    let crates = id(&tree, "crates");
+    tree.collapse(crates);
+    assert_eq!(outline(&tree), ["crates", "README.md"]);
+    tree.show_all(&RealFs);
+
+    assert_eq!(outline(&tree), before);
+    assert!(!tree.is_cut());
+}
+
+#[test]
+fn a_file_added_to_a_cut_opens_its_folders_and_leaves_the_users_folds() {
+    let (_dir, mut tree) = crates_tree();
+    show_only(&mut tree, &["crates/app/src/ui/rail.rs"]);
+    let crates = id(&tree, "crates");
+    tree.collapse(crates);
+
+    show_only(&mut tree, &["crates/app/src/ui/rail.rs", "README.md"]);
+    assert_eq!(outline(&tree), ["crates", "README.md"]);
+
+    show_only(
+        &mut tree,
+        &["crates/app/src/ui/rail.rs", "crates/app/src/ui/feed.rs"],
+    );
+    assert_eq!(
+        outline(&tree),
+        ["crates/app/src/ui", "  feed.rs", "  rail.rs"]
+    );
+}
+
+#[test]
+fn a_cut_tree_shows_a_deleted_file_where_it_was() {
+    let (dir, mut tree) = crates_tree();
+    let rail = Path::new("crates/app/src/ui/rail.rs");
+    fs::remove_file(dir.path().join(rail)).unwrap();
+
+    show_only(&mut tree, &["crates/app/src/ui/rail.rs"]);
+    let rows = tree.rows_with_ghosts([rail]);
+
+    let names = rows.iter().map(|row| tree.row_name(row).into_owned());
+    assert_eq!(names.collect::<Vec<_>>(), ["crates/app/src/ui", "rail.rs"]);
+}
+
+#[test]
+fn a_cut_leaves_out_every_path_it_was_not_given() {
+    let (_dir, mut tree) = crates_tree();
+    let readme = Path::new("README.md");
+    assert!(!tree.cuts(readme));
+
+    show_only(&mut tree, &["crates/app/src/ui/rail.rs"]);
+
+    assert!(tree.cuts(readme));
+    assert!(!tree.cuts(Path::new("crates/app")));
+    assert!(!tree.cuts(Path::new("crates/app/src/ui/rail.rs")));
+}

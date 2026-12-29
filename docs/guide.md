@@ -7,7 +7,7 @@ people do with it most. Open the tree and try each step as you read.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/live-dark.gif">
-    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. Folders open to the files the agent works on, which light up as it finds, reads, creates and edits them. The bottom right corner shows an icon for each of its last calls and a failed test run, and at the end it says 3 files changed.">
+    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. Folders open to the files the agent works on, which light up as it finds, reads, creates and edits them. The bottom right corner shows an icon for each of its last calls and a failed test run, and at the end it says 3 files changed. The row above it names the most useful keys.">
   </picture>
   <br>
   <em>One turn, seen from the tree: a search, a read, two edits, a new file, a test run that fails, another edit, and a run that passes.</em>
@@ -45,7 +45,8 @@ This setup works well:
   34 columns are enough, which is about 100 columns shared between the two. To give it a
   different share, set the plugin's [`ratio`](config.md#plugin-options).
 - **A Nerd Font**, so the icons draw. If you see boxes instead, set `glyphs` as below.
-- **Your own editor**, for when you open a file from the tree. The default is `nvim`.
+- **Your own editor**, for when you open a file from the tree. The default is `nvim`,
+  which also [shows files beside the tree](#in-your-own-neovim).
 - **Three optional tools**, which the tree uses when it finds them:
   - [ripgrep](https://github.com/BurntSushi/ripgrep) searches file contents.
   - [zoxide](https://github.com/ajeetdsouza/zoxide) ranks the folders you can jump to.
@@ -76,7 +77,7 @@ seconds after the call. Until the glow has gone, the icon shows
 shows what the agent did. When a call has changed a file,
 [its row moves once](behaviour.md#how-a-changed-files-row-moves) to show how.
 
-Four other places are worth a look:
+Five other places are worth a look:
 
 - **The highlighted row** is the cursor. Only you move it. Folders open around it as the
   agent works.
@@ -85,6 +86,9 @@ Four other places are worth a look:
   running, what went wrong, or how many files its last turn changed.
 - **The top row** names the project, its branch and how many files git reports changed, as
   in `±5`.
+- **The row under it**, once the agent has touched a file, says whether the tree shows all
+  files or only the touched ones, as in `all  touched 5  T`. Click the other one to
+  switch.
 
 [Signs and colours](reference.md#signs-and-colours) lists the rest.
 
@@ -95,7 +99,12 @@ These keys are enough to start with:
   goes back a step.
 - <kbd>w</kbd> goes to the next file the agent changed.
 - <kbd>f</kbd> goes to the file the agent is on.
+- <kbd>T</kbd> shows only the files the agent touched, and again shows them all.
 - <kbd>?</kbd> lists every key. Press one there to run it, or <kbd>/</kbd> to filter.
+
+You don't have to remember them. The row above the bottom one names the most useful keys
+for where you are, such as `l peek  ↵ page  space fullscreen` on a file, and it changes as
+you move. You can click them too.
 
 When a key here has two characters, such as <kbd>]c</kbd>, press one after the other. A
 capital letter, such as <kbd>A</kbd>, is Shift and that letter.
@@ -133,7 +142,7 @@ Press it again to close it.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/peek-dark.png">
-    <img src="images/peek-light.png" width="300" alt="A peek open under middleware.rs. It shows when the agent edited the file, six lines of code with an added one on a green background, and line 8, 1 of 2 changes.">
+    <img src="images/peek-light.png" width="300" alt="A peek open under middleware.rs. It shows when the agent edited the file, three lines of code with an added one on a green background, and line 8, 1 of 2 changes. Its last row names the keys for the page, the full window and closing it.">
   </picture>
   <br>
   <em>A peek: the first change in a file, without leaving the tree.</em>
@@ -149,17 +158,38 @@ Press it again to close it.
    back.
 4. Press <kbd>l</kbd> again for the file's page, which fills the tree's pane. <kbd>d</kbd>
    switches between the diff and the whole file, on the same line.
-5. Press <kbd>Space</kbd> to give the file the whole Rex window, with the tree still
-   beside it. Press it again to put everything back.
+5. Press <kbd>Space</kbd> for `fullscreen`: the file takes the whole Rex window, with the
+   tree still beside it. The row under the file names the key that puts everything back:
+   <kbd>Ctrl-w z</kbd> in Neovim, and <kbd>Space</kbd> anywhere else.
 
-<kbd>h</kbd> goes back a step from any of these.
+<kbd>h</kbd> goes back a step from a peek or a page. A peek's last row names these keys,
+and so does the row above the bottom one while a page is open.
+
+### In your own Neovim
+
+If your editor is Neovim, fullscreen shows the file in it, with your own setup. It opens
+at the first change, or at the line you were on when you come from the file's page. The
+tree beside it still follows the agent.
+
+1. Press <kbd>Space</kbd> on a file in the tree. Move the cursor in the tree, and Neovim
+   goes to each file you pass.
+2. Press <kbd>Enter</kbd> to go into Neovim. From here, keys do what they do in Neovim.
+   The row under the file names the most useful of
+   [the few that don't](behaviour.md#neovim-in-the-look).
+3. Press <kbd>]c</kbd> for the next change and <kbd>]f</kbd> for the next file the agent
+   changed. The tree's cursor moves along.
+4. Press <kbd>Ctrl-w w</kbd> to go back to the tree, or <kbd>Ctrl-w z</kbd> to put
+   everything back. Edits you haven't saved are still there the next time.
+
+[Neovim in fullscreen](behaviour.md#neovim-in-the-look) has the rest, such as what happens
+when you quit with unsaved edits.
 
 ## Find out what went wrong
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/activity-dark.png">
-    <img src="images/activity-light.png" width="300" alt="The activity open below the tree, listing a read, three edits and a commit. The cursor is on the last line, which reads cargo test, then exit 101 in red.">
+    <img src="images/activity-light.png" width="300" alt="The activity open below the tree, listing a new file, two edits and a commit. The cursor is on the last line, which reads cargo test, then exit 101 in red. A row under it names three keys.">
   </picture>
   <br>
   <em>The activity after a failed command.</em>
@@ -211,6 +241,7 @@ It works the other way round too:
 
 - <kbd>e</kbd> opens the file in your editor, in a pane that floats over the window. From
   a peek or a page it opens at the line you were looking at. Quit the editor to come back.
+- In Neovim, you can also edit it [beside the tree](#in-your-own-neovim).
 - <kbd>t</kbd> opens a shell below the tree, in the file's folder.
 - <kbd>y</kbd> copies the file's path.
 

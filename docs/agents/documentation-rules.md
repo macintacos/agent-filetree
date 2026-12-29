@@ -259,18 +259,23 @@ it matches. It gates:
   `crates/agent-filetree/src/claude/hook/tool.rs`,
   `crates/agent-filetree/src/opencode/adapter.rs`. Described in `docs/behaviour.md`,
   `docs/config.md`
-- the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
-  `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
-  `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,
-  `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`.
-  Described in `docs/reference.md`, `docs/behaviour.md`
-- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`. Described in
+- the header with its switch, the keys named on screen, the footer and its corner:
+  `crates/agent-filetree/src/ui.rs`, `crates/agent-filetree/src/ui/command.rs`,
+  `crates/agent-filetree/src/ui/corner.rs`, `crates/agent-filetree/src/ui/footer.rs`,
+  `crates/agent-filetree/src/ui/header.rs`, `crates/agent-filetree/src/ui/keys.rs`,
+  `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`,
+  `crates/agent-filetree/src/ui/switch.rs`. Described in `docs/reference.md`,
+  `docs/behaviour.md`
+- the look's line, under its preview, and the Neovim it shows a file in:
+  `crates/agent-filetree/src/ui/look.rs`, `crates/agent-filetree/src/ui/nvim.rs`,
+  `crates/agent-filetree/src/nvim.rs`, `crates/agent-filetree/src/nvim/*`. Described in
   `docs/behaviour.md`
 - a file's peek and page, and its diff, which pager draws it, its timeout, what of its
   output shows, the order of a folder's files, and the notices drawn for it:
   `crates/agent-filetree/src/git_diff.rs`, `crates/agent-filetree/src/preview/pager.rs`,
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
+  `crates/agent-filetree/src/preview/highlight.rs`,
   `crates/agent-filetree/src/preview/patch.rs`, `crates/agent-filetree/src/ui/code.rs`,
   `crates/agent-filetree/src/ui/expander.rs`, `crates/agent-filetree/src/ui/page.rs`,
   `crates/agent-filetree/src/ui/peek.rs`, `crates/agent-filetree/src/ui/trail.rs`.

@@ -1,9 +1,9 @@
-//! A file's peek: a block under its row, on the pointer's ground.
+//! A file's peek: a block under its row, along a rail that ends with it.
 
 use std::time::SystemTime;
 
 use agent_filetree::preview::{Content, LineKind, PatchLine};
-use agent_filetree::theme::{Glyphs, Ground, Ink};
+use agent_filetree::theme::{self, Glyphs, Ground, Ink};
 use agent_filetree_core::FeedLine;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -13,12 +13,14 @@ use ratatui::text::{Line, Span};
 
 use super::expander::Glyph;
 use super::trail::{reason, trail};
-use super::{code, cut_end, expander, page, saturate};
+use super::{code, cut_end, expander, keys, page, saturate};
 use crate::app::{App, Indent, LineAt, PeekRow, Place, Target};
 
-/// The blank cell before everything but code.
-const MARGIN: u16 = 1;
-/// The column code starts at: a blank, the sign and a blank.
+/// The rail's cell and the blank after it, before everything but code.
+const MARGIN: u16 = 2;
+/// The column a changed line's sign and tint start at, past the rail.
+const SIGN_X: u16 = 1;
+/// The column code starts at: the rail, the sign and a blank.
 const CODE_X: u16 = 3;
 
 /// Draws the rows of the open peek that show in `tree`, the tree's area.
@@ -49,32 +51,45 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
         if let Some(LineAt::Block(index)) = lines.at(line)
             && let Some(&(row, indent)) = rows.get(index)
         {
-            view.draw_row(row, indent, area, frame.buffer_mut());
-            if index + 1 < rows.len() {
-                continue;
-            }
-            if app.is_hovered(Target::Peek) {
+            let is_last = index + 1 == rows.len();
+            let row = BlockRow {
+                row,
+                indent,
+                is_last,
+            };
+            view.draw_row(row, area, frame.buffer_mut());
+            let is_above_keys = index + 1 + usize::from(peek.has_keys) == rows.len();
+            if is_above_keys && app.is_hovered(Target::Peek) {
                 frame.buffer_mut().set_style(area, Modifier::BOLD);
             }
-            if let Some(control) = expander::target(app, area) {
+            if is_last
+                && !peek.has_keys
+                && let Some(control) = expander::target(app, area)
+            {
                 expander::light(frame.buffer_mut(), app, control, Glyph::Last);
             }
         }
     }
 }
 
-/// The cells of `tree`, the tree's area, that the open peek and its row show in.
-pub(super) fn card(app: &App, tree: Rect) -> Option<Rect> {
-    let (row, lines) = (app.peek_row()?, app.tree_lines());
-    let [top, bottom] = [row, row + 1]
-        .map(|row| saturate(lines.line_of(row).saturating_sub(app.drawn_offset())))
-        .map(|line| tree.y.saturating_add(line).min(tree.bottom()));
+/// Draws the keys for the open peek's file on its last row, when that shows in `tree`, the tree's
+/// area, and places a target on each.
+pub(super) fn draw_keys(frame: &mut Frame, app: &mut App, tree: Rect) {
+    let Some(row) = app
+        .peek_row()
+        .filter(|_| app.peek().is_some_and(|peek| peek.has_keys))
+    else {
+        return;
+    };
+    let line = app.tree_lines().line_of(row + 1) - 1;
+    let area = line
+        .checked_sub(app.drawn_offset())
+        .and_then(|line| tree.rows().nth(line));
 
-    Some(Rect {
-        y: top,
-        height: bottom - top,
-        ..tree
-    })
+    if let Some(area) = area {
+        let hints = app.peek_hints();
+        keys::draw(frame, app, past(area, MARGIN), &hints);
+    }
 }
 
 struct PeekView<'a> {
@@ -84,18 +99,27 @@ struct PeekView<'a> {
     now: SystemTime,
 }
 
+/// A row of the peek's block, as it is to draw.
+#[derive(Debug, Clone, Copy)]
+struct BlockRow {
+    row: PeekRow,
+    /// Of a line of code.
+    indent: Indent,
+    is_last: bool,
+}
+
 impl PeekView<'_> {
-    fn draw_row(&self, row: PeekRow, indent: Indent, area: Rect, buf: &mut Buffer) {
+    fn draw_row(&self, row: BlockRow, area: Rect, buf: &mut Buffer) {
+        let BlockRow {
+            row,
+            indent,
+            is_last,
+        } = row;
         let shades = self.app.shades();
         let glyphs = self.app.glyphs();
         let quiet = Style::new().fg(shades.ink(Ink::Quiet));
-        let mut text = Rect {
-            x: area.x + MARGIN.min(area.width),
-            width: area.width.saturating_sub(MARGIN),
-            ..area
-        };
-        // Either is the last row.
-        if matches!(row, PeekRow::Place(_) | PeekRow::Notice) {
+        let mut text = past(area, MARGIN);
+        if is_last && row != PeekRow::Keys {
             text = expander::draw(buf, self.app, text);
         }
         let room = usize::from(text.width);
@@ -119,10 +143,22 @@ impl PeekView<'_> {
                     buf.set_line(text.x, text.y, &notice, text.width);
                 }
             }
-            PeekRow::Place(place) => draw_place(place, glyphs, quiet, text, buf),
+            PeekRow::Place(place) => {
+                // The keys on the row below say what the glyph would.
+                let enter = if is_last { glyphs.enter } else { "" };
+                self.draw_place(place, enter, text, buf);
+            }
+            PeekRow::Keys => {}
         }
 
-        code::lay_kind(buf, area, &shades, kind, Ground::Hover);
+        code::lay_kind(buf, past(area, SIGN_X), &shades, kind, Ground::Plain);
+        let rail = if is_last {
+            glyphs.rail_end
+        } else {
+            glyphs.rail_through
+        };
+        let accent = Style::new().fg(theme::ACCENT);
+        buf.set_stringn(area.x, area.y, rail, usize::from(area.width), accent);
     }
 
     /// Draws the content's line at `index`, cut at the right edge, and says what kind it is.
@@ -138,12 +174,7 @@ impl PeekView<'_> {
             },
             _ => return LineKind::Context,
         };
-        let sign = Rect {
-            x: area.x + MARGIN.min(area.width),
-            width: area.width.saturating_sub(MARGIN),
-            ..area
-        };
-        code::draw_sign(buf, sign, kind);
+        code::draw_sign(buf, past(area, SIGN_X), kind);
 
         let len: usize = line.spans.iter().map(|span| span.content.len()).sum();
         let shown = code::slice(line, &(indent.in_file..len));
@@ -167,28 +198,41 @@ impl PeekView<'_> {
 
         kind
     }
-}
 
-/// Draws where the peek is in its file, and the enter key's glyph at the right.
-fn draw_place(place: Place, glyphs: &Glyphs, quiet: Style, area: Rect, buf: &mut Buffer) {
-    let enter = Span::styled(glyphs.enter, quiet);
-    let enter_width = saturate(enter.width());
-    let room = usize::from(area.width.saturating_sub(enter_width + 1));
+    /// Draws where the peek is in its file, and `enter`, the enter key's glyph, at the right.
+    fn draw_place(&self, place: Place, enter: &'static str, area: Rect, buf: &mut Buffer) {
+        let glyphs = self.app.glyphs();
+        let quiet = Style::new().fg(self.app.shades().ink(Ink::Quiet));
+        let enter = Span::styled(enter, quiet);
+        let enter_width = saturate(enter.width());
+        let room = usize::from(area.width.saturating_sub(enter_width + 1));
 
-    let words = place_forms(place, glyphs);
-    let text = words
-        .iter()
-        .find(|words| Span::raw(words.as_str()).width() <= room)
-        .cloned()
-        .unwrap_or_else(|| cut_end(&words[words.len() - 1], room, glyphs.ellipsis));
-    buf.set_span(area.x, area.y, &Span::styled(text, quiet), area.width);
-    if area.width >= enter_width {
-        let x = area.right() - enter_width;
-        buf.set_span(x, area.y, &enter, enter_width);
+        let words = place_forms(place, glyphs);
+        let text = words
+            .iter()
+            .find(|words| Span::raw(words.as_str()).width() <= room)
+            .cloned()
+            .unwrap_or_else(|| cut_end(&words[words.len() - 1], room, glyphs.ellipsis));
+        buf.set_span(area.x, area.y, &Span::styled(text, quiet), area.width);
+        if area.width >= enter_width {
+            let x = area.right() - enter_width;
+            buf.set_span(x, area.y, &enter, enter_width);
+        }
     }
 }
 
-/// What the last row says, longest first.
+/// `area` from `columns` in.
+fn past(area: Rect, columns: u16) -> Rect {
+    let columns = columns.min(area.width);
+
+    Rect {
+        x: area.x + columns,
+        width: area.width - columns,
+        ..area
+    }
+}
+
+/// What the row under the body says, longest first.
 fn place_forms(place: Place, glyphs: &Glyphs) -> Vec<String> {
     let lines = |count| if count == 1 { "line" } else { "lines" };
     match place {
@@ -225,8 +269,8 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs::{self, patch_line as line};
     use crate::ui::tests::{
-        app_with_an_edit, click_at, locate, move_to, press, render_pane, render_sized, row_text,
-        typed, van_helsing_shades,
+        app_with_an_edit, app_with_config, click_at, locate, move_to, press, render_pane,
+        render_sized, row_text, typed, van_helsing_shades, with_an_edit,
     };
 
     /// Two changes, the first inside a function.
@@ -256,7 +300,17 @@ mod tests {
 
     /// An app with the peek of README.md, which the agent edited, open over `content`.
     fn peeking(content: Content) -> App {
-        let mut app = app_with_an_edit("Gl");
+        open_peek(app_with_an_edit(""), content)
+    }
+
+    /// [`peeking`], in a pane that shows no keys.
+    fn peeking_without_keys(content: Content) -> App {
+        let app = app_with_config(test_fs::fixture(), "[footer]\nkey_hint = false\n");
+        open_peek(with_an_edit(app), content)
+    }
+
+    fn open_peek(mut app: App, content: Content) -> App {
+        press(&mut app, "Gl");
         let job = app.take_preview_request().expect("a request");
         let done = PreviewDone {
             path: job.path,
@@ -311,8 +365,9 @@ mod tests {
                     (0..30)
                         .find_map(|y| {
                             let row = row_text(&terminal, y);
-                            row.find(start)
-                                .filter(|&at| row[..at].trim_matches([' ', '-', '+']).is_empty())
+                            row.find(start).filter(|&at| {
+                                row[..at].trim_matches([' ', '-', '+', '|']).is_empty()
+                            })
                         })
                         .unwrap_or_else(|| panic!("no {start}:\n{}", terminal.backend()))
                 })
@@ -327,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn a_peek_lies_on_the_hover_ground_and_its_changes_on_theirs() {
+    fn a_peek_lies_on_the_terminals_own_ground_and_its_changes_on_theirs() {
         let mut app = peeking(edited());
         let shades = van_helsing_shades();
         app.set_shades(&shades);
@@ -335,32 +390,30 @@ mod tests {
 
         let terminal = render_sized(&mut app, 34, 30);
 
-        let ground = |ground| {
-            let style = shades.over(Ground::Hover, ground, Color::Reset);
-            style.unwrap().bg.unwrap()
-        };
+        let changed = |ground| shades.on(ground, Color::Reset).unwrap().bg.unwrap();
         let grounds: Vec<Color> = peek_rows(&mut app, &terminal)
             .iter()
             .map(|&(y, _)| terminal.backend().buffer()[(33, y)].bg)
             .collect();
         let expected = [
-            Ground::Hover,
-            Ground::Hover,
-            Ground::Removed,
-            Ground::Added,
-            Ground::Hover,
-            Ground::Hover,
+            Color::Reset,
+            Color::Reset,
+            changed(Ground::Removed),
+            changed(Ground::Added),
+            Color::Reset,
+            Color::Reset,
+            Color::Reset,
         ];
-        assert_eq!(grounds, expected.map(ground));
+        assert_eq!(grounds, expected);
     }
 
     #[test]
     fn the_last_row_says_more_as_it_gets_wider() {
         for (width, expected) in [
-            (34, " line 42 - 1 of 2 changes"),
-            (28, " line 42 - 1 of 2  "),
+            (34, "` line 42 - 1 of 2 changes"),
+            (28, "` line 42 - 1 of 2  "),
         ] {
-            let mut app = peeking(edited());
+            let mut app = peeking_without_keys(edited());
 
             let terminal = render_sized(&mut app, width, 30);
 
@@ -378,15 +431,15 @@ mod tests {
 
     #[test]
     fn the_last_row_ends_in_the_control_where_the_window_has_room() {
-        let mut app = peeking(edited());
+        let mut app = peeking_without_keys(edited());
         let (_, without) = last_row(&mut app, 34);
         assert!(without.ends_with(" enter"), "{without}");
 
         locate(&mut app);
 
         for (width, expected) in [
-            (34, " line 42 - 1 of 2        enter  <>"),
-            (28, " line 42 - 1 of 2  enter  <>"),
+            (34, "` line 42 - 1 of 2       enter  <>"),
+            (28, "` line 42 - 1 of 2 enter  <>"),
         ] {
             assert_eq!(last_row(&mut app, width).1, expected);
         }
@@ -399,7 +452,7 @@ mod tests {
             (33, vec![Request::Locate]),
             (29, vec![]),
         ] {
-            let mut app = peeking(edited());
+            let mut app = peeking_without_keys(edited());
             app.set_shades(&van_helsing_shades());
             render_sized(&mut app, 34, 30);
             locate(&mut app);
@@ -420,12 +473,12 @@ mod tests {
 
     #[test]
     fn the_control_opens_the_window_on_the_change_the_peek_is_at() {
-        let mut app = peeking(edited());
+        let mut app = peeking_without_keys(edited());
         render_sized(&mut app, 34, 30);
         locate(&mut app);
         press(&mut app, "]c");
         let (y, last) = last_row(&mut app, 34);
-        assert!(last.starts_with(" line 90 - 2 of 2"), "{last}");
+        assert!(last.starts_with("` line 90 - 2 of 2"), "{last}");
 
         click_at(&mut app, (32, y), 0);
         locate(&mut app);
@@ -438,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn the_last_row_is_bold_while_the_pointer_is_on_the_peek() {
+    fn the_row_under_the_code_is_bold_while_the_pointer_is_on_the_peek() {
         let mut app = peeking(edited());
         let terminal = render_sized(&mut app, 34, 30);
         let rows = peek_rows(&mut app, &terminal);
@@ -447,11 +500,26 @@ mod tests {
         let terminal = render_sized(&mut app, 34, 30);
 
         let is_bold = |y| {
-            let cell = &terminal.backend().buffer()[(1, y)];
+            let cell = &terminal.backend().buffer()[(2, y)];
             cell.modifier.contains(Modifier::BOLD)
         };
         let bold: Vec<bool> = rows.iter().map(|&(y, _)| is_bold(y)).collect();
-        assert_eq!(bold, [false, false, false, false, false, true]);
+        assert_eq!(bold, [false, false, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn a_click_on_a_key_under_the_peek_does_what_the_key_does() {
+        let mut app = peeking(edited());
+        let (y, keys) = last_row(&mut app, 34);
+        assert_eq!(keys.trim_end(), "` enter page  h close");
+
+        click_at(&mut app, (14, y), 0);
+        assert!(app.peek().is_none());
+
+        let mut app = peeking(edited());
+        last_row(&mut app, 34);
+        click_at(&mut app, (3, y), 0);
+        assert!(app.is_page_covering());
     }
 
     #[test]
@@ -463,7 +531,7 @@ mod tests {
         let rows = peek_rows(&mut app, &terminal);
         assert!(
             rows.iter()
-                .any(|(_, row)| row.starts_with(" binary - 2.1 MB")),
+                .any(|(_, row)| row.starts_with("| binary - 2.1 MB")),
             "{rows:?}"
         );
     }

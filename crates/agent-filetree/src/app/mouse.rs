@@ -17,7 +17,7 @@ use super::menu::Opener;
 use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
-use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
+use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, nvim, prompt};
 use crate::ui::{ICON_WIDTH, MARGIN, expander_target, indent, row_end};
 
 /// Something on screen that the pointer can rest on and a click can press.
@@ -239,7 +239,8 @@ const AIM_FOR: Duration = Duration::from_secs(10);
 /// list, or else the region under the pointer. A right press opens the menu for its row. A click, a
 /// drag or the menu on the tree, and a click on the feed, close the search prompt and keep its
 /// query. Anything else, and everything on the header, the tree and the feed while a palette is
-/// open, is ignored. A press or a wheel turn also clears the notice.
+/// open, is ignored. A press or a wheel turn also clears the notice. Neovim takes what the mouse does
+/// on its screen, but for a move with no button held.
 ///
 /// A finger's clicks and turns of the wheel go to `App::tap` and `App::swipe` instead, and a click
 /// beside a small control presses it, because a fingertip is wider than one. Any event
@@ -255,6 +256,11 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         is_before_focus_loss: false,
     });
     app.note_pointing(event.kind, reported, now);
+    if let Some(flow) = nvim::point(app, event, reported) {
+        app.note_selection();
+        return app.act_on_tap(fs).max(flow);
+    }
+
     let can_be_second_tap = matches!(
         event.kind,
         MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
@@ -340,7 +346,9 @@ impl App {
                 Some(LineAt::Row(index)) => index,
                 Some(LineAt::Block(row)) => {
                     self.place_target(area, Target::Peek);
-                    let is_last = self.peek().is_some_and(|peek| row + 1 == peek.height());
+                    let is_last = self
+                        .peek()
+                        .is_some_and(|peek| !peek.has_keys && row + 1 == peek.height());
                     if is_last && let Some(control) = expander_target(self, area) {
                         self.place_target(control, Target::Expander);
                     }

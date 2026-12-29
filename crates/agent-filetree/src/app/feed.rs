@@ -64,7 +64,7 @@ const ENTER_FEED: Action = Action {
     default_keys: &["<C-w>j"],
     description: "enter or leave the feed",
 };
-const INSPECT: Action = Action {
+pub(super) const INSPECT: Action = Action {
     name: "inspect",
     default_keys: &["<Space>"],
     description: "in the feed: the call's page",
@@ -656,7 +656,7 @@ impl App {
             return Flow::Continue;
         };
 
-        match self.tree.reveal(&path, fs) {
+        match self.reveal(&path, fs) {
             Ok(Some(_)) => {}
             Ok(None) => return self.note_hidden(&path),
             Err(error) => {
@@ -1473,10 +1473,10 @@ pub(super) mod tests {
         assert_eq!(app.feed_rows(10), 9);
     }
 
-    /// The frame's height: the open feed is its rows 19 to 28, the rule, 8 lines and a blank.
-    const FRAME_ROWS: u16 = 30;
-    const RULE: u16 = 19;
-    const FIRST_LINE: u16 = 20;
+    /// The frame's height: the open feed is its rows 20 to 29, the rule, 8 lines and a blank.
+    const FRAME_ROWS: u16 = 32;
+    const RULE: u16 = 20;
+    const FIRST_LINE: u16 = 21;
 
     fn drawn(app: &mut App) -> Buffer {
         let terminal = render_after(app, (34, FRAME_ROWS), Duration::ZERO);
@@ -1705,7 +1705,7 @@ pub(super) mod tests {
 
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), RULE, now);
         assert_eq!(feed_rows(&app), 10);
-        for (row, expected) in [(15, 14), (3, 26), (0, 26), (24, 5), (29, 1), (19, 10)] {
+        for (row, expected) in [(15, 15), (4, 26), (0, 26), (25, 5), (30, 1), (20, 10)] {
             mouse(&mut app, drag, row, now);
             assert_eq!(feed_rows(&app), expected, "dragged to row {row}");
         }
@@ -1731,7 +1731,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_drag_of_the_rule_past_its_end_shows_no_menu_button_on_the_row_there() {
-        const FIRST_ROW: u16 = 2;
+        const FIRST_ROW: u16 = 3;
         let mut app = app_with_open_feed(12);
         let now = test_fs::now();
         mouse(&mut app, MouseEventKind::Moved, FIRST_ROW, now);
@@ -1769,10 +1769,10 @@ pub(super) mod tests {
 
         // Past the lowest the rule goes, so the pointer is no longer on it.
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), RULE, now);
-        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 29, now);
-        assert_eq!(drawn(&mut app)[(0, 28)].fg, Color::Reset);
-        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 29, now);
-        assert_eq!(drawn(&mut app)[(0, 28)].fg, faint);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 30, now);
+        assert_eq!(drawn(&mut app)[(0, 29)].fg, Color::Reset);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 30, now);
+        assert_eq!(drawn(&mut app)[(0, 29)].fg, faint);
     }
 
     #[test]
@@ -1790,7 +1790,8 @@ pub(super) mod tests {
             }
 
             mouse(&mut app, MouseEventKind::ScrollUp, FIRST_LINE, now);
-            click(&mut app, FIRST_LINE, now);
+            // On an item of the sheet, which closes it.
+            click(&mut app, FIRST_LINE + 1, now);
             press(&mut app, keys, &test_fs::fixture_fs());
             mouse(&mut app, MouseEventKind::Down(MouseButton::Left), RULE, now);
             mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, now);

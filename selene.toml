@@ -1,0 +1,2 @@
+# selene (Lua linter) config. vim.yml declares Neovim's `vim` global.
+std = "lua51+vim"

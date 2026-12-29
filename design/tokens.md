@@ -23,12 +23,15 @@ With `NO_COLOR` set, the same step drops every colour instead.
 - **Greys:** `Ink`, from `Shades::ink`. `Quiet` is for facts, `Dim` for what recedes and
   `Faint` for shapes. Each keeps its contrast on every ground: 8:1, 4.5:1 and 3:1. Any
   other name takes `Color::Reset`, or its badge's colour when the agent changed the file
-  this turn. Never use slot 8, `Color::DarkGray`: on some themes it is a hue, or too faint
-  to read. When the terminal reports no colours, every ink falls back to it.
+  this turn. Never use slot 8, `Color::DarkGray`, for a grey: on some themes it is a hue,
+  or too faint to read. When the terminal reports no colours, every ink falls back to it.
 
 - **Type icons:** `Glyphs::file_icon` gives a file's icon with its colour, both from the
   glyph set's `file_types` table. `FOLDER`, `SYMLINK` and `INSTRUCTION` colour the other
   icons. None is red.
+
+- **Code:** `SLOTS` in `preview/highlight.rs` gives each part of code the slot that
+  terminal themes tune for it, slot 8 for comments included.
 
 - **Grounds:** `Ground` names what a row lies on. `STEPS_ON_DARK` and `STEPS_ON_LIGHT` say
   how far each lies from the background, because a step that reads as raised in dark is a
@@ -38,7 +41,7 @@ With `NO_COLOR` set, the same step drops every colour instead.
   | Ground | Under |
   | --- | --- |
   | `Band` | the cursor of the region with the keys, and a pressed row |
-  | `Hover` | the pointer, a mark, a peek, and the cursor of a region without the keys |
+  | `Hover` | the pointer, a mark, and the cursor of a region without the keys |
   | `Open` | a row whose menu is open |
   | `Menu` | the menu's items |
   | `Picked` | the item picked in the menu, and a row of the tree that a finger has just tapped |
@@ -55,7 +58,8 @@ With `NO_COLOR` set, the same step drops every colour instead.
 - **Matches:** `Shades::matched` for a name in the tree, and `LIST_MATCH` in a list.
 
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts below it. Each
-  names its role, such as `HELP_KEY`, `DIFF_FILE`, `ERROR` and `WARNING`.
+  names its role, such as `HELP_KEY` for a key named on screen, `OPTION_ON` for an option
+  that is on, `DIFF_FILE`, `ERROR` and `WARNING`.
 
 - **Badges:** `badge_color` gives each badge its colour. Committed and pushed share the
   default text colour, so their glyphs tell them apart.

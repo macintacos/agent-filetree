@@ -8,11 +8,13 @@ across projects. agent-filetree departs from those defaults on purpose in the pl
 below. Each entry names the default it replaces and why, so `/taste review` and a human
 reviewer read the departure as intended.
 
-- **Key hints: `?` in the footer, not on each control.** The default shows each control's
-  key on the control itself. A file tree's rows are its controls, so a key on each would
-  crowd every row. The footer shows `?` alone, unless `[footer] key_hint` is off, and `?`
-  opens the keys sheet. The pointer brings the others: the header's toggles and the corner
-  show their key while the pointer is on them, and a row's menu lists its keys.
+- **Key hints: in one row, not on each control.** The default shows each control's key on
+  the control itself. A file tree's rows are its controls, so a key on each would crowd
+  every row. The keys for the cursor's row stand in one row above the footer instead, and
+  a peek's on its last row, unless `[footer] key_hint` is off. A look's always stand under
+  its frame, because they name the way out. The pointer brings the others: the header's
+  toggles and the corner show their key while the pointer is on them, and a row's menu
+  lists its keys.
 - **Hidden controls: on a computer, the header's toggles show only under the pointer.**
   The default keeps a control in view. Five toggles would take 15 of 34 cells from the
   project and its branch. Each one also has a key, which the keys sheet lists. On a
@@ -45,7 +47,7 @@ reviewer read the departure as intended.
   because yellow turned olive without it.
 - **Meta strings: middle dots allowed.** The default refuses `A · B · C` meta strings as
   decorative chrome. The maintainer's own taste allows them, and the header's hint, the
-  footer, the corner, a peek's last row and the `started` row of a call's page use them.
+  footer, the corner, a peek's place row and the `started` row of a call's page use them.
 - **Themes: from the terminal, not the app.** The default is an app with a light and a
   dark theme. A TUI on ANSI slots gets both from the terminal's theme, so agent-filetree
   ships no theme of its own.
@@ -62,6 +64,15 @@ reviewer read the departure as intended.
   not a palette of agent-filetree's own. So are the pager's markers and layout: a pager
   set up to mark added and removed lines by colour alone is the user's own setup. The
   built-in diff the companion falls back to keeps its `+` and `-`.
+- **Neovim: its whole screen in the user's colours.** The default stays within the
+  terminal's ANSI slots, and has one view look like the next. The user's Neovim draws in
+  its colour scheme, with its own status line, icons and floating windows, 24-bit colours
+  included. That is the point of showing it, so the companion copies the screen as it is.
+  `[theme.palette]` reaches only what Neovim draws in the 16 ANSI colours. The frame, the
+  line under it and the tree stay the companion's.
+- **Comments in code: slot 8.** The companion's greys never use that slot, because in some
+  themes it is a hue. In code a hue is right: terminal themes name slot 8 for comments, so
+  they look as they do in an editor with the same theme. `Shades` still steps it to 4.5:1.
 - **Greys and grounds: the first colours not taken from an ANSI slot.** The default stays
   within the terminal's ANSI slots. No slot is a shade off the background on Alucard, the
   maintainer's light theme, where slot 0 is the background itself. Its slot 8, the usual
