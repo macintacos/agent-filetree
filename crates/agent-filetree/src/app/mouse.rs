@@ -95,7 +95,7 @@ pub(super) struct Mouse {
     page: Option<Rect>,
     /// Every control and row the last frame drew, a later one lying over those before it.
     targets: Vec<(Rect, Target)>,
-    /// Where the pointer last moved to; `None` until it moves again after a key press, a finger's
+    /// Where the pointer was last known to be; `None` until it is again after a key press, a finger's
     /// scroll, a focus loss, or a change that put another row under it.
     pointer: Option<Position>,
     /// When the last mouse event came.
@@ -254,7 +254,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
         host: app.mouse.host.filter(|host| host.used <= INPUT_LAG),
         is_before_focus_loss: false,
     });
-    app.note_pointing(event.kind, reported);
+    app.note_pointing(event.kind, reported, now);
     let can_be_second_tap = matches!(
         event.kind,
         MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
@@ -582,8 +582,12 @@ impl App {
     }
 
     /// The press and release of the click that gave the pane the focus at `now`, if one did: Rex
-    /// keeps that click, and other terminals send it.
+    /// keeps that click on a computer, while its iPhone and iPad app and other terminals send it.
     pub fn focusing_click(&self, now: SystemTime) -> Option<[MouseEvent; 2]> {
+        if self.is_on_touchscreen() {
+            return None;
+        }
+
         let seen = self.mouse.seen.filter(|_| self.is_in_rex())?;
         let is_click = if let (Some(then), Some(host)) = (seen.host, self.mouse.host) {
             let moved = (host.at.0 - then.at.0).hypot(host.at.1 - then.at.1);
@@ -591,8 +595,7 @@ impl App {
         } else {
             // Nothing says whether another machine's button went down.
             let rested = now.duration_since(seen.when).unwrap_or_default();
-            // The next touch can land anywhere.
-            !self.is_by_finger() && !seen.is_before_focus_loss && rested <= AIM_FOR
+            !seen.is_before_focus_loss && rested <= AIM_FOR
         };
         tracing::debug!(?seen, host = ?self.mouse.host, is_click, "gained the focus");
         if !is_click {
@@ -625,6 +628,11 @@ impl App {
     pub(super) fn forget_pointer(&mut self) {
         self.mouse.seen = None;
         self.move_pointer(None);
+    }
+
+    /// Forgets the press yet to be released, so its release clicks nothing.
+    pub(super) fn drop_press(&mut self) {
+        self.mouse.press = None;
     }
 
     /// What a release where the pointer is would click, at the index its row has now, and the
@@ -1135,8 +1143,9 @@ impl App {
         };
 
         let flow = self.scroll(scrolled, direction);
-        if scrolled == Scrolled::Feed {
-            self.move_pointer(Some(at));
+        // On a touchscreen, only its presses and turns say where a mouse's pointer is.
+        if scrolled == Scrolled::Feed || self.is_on_touchscreen() {
+            return flow.max(self.move_pointer(Some(at)));
         }
 
         flow
@@ -2075,6 +2084,40 @@ pub(crate) mod tests {
         swipe(&mut app, CRATES, 1);
 
         assert!(!clicks_on_focus(&mut app, Some(idle_host_mouse()), 300));
+    }
+
+    #[test]
+    fn a_focus_on_a_touchscreen_makes_up_no_click_because_rex_sends_it() {
+        // Someone at the Mac may use its mouse at the same time.
+        for host in [None, Some(host_mouse(20, (500.0, 300.0)))] {
+            let mut app = unfocused_app();
+            app.set_host_mouse(host);
+            app.device_found(Device::Touchscreen);
+            app.hold_press();
+            click_at(&mut app, (NAME, 5), 0);
+
+            send(&mut app, MouseEventKind::ScrollUp, CRATES, 1_000);
+
+            assert_eq!(app.focusing_click(after(1_300)), None, "{host:?}");
+        }
+    }
+
+    #[test]
+    fn a_turn_over_another_item_of_a_list_that_cannot_scroll_redraws_on_a_touchscreen() {
+        let mut app = mouse_app();
+        app.device_found(Device::Touchscreen);
+        feed(&mut app, "?", &test_fs::fixture_fs());
+        app.clear_targets();
+        app.place_target(Rect::new(0, 2, 40, 1), Target::Item(1));
+        app.place_target(Rect::new(0, 3, 40, 1), Target::Item(2));
+        let right = MouseEventKind::Down(MouseButton::Right);
+        send(&mut app, right, (NAME, 2), 0);
+
+        // The list is at its top.
+        let flow = send(&mut app, MouseEventKind::ScrollUp, (NAME, 3), 100);
+
+        assert_eq!(app.hovered_target(), Some(Target::Item(2)));
+        assert_eq!(flow, Flow::Redraw);
     }
 
     #[test]

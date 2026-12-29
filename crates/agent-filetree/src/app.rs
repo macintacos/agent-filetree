@@ -86,6 +86,7 @@ pub use search::{Search, is_searched};
 pub use shimmer::{AutoCollapse, Shimmer};
 pub use tally::Tallied;
 pub use toggles::Toggle;
+pub use touch::TAP_SPAN;
 pub use view::Direction;
 
 use std::collections::{BTreeSet, HashMap};
@@ -1189,9 +1190,10 @@ impl From<Relisted> for Flow {
 /// `flow_for_key`; losing focus clears the hover, dims the cursor and hands the tree back to
 /// the agent; gaining it lights the cursor, has Rex asked what device the pane is on and requests the
 /// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, has
-/// Rex asked that too, asks again for a shown diff its pager drew to the old width, and opens or
-/// closes the look the new width is for; anything else, mouse events included (the loop sends those
-/// to `flow_for_mouse`), is ignored.
+/// Rex asked that too, takes a mouse on a touchscreen for gone unless the look asked for the size,
+/// asks again for a shown diff its pager drew to the old width, and opens or closes the look the new
+/// width is for; anything else, mouse events included (the loop sends those to `flow_for_mouse`), is
+/// ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     let flow = match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -1214,8 +1216,12 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             app.set_pane_focus(PaneFocus::Focused)
         }
         &Event::Resize(columns, _) => {
+            let is_by_look = app.take_look_resize(columns);
             app.resize_look(columns);
             app.ask_device();
+            if !is_by_look {
+                app.note_new_size();
+            }
             app.refresh_diff();
             Flow::Redraw
         }

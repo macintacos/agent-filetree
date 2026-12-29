@@ -2,6 +2,12 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
+## Unreleased
+
+### Changed
+
+- Works with a mouse or a trackpad on an iPad as on a computer. In Rex's iPad app, a click acts on the row under the pointer, a right-click opens that row's menu, a drag marks rows or resizes the feed, and scrolling moves the rows and not the highlight. It used to treat a mouse there as a finger. Rex's app doesn't report where the pointer goes until you click or scroll, so nothing lights as you point at it, and scrolling moves the highlight until your first click. Taps and swipes work as before.
+
 ## 0.2.0
 
 agent-filetree 0.2.0 shows which tool the agent is running, opens folders to only the files the agent touched, and lights more of the files that its commands name or change. It also leaves the cursor to you, so press `f` where you relied on the tree to follow the agent. You don't need to change your config file.

@@ -26,7 +26,7 @@ use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
-use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
+use crossterm::event::{self, Event, MouseButton, MouseEvent, MouseEventKind};
 use crossterm::style::Print;
 use crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, WindowSize, window_size,
@@ -37,12 +37,13 @@ use futures_util::{FutureExt, Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
+use ratatui::layout::Position;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::time::{MissedTickBehavior, interval, timeout};
 
-use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse};
+use crate::app::{App, AppEvent, Flow, TAP_SPAN, flow_for_event, flow_for_input, flow_for_mouse};
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
@@ -220,7 +221,7 @@ pub async fn run(
                     if matches!(first, Event::Resize(..)) {
                         window = window_size().ok();
                     }
-                    flow_with_ready_turns(app, first, &mut input)
+                    flow_for_gesture(app, first, &mut input).await
                 }
                 None => Flow::Quit,
             },
@@ -263,6 +264,51 @@ pub async fn run(
             Flow::Continue => {}
         }
     }
+}
+
+/// Does what `first` asks, with the release that comes with it when it is a finger's press, then
+/// what the wheel turns right behind that in `input` ask.
+async fn flow_for_gesture(
+    app: &mut App,
+    first: Event,
+    input: &mut Peekable<impl Stream<Item = io::Result<Event>> + Unpin>,
+) -> Flow {
+    let is_timed = first.as_mouse_event().is_some_and(|mouse| {
+        mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && app.is_press_timed(Position::new(mouse.column, mouse.row))
+    });
+    if !is_timed {
+        return flow_with_ready_turns(app, first, input);
+    }
+    let Some(release) = next_release_of_tap(input).await else {
+        app.hold_press();
+        return flow_with_ready_turns(app, first, input);
+    };
+
+    flow_for_terminal(app, first).max(flow_with_ready_turns(app, release, input))
+}
+
+/// The left button's release, when it is the next input and comes within `TAP_SPAN`.
+async fn next_release_of_tap(
+    input: &mut Peekable<impl Stream<Item = io::Result<Event>> + Unpin>,
+) -> Option<Event> {
+    let is_release = |input: &io::Result<Event>| {
+        input
+            .as_ref()
+            .is_ok_and(|event| is_mouse(event, MouseEventKind::Up(MouseButton::Left)))
+    };
+
+    timeout(TAP_SPAN, Pin::new(input).next_if(is_release))
+        .await
+        .ok()??
+        .ok()
+}
+
+/// Whether `event` is a mouse's, of `kind`.
+fn is_mouse(event: &Event, kind: MouseEventKind) -> bool {
+    event
+        .as_mouse_event()
+        .is_some_and(|mouse| mouse.kind == kind)
 }
 
 /// Does what `first` asks, then what the wheel turns right behind it in `input` ask.
@@ -706,28 +752,33 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
+    use agent_filetree::rex::{Device, News};
     use agent_filetree::search::Found;
     use agent_filetree::terminal_colours::ReplyFilter;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::ScanDone;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    use crossterm::event::{
+        Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use futures_util::{FutureExt, StreamExt, stream};
     use nix::pty::openpty;
     use nix::unistd::Pid;
     use ratatui::layout::Rect;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
-    use tokio::time::timeout;
+    use tokio::time::{sleep, timeout};
 
     use agent_filetree::opencode::ContextJob;
     use agent_filetree_core::Agent;
     use tokio::sync::watch;
 
     use super::{
-        ContextSinks, PARENT_POLL, Visibility, flow_for_terminal, flow_with_ready_turns, forward,
-        hung_up, next_events, spawn_parent_watch, spawn_scan_results,
+        ContextSinks, PARENT_POLL, Visibility, flow_for_gesture, flow_for_terminal,
+        flow_with_ready_turns, forward, hung_up, next_events, spawn_parent_watch,
+        spawn_scan_results,
     };
-    use crate::app::{App, AppEvent, Flow};
+    use crate::app::touch::tests::start_on_computer;
+    use crate::app::{App, AppEvent, Flow, TAP_SPAN, flow_for_event};
     use crate::test_fs;
 
     struct Rig {
@@ -934,6 +985,74 @@ mod tests {
         assert_eq!(app.offset(), 3);
         let next = input.next().now_or_never().flatten();
         assert_matches!(next, Some(Ok(event)) if event == key);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_press_on_a_touchscreen_is_a_mouses_unless_its_release_comes_with_it() {
+        let on_last_row = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column: 20,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let press = on_last_row(MouseEventKind::Down(MouseButton::Left));
+        let release = on_last_row(MouseEventKind::Up(MouseButton::Left));
+
+        // The quickest click of an iPad's mouse took 51 ms.
+        for (held_for, cursor_after) in [(0, 0), (51, 4)] {
+            let mut app = drawn_app();
+            let on_tablet = AppEvent::Rex(News::Device(Device::Touchscreen));
+            flow_for_event(&mut app, on_tablet, &test_fs::fixture_fs());
+            let released = async {
+                sleep(Duration::from_millis(held_for)).await;
+                Ok(release.clone())
+            };
+            let mut input = Box::pin(stream::once(released)).peekable();
+
+            flow_for_gesture(&mut app, press.clone(), &mut input).await;
+            if let Some(release) = input.next().await {
+                flow_for_gesture(&mut app, release.unwrap(), &mut input).await;
+            }
+
+            assert_eq!(app.cursor(), cursor_after, "held for {held_for} ms");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_press_on_a_computer_waits_for_its_release_only_in_rex_with_no_move_before_it() {
+        for (is_in_rex, moved_to, waits) in [
+            (true, None, true),
+            (true, Some(4), true),
+            (true, Some(5), false),
+            (false, None, false),
+        ] {
+            let on_row = |kind, row| {
+                Event::Mouse(MouseEvent {
+                    kind,
+                    column: 20,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                })
+            };
+            let mut app = drawn_app();
+            if is_in_rex {
+                start_on_computer(&mut app);
+            }
+            let mut input = stream::pending().peekable();
+            if let Some(row) = moved_to {
+                let moved = on_row(MouseEventKind::Moved, row);
+                flow_for_gesture(&mut app, moved, &mut input).await;
+            }
+
+            let pressed_at = tokio::time::Instant::now();
+            let press = on_row(MouseEventKind::Down(MouseButton::Left), 5);
+            flow_for_gesture(&mut app, press, &mut input).await;
+
+            let has_waited = pressed_at.elapsed() >= TAP_SPAN;
+            assert_eq!(has_waited, waits, "in Rex: {is_in_rex}, {moved_to:?}");
+        }
     }
 
     #[test]

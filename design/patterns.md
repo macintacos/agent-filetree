@@ -528,11 +528,11 @@ the menu is open. The pill goes out while a tap waits to see whether a second co
 the user sees that the tap arrived. A tapped row of the tree lies on `Picked` for as long.
 
 `Glyphs::menu` is its button, at the right end of the row under the pointer, or of the
-cursor's row on a touchscreen while no pointer moves. A mouse presses it on the row's last
-three cells, and a finger on the last six. Lit, it lies on the menu's own ground. It takes
-its two cells from the row's facts, then from the middle of the name, and never from the
-name's end. After a click on it, the footer says that a right-click or `m` opens the menu
-too.
+cursor's row after a finger, or before any touch on a touchscreen. A mouse presses it on
+the row's last three cells, and a finger on the last six. Lit, it lies on the menu's own
+ground. It takes its two cells from the row's facts, then from the middle of the name, and
+never from the name's end. After a click on it, the footer says that a right-click or `m`
+opens the menu too.
 
 ## Prompts
 

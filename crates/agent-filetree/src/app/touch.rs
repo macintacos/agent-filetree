@@ -7,12 +7,13 @@
 //! tap anywhere runs the item under that, and a second tap closes it. Each tap waits `DOUBLE_TAP`
 //! for a second before it acts. A swipe scrolls only what it started on, whatever it crosses.
 
+use std::mem;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::rex::Device;
 use agent_filetree::tree::{Fs, Kind};
-use crossterm::event::{KeyModifiers, MouseEventKind};
+use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::layout::{Margin, Position};
 
 use super::menu::Opener;
@@ -34,19 +35,57 @@ const SWIPE_PAUSE: Duration = Duration::from_secs(2);
 /// The longest gap between two turns of a thumb fast enough to skip rows, which came 31 ms apart. A
 /// thumb takes longer to land somewhere else and cross a row there.
 const SKIPPING_GAP: Duration = Duration::from_millis(50);
+/// The longest gap between two turns that a slow thumb's next row still explains; one's came 273 ms
+/// apart.
+const CROSSING_GAP: Duration = Duration::from_millis(300);
+/// The longest a finger's release comes after its press, which Rex sends together once the finger
+/// lifts. The quickest click of an iPad's mouse took 51 ms.
+pub const TAP_SPAN: Duration = Duration::from_millis(25);
 
 /// What tells a finger from a mouse, and one tap from the next.
 #[derive(Debug, Default)]
 pub(super) struct TouchInput {
-    /// The cell the last move or drag reported, not its `text_cell`, which a new layout changes.
+    /// The cell the last move reported, or the last drag on a computer, not its `text_cell`, which a
+    /// new layout changes.
     reached: Option<Position>,
     /// What the last press, turn of the wheel or move came from.
     pointing: Pointing,
+    /// Whether the left press about to come has not been released yet.
+    is_press_held: bool,
+    /// Whether the last mouse event but drags and releases was a mouse's press that may have brought
+    /// the pane to another device, whose size is still to come.
+    is_first_press: bool,
+    /// The last turn of the wheel on a touchscreen.
+    last_turn: Option<Turn>,
     /// What Rex last said the pane is used on.
     device: Device,
     question: DeviceQuestion,
     waiting: Option<WaitingTap>,
     swipe: Option<Swipe>,
+}
+
+/// A turn of the wheel.
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    at: Position,
+    when: SystemTime,
+    direction: Direction,
+    /// Whether the turn before it was crossed to it.
+    is_crossing: bool,
+}
+
+impl Turn {
+    /// Whether a turn at `at` can come from a finger that made this turn too: what is under a finger
+    /// goes with it, while a mouse's pointer stays where it is.
+    fn is_crossed_to(self, at: Position, direction: Direction, now: SystemTime) -> bool {
+        let gap = now.duration_since(self.when).unwrap_or_default();
+        let goes_with_rows = match direction {
+            Direction::Down => at.y < self.at.y,
+            Direction::Up => at.y > self.at.y,
+        };
+
+        goes_with_rows && direction == self.direction && gap <= CROSSING_GAP
+    }
 }
 
 /// The swipe that the last turn of the wheel was part of. Rex reports neither where a finger lands
@@ -74,9 +113,9 @@ impl Swipe {
     }
 }
 
-/// What a press or a turn of the wheel came from. A finger's comes on a touchscreen with no move to
-/// its cell first. One from an iPad's trackpad or mouse looks the same, because Rex's app reports no
-/// moves of the pointer while no button is held.
+/// What a press or a turn of the wheel came from. On a computer, a mouse's move to the cell comes
+/// first. Rex's iPad app reports no moves of a mouse while no button is held, so on a touchscreen
+/// the press or the turn itself says which it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Pointing {
     #[default]
@@ -118,20 +157,46 @@ impl App {
     /// Tells a finger from a mouse as an event of `kind` comes at `at`. What comes from a computer
     /// with no move before it may be the first touch since the user went to their phone, so it asks
     /// Rex again, once for each cell a mouse at rest is on. Anything but a turn of the wheel means
-    /// that a finger has lifted since its last swipe.
-    pub(super) fn note_pointing(&mut self, kind: MouseEventKind, at: Position) {
+    /// that a finger has lifted since its last swipe. On a touchscreen, a press `hold_press`
+    /// announced is a mouse's, and `turned_by` judges a turn.
+    pub(super) fn note_pointing(&mut self, kind: MouseEventKind, at: Position, now: SystemTime) {
+        let is_press_held = mem::take(&mut self.touch.is_press_held);
         if !matches!(kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) {
             self.touch.swipe = None;
+            self.touch.last_turn = None;
+        }
+        if !matches!(kind, MouseEventKind::Up(_) | MouseEventKind::Drag(_)) {
+            let is_mouses_press = match kind {
+                MouseEventKind::Down(MouseButton::Left) => is_press_held,
+                MouseEventKind::Down(_) => true,
+                _ => false,
+            };
+            self.touch.is_first_press = is_mouses_press && self.may_be_first_touch(at);
         }
 
         self.touch.pointing = match kind {
             MouseEventKind::Up(_) => return,
+            // No move away from its last cell follows, so a finger's tap there would pass for a click.
+            MouseEventKind::Drag(_) if self.is_on_touchscreen() => Pointing::Mouse,
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 self.touch.reached = Some(at);
                 Pointing::Mouse
             }
             _ if self.touch.reached == Some(at) => Pointing::Mouse,
-            _ if self.touch.device == Device::Touchscreen => Pointing::Finger,
+            MouseEventKind::Down(MouseButton::Left)
+                if self.is_on_touchscreen() && !is_press_held =>
+            {
+                Pointing::Finger
+            }
+            // A finger holds no press, and has no other button.
+            MouseEventKind::Down(_) if self.is_on_touchscreen() => Pointing::Mouse,
+            MouseEventKind::ScrollDown if self.is_on_touchscreen() => {
+                self.turned_by(at, Direction::Down, now)
+            }
+            MouseEventKind::ScrollUp if self.is_on_touchscreen() => {
+                self.turned_by(at, Direction::Up, now)
+            }
+            _ if self.is_on_touchscreen() => return,
             _ => {
                 self.ask_device();
                 self.touch.reached = Some(at);
@@ -140,8 +205,44 @@ impl App {
         };
     }
 
-    /// Whether the last press, turn of the wheel or move was a finger's, or the pane is on a
-    /// touchscreen and none has come yet.
+    /// Whether a press or a turn of the wheel at `at` may be the first touch from another device
+    /// since Rex said the pane is on a computer, whose mouse reports a move there first.
+    fn may_be_first_touch(&self, at: Position) -> bool {
+        self.is_in_rex() && !self.is_on_touchscreen() && self.touch.reached != Some(at)
+    }
+
+    /// Whether only the time until its release tells what a left press at `at` comes from.
+    pub fn is_press_timed(&self, at: Position) -> bool {
+        self.is_on_touchscreen() || self.may_be_first_touch(at)
+    }
+
+    /// What made the turn at `at` on a touchscreen: what the last press came from, until two turns in
+    /// a row go on to another row as a finger's do. A mouse can drift over one row's edge mid-scroll.
+    fn turned_by(&mut self, at: Position, direction: Direction, now: SystemTime) -> Pointing {
+        let last = self.touch.last_turn;
+        let is_crossing = last.is_some_and(|last| last.is_crossed_to(at, direction, now));
+        self.touch.last_turn = Some(Turn {
+            at,
+            when: now,
+            direction,
+            is_crossing,
+        });
+
+        if is_crossing && last.is_some_and(|last| last.is_crossing) {
+            Pointing::Finger
+        } else {
+            self.touch.pointing
+        }
+    }
+
+    /// Notes that the left press about to come is still held `TAP_SPAN` after it, as only a mouse's
+    /// is.
+    pub fn hold_press(&mut self) {
+        self.touch.is_press_held = true;
+    }
+
+    /// Whether the last press, turn of the wheel or move was a finger's, or none has come since
+    /// `start_on` started the pane on a touchscreen.
     pub(super) fn is_by_finger(&self) -> bool {
         self.touch.pointing == Pointing::Finger
     }
@@ -184,7 +285,8 @@ impl App {
     }
 
     /// Takes in what Rex says the pane is used on. Another device than before starts with no pointer
-    /// in the pane, and a touchscreen as if a finger had just left it.
+    /// in the pane, and a touchscreen as if a finger had just left it, unless a mouse's press there
+    /// led to the answer.
     pub(super) fn device_found(&mut self, device: Device) -> Flow {
         let is_due_again = self.touch.question == DeviceQuestion::AskedTooSoon;
         self.touch.question = if is_due_again {
@@ -194,14 +296,11 @@ impl App {
         };
 
         let has_changed = self.touch.device != device;
-        if has_changed {
+        if has_changed && device == Device::Touchscreen && self.touch.is_first_press {
             self.touch.device = device;
             self.touch.reached = None;
-            self.touch.pointing = match device {
-                Device::Computer => Pointing::Mouse,
-                Device::Touchscreen => Pointing::Finger,
-            };
-            self.forget_pointer();
+        } else if has_changed {
+            self.start_on(device);
         }
 
         // A due question goes to Rex as the next frame is drawn.
@@ -210,6 +309,35 @@ impl App {
         } else {
             Flow::Continue
         }
+    }
+
+    /// Takes in a new size of the pane that the look did not ask for. The user's phone may have given
+    /// it after their tablet: Rex says only that both have a touchscreen, so a mouse on it is taken
+    /// for gone, with its press. The first size after the press that took the pane from a computer is
+    /// the tablet's own.
+    pub(super) fn note_new_size(&mut self) {
+        if !self.is_on_touchscreen() || mem::take(&mut self.touch.is_first_press) {
+            return;
+        }
+
+        if !self.is_by_finger() {
+            self.drop_press();
+            self.start_on(Device::Touchscreen);
+        }
+    }
+
+    /// Starts on `device` with no pointer in the pane, and on a touchscreen as if a finger had just
+    /// left it.
+    fn start_on(&mut self, device: Device) {
+        self.touch.device = device;
+        self.touch.reached = None;
+        self.touch.last_turn = None;
+        self.touch.is_first_press = false;
+        self.touch.pointing = match device {
+            Device::Computer => Pointing::Mouse,
+            Device::Touchscreen => Pointing::Finger,
+        };
+        self.forget_pointer();
     }
 
     /// How many of a row's last cells press its menu's button. For a mouse that is a fact's last
@@ -388,7 +516,7 @@ pub(crate) mod tests {
 
     use agent_filetree::rex::News;
     use agent_filetree::watch::Changes;
-    use crossterm::event::Event;
+    use crossterm::event::{Event, MouseButton};
     use ratatui::layout::Rect;
 
     use super::*;
@@ -880,5 +1008,307 @@ pub(crate) mod tests {
         send(&mut app, MouseEventKind::ScrollDown, (31, 3), 10);
 
         assert_eq!((app.cursor(), app.offset()), (0, 1));
+    }
+
+    /// Clicks `at` with a mouse on a tablet, whose pointer reports no moves.
+    pub(in crate::app) fn click_on_tablet(app: &mut App, at: (u16, u16), millis: u64) {
+        app.device_found(Device::Touchscreen);
+        app.hold_press();
+        click_at(app, at, millis);
+    }
+
+    #[test]
+    fn a_click_on_a_touchscreen_goes_to_what_is_under_the_pointer_and_a_tap_to_the_cursors_row() {
+        let mut app = mouse_app();
+
+        click_on_tablet(&mut app, (NAME, 5), 0);
+        assert_eq!(app.cursor(), 4);
+
+        draw_rows(&mut app);
+        tap_at(&mut app, (NAME, 2), 1_000);
+        assert_eq!(app.cursor(), 4);
+    }
+
+    #[test]
+    fn a_right_click_on_a_touchscreen_opens_the_menu_of_the_row_under_it() {
+        let mut app = mouse_app();
+        app.device_found(Device::Touchscreen);
+
+        let right = MouseEventKind::Down(MouseButton::Right);
+        send(&mut app, right, (NAME, 5), 0);
+
+        assert!(app.menu().is_some());
+        assert_eq!(app.cursor(), 4);
+    }
+
+    #[test]
+    fn the_wheel_on_a_touchscreen_is_a_mouses_after_a_click_until_its_turns_follow_a_finger() {
+        /// The kind, the row and the milliseconds of each turn.
+        type Turns<'a> = &'a [(MouseEventKind, u16, u64)];
+
+        let (down, up) = (MouseEventKind::ScrollDown, MouseEventKind::ScrollUp);
+        let cases: [(Turns, bool); 10] = [
+            // The pointer stays put, or goes against the rows.
+            (&[(down, 4, 0), (down, 4, 10), (down, 4, 20)], false),
+            (&[(down, 2, 0), (down, 3, 10), (down, 4, 20)], false),
+            (&[(up, 4, 0), (up, 3, 10), (up, 2, 20)], false),
+            // It drifts over a row's edge as the wheel turns, once or now and then.
+            (&[(down, 4, 0), (down, 3, 100), (down, 3, 200)], false),
+            (
+                &[(down, 4, 0), (down, 3, 100), (down, 3, 200), (down, 2, 300)],
+                false,
+            ),
+            (&[(down, 4, 0), (down, 3, 100), (up, 4, 200)], false),
+            // It moves between two turns.
+            (&[(down, 5, 0), (down, 4, 100), (down, 3, 1_000)], false),
+            // What a finger is on stays under it, which two turns do not tell yet.
+            (&[(down, 4, 0), (down, 3, 270)], false),
+            (&[(down, 4, 0), (down, 3, 270), (down, 2, 540)], true),
+            (&[(up, 2, 0), (up, 3, 270), (up, 4, 540)], true),
+        ];
+        for (turns, is_finger) in cases {
+            let mut app = mouse_app();
+            click_on_tablet(&mut app, (NAME, 5), 0);
+            let clicked = app.cursor();
+
+            for &(kind, row, millis) in turns {
+                send(&mut app, kind, (NAME, row), 1_000 + millis);
+            }
+
+            assert_eq!(app.cursor() != clicked, is_finger, "{turns:?}");
+        }
+    }
+
+    #[test]
+    fn turns_on_either_side_of_a_click_are_not_one_swipe() {
+        let mut app = mouse_app();
+        click_on_tablet(&mut app, (NAME, 5), 0);
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 5), 1_000);
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 4), 1_100);
+
+        click_on_tablet(&mut app, (NAME, 4), 1_150);
+        let clicked = app.cursor();
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 1_200);
+
+        assert_eq!(app.cursor(), clicked);
+    }
+
+    #[test]
+    fn a_tap_where_a_mouses_drag_ended_acts_on_the_cursors_row() {
+        let mut app = mouse_app();
+        app.device_found(Device::Touchscreen);
+        app.hold_press();
+        send(&mut app, PRESS, (NAME, 2), 0);
+        send(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            (NAME, 5),
+            100,
+        );
+        send(&mut app, RELEASE, (NAME, 5), 200);
+        tap_at(&mut app, (NAME, 2), 1_000);
+        swipe_after(&mut app, (NAME, 4), 2, 3_000);
+        draw_rows(&mut app);
+        let swiped_to = app.cursor();
+        assert_ne!(swiped_to, app.offset() + 4, "the row under the tap");
+
+        tap_at(&mut app, (NAME, 5), 8_000);
+
+        assert_eq!(app.cursor(), swiped_to);
+    }
+
+    #[test]
+    fn the_wheel_lights_the_row_under_a_mouse_whose_moves_a_touchscreen_leaves_out() {
+        let mut app = mouse_app();
+        click_on_tablet(&mut app, (NAME, 5), 0);
+
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 1_000);
+        draw_rows(&mut app);
+
+        assert_eq!((app.offset(), app.hovered_row()), (1, Some(3)));
+    }
+
+    #[test]
+    fn a_new_size_on_a_touchscreen_starts_with_a_finger() {
+        let mut app = mouse_app();
+        click_on_tablet(&mut app, (NAME, 5), 0);
+
+        // The user went from their tablet to their phone.
+        flow_for_input(&mut app, &Event::Resize(40, 20), &test_fs::fixture_fs());
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 4), 1_000);
+
+        assert_eq!(app.cursor(), 3);
+    }
+
+    #[test]
+    fn a_new_size_calls_off_a_mouses_press() {
+        let mut app = mouse_app();
+        app.device_found(Device::Touchscreen);
+        app.hold_press();
+        send(&mut app, PRESS, (NAME, 5), 0);
+
+        flow_for_input(&mut app, &Event::Resize(40, 20), &test_fs::fixture_fs());
+        send(&mut app, RELEASE, (NAME, 5), 100);
+
+        assert!(!app.is_tap_waiting());
+        assert_eq!(app.cursor(), 0);
+    }
+
+    const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
+    const RIGHT_PRESS: MouseEventKind = MouseEventKind::Down(MouseButton::Right);
+
+    /// Puts the pane in Rex, which has answered that it is on a computer.
+    pub(crate) fn start_on_computer(app: &mut App) {
+        look::tests::place_beside_the_agent(app);
+        hear(app, Device::Computer);
+    }
+
+    /// Gives the pane a new size and draws its rows.
+    fn resize(app: &mut App) {
+        flow_for_input(app, &Event::Resize(40, 20), &test_fs::fixture_fs());
+        draw_rows(app);
+    }
+
+    /// What a mouse's `gesture`, the first input from a tablet since a computer, leaves in each
+    /// order that Rex's answer and the tablet's size can come in after its press.
+    fn takeovers_by(gesture: &[(MouseEventKind, (u16, u16))]) -> Vec<(String, App)> {
+        let mut takeovers = Vec::new();
+        for answer_after in 0..gesture.len() {
+            for resize_after in 0..gesture.len() {
+                for is_size_first in [false, true] {
+                    if is_size_first && answer_after != resize_after {
+                        continue;
+                    }
+                    let mut app = mouse_app();
+                    start_on_computer(&mut app);
+
+                    for (index, (&(kind, at), millis)) in
+                        gesture.iter().zip((0..).step_by(100)).enumerate()
+                    {
+                        if kind == PRESS {
+                            app.hold_press();
+                        }
+                        send(&mut app, kind, at, millis);
+                        if is_size_first && index == resize_after {
+                            resize(&mut app);
+                        }
+                        if index == answer_after {
+                            hear(&mut app, Device::Touchscreen);
+                        }
+                        if !is_size_first && index == resize_after {
+                            resize(&mut app);
+                        }
+                    }
+
+                    let order = format!(
+                        "answer after {answer_after}, size after {resize_after}, size first: {is_size_first}"
+                    );
+                    takeovers.push((order, app));
+                }
+            }
+        }
+
+        takeovers
+    }
+
+    #[test]
+    fn a_mouses_click_that_takes_the_pane_from_a_computer_goes_to_its_row_and_the_wheel_leaves_it()
+    {
+        for (order, mut app) in takeovers_by(&[(PRESS, (NAME, 5)), (RELEASE, (NAME, 5))]) {
+            assert_eq!(app.cursor(), 4, "{order}");
+            assert!(!app.is_tap_waiting(), "{order}");
+
+            send(&mut app, MouseEventKind::ScrollDown, (NAME, 5), 1_000);
+
+            assert_eq!(app.cursor(), 4, "{order}");
+        }
+    }
+
+    #[test]
+    fn a_right_click_that_takes_the_pane_from_a_computer_opens_its_rows_menu_for_a_mouse() {
+        let release = MouseEventKind::Up(MouseButton::Right);
+        for (order, mut app) in takeovers_by(&[(RIGHT_PRESS, (NAME, 5)), (release, (NAME, 5))]) {
+            assert_eq!(app.cursor(), 4, "{order}");
+            let item = app.menu().expect(&order).cursor();
+
+            send(&mut app, MouseEventKind::ScrollUp, (NAME, 5), 1_000);
+
+            assert_eq!(app.menu().expect(&order).cursor(), item, "{order}");
+        }
+    }
+
+    #[test]
+    fn a_drag_that_takes_the_pane_from_a_computer_marks_the_rows_it_crosses() {
+        let gesture = [(PRESS, (NAME, 2)), (DRAG, (NAME, 5)), (RELEASE, (NAME, 5))];
+        for (order, mut app) in takeovers_by(&gesture) {
+            assert_eq!((app.marks().len(), app.cursor()), (4, 4), "{order}");
+
+            send(&mut app, MouseEventKind::ScrollDown, (NAME, 5), 1_000);
+
+            assert_eq!(app.cursor(), 4, "{order}");
+        }
+    }
+
+    #[test]
+    fn a_tap_that_takes_the_pane_from_a_computer_is_a_fingers() {
+        for is_size_first in [false, true] {
+            let mut app = mouse_app();
+            start_on_computer(&mut app);
+
+            click_at(&mut app, (NAME, 5), 0);
+            if is_size_first {
+                resize(&mut app);
+            }
+            hear(&mut app, Device::Touchscreen);
+            if !is_size_first {
+                resize(&mut app);
+            }
+            assert_eq!(app.cursor(), 4, "a click until Rex answers");
+
+            for (row, millis) in [(4, 1_000), (3, 1_100)] {
+                send(&mut app, MouseEventKind::ScrollDown, (NAME, row), millis);
+            }
+            assert_eq!(app.cursor(), 2, "{is_size_first}");
+
+            draw_rows(&mut app);
+            click_at(&mut app, (NAME, 5), 2_000);
+            assert!(app.is_tap_waiting(), "{is_size_first}");
+            assert_eq!(app.cursor(), 2, "{is_size_first}");
+        }
+    }
+
+    #[test]
+    fn a_swipe_long_after_a_mouses_click_on_a_computer_is_a_fingers() {
+        let mut app = mouse_app();
+        start_on_computer(&mut app);
+        app.hold_press();
+        click_at(&mut app, (NAME, 5), 0);
+        let clicked = app.cursor();
+
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 4), 60_000);
+        hear(&mut app, Device::Touchscreen);
+        send(&mut app, MouseEventKind::ScrollDown, (NAME, 3), 60_100);
+
+        assert_eq!(app.cursor(), clicked - 1);
+    }
+
+    #[test]
+    fn only_the_size_that_comes_with_the_takeover_leaves_the_mouse_a_mouse() {
+        for has_turned in [false, true] {
+            let click = [(PRESS, (NAME, 5)), (RELEASE, (NAME, 5))];
+            for (order, mut app) in takeovers_by(&click) {
+                if has_turned {
+                    send(&mut app, MouseEventKind::ScrollDown, (NAME, 5), 1_000);
+                } else {
+                    resize(&mut app);
+                }
+
+                // The user went from their tablet to their phone.
+                resize(&mut app);
+                send(&mut app, MouseEventKind::ScrollDown, (NAME, 4), 2_000);
+
+                assert_eq!(app.cursor(), 3, "{has_turned}, {order}");
+            }
+        }
     }
 }
