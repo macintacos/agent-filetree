@@ -13,6 +13,7 @@ mod git_status;
 mod grep;
 mod hook;
 mod lifecycle;
+mod nvim;
 mod opencode;
 mod preview;
 mod scan;
