@@ -243,14 +243,6 @@ fn each_surface_claims_its_paths() {
         ),
         ("crates/agent-filetree/src/keymap.rs", "the keymap"),
         (
-            "crates/agent-filetree/src/preview/pager.rs",
-            "a file's peek and page",
-        ),
-        (
-            "crates/agent-filetree/src/preview/ansi.rs",
-            "a file's peek and page",
-        ),
-        (
             "crates/agent-filetree/src/preview/diff.rs",
             "a file's peek and page",
         ),

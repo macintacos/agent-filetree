@@ -40,7 +40,7 @@ pub fn commit_message(command: &str) -> Option<String> {
 }
 
 /// Whether `word` sets a variable for the program after it, such as `LESS=R`.
-pub(crate) fn is_assignment(word: &str) -> bool {
+fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
             && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())

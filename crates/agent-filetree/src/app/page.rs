@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use agent_filetree::preview::{Content, LineKind, PAGER_MIN_WIDTH, PatchLine};
+use agent_filetree::preview::{Content, LineKind, PatchLine};
 use ratatui::text::{Line, Span};
 
 use super::glide::Coast;
@@ -13,6 +13,8 @@ use super::step::Direction;
 use super::view::{self, View};
 use super::wrap::wrap;
 
+/// The narrowest page with columns to spare for line numbers and the file's own indents.
+const WIDE: u16 = 60;
 /// The fewest columns the line numbers take, so short files keep a steady gutter.
 const MIN_NUMBER_WIDTH: usize = 3;
 /// A change's sign and the blank after it, which every line of a narrow page leaves room for.
@@ -27,10 +29,8 @@ const LEAD: usize = 3;
 pub enum Body<'a> {
     /// A file's lines.
     Text(&'a [Line<'static>]),
-    /// The companion's own diff.
+    /// A diff.
     Patch(&'a [PatchLine]),
-    /// The diff as the user's pager drew it, to the page's width.
-    Paged(&'a [Line<'static>]),
     /// Nothing in rows: a picture, or a call that names no file.
     Empty,
     /// Nothing but a line that says why.
@@ -40,14 +40,11 @@ pub enum Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    /// What a page `width` columns wide draws of `content`; `None` stands for one still loading.
-    pub fn of(content: Option<&'a Content>, width: u16) -> Self {
+    /// What a page draws of `content`; `None` stands for one still loading.
+    pub fn of(content: Option<&'a Content>) -> Self {
         match content {
             Some(Content::Text { lines, .. }) if !lines.is_empty() => Self::Text(lines),
             Some(Content::Diff { patch, .. }) if patch.is_of_empty_file() => Self::Notice,
-            Some(Content::Diff {
-                paged: Some(lines), ..
-            }) if width >= PAGER_MIN_WIDTH && !lines.is_empty() => Self::Paged(lines),
             Some(Content::Diff { patch, .. }) if !patch.lines.is_empty() => {
                 Self::Patch(&patch.lines)
             }
@@ -58,10 +55,10 @@ impl<'a> Body<'a> {
     }
 
     /// The columns its line numbers take on a page `width` columns wide, or would where a line says
-    /// why it has none; 0 under [`PAGER_MIN_WIDTH`], where the footer says the number of the
-    /// cursor's line alone, and in the diff of a file that is gone.
+    /// why it has none; 0 under [`WIDE`], where the footer says the number of the cursor's line
+    /// alone, and in the diff of a file that is gone.
     fn number_width(self, width: u16) -> usize {
-        if width < PAGER_MIN_WIDTH {
+        if width < WIDE {
             return 0;
         }
 
@@ -80,7 +77,7 @@ impl<'a> Body<'a> {
                 }
             }
             Self::Notice | Self::Loading => 0,
-            Self::Paged(_) | Self::Empty => return 0,
+            Self::Empty => return 0,
         };
 
         largest.to_string().len().max(MIN_NUMBER_WIDTH)
@@ -98,7 +95,7 @@ impl<'a> Body<'a> {
             Self::Text(_) | Self::Patch(_) | Self::Notice | Self::Loading => {
                 past_numbers.saturating_add(SIGN_WIDTH)
             }
-            Self::Paged(_) | Self::Empty => 0,
+            Self::Empty => 0,
         };
 
         Gutter { numbers, code_x }
@@ -142,7 +139,7 @@ pub enum PageRow {
 pub struct Part {
     /// The line's index in the body.
     pub line: usize,
-    /// What the line is: a file's are all context, and a pager's all notes.
+    /// What the line is: a file's are all context.
     pub kind: LineKind,
     /// The bytes of its text.
     pub text: Range<usize>,
@@ -182,7 +179,7 @@ impl Setting {
     fn of(gutter: Gutter, width: u16) -> Self {
         Self {
             width: usize::from(width.saturating_sub(gutter.code_x)),
-            is_narrow: width < PAGER_MIN_WIDTH,
+            is_narrow: width < WIDE,
             is_numbered: gutter.numbers > 0,
             depths: Depths::of_file(Unit::KEPT),
         }
@@ -219,7 +216,7 @@ impl Rows {
         if shape.fields > 0 && !matches!(body, Body::Empty) {
             rows.rows.push(PageRow::Blank);
         }
-        if shape.fields > 0 && matches!(body, Body::Patch(_) | Body::Paged(_)) {
+        if shape.fields > 0 && matches!(body, Body::Patch(_)) {
             rows.rows.push(PageRow::DiffNow);
         }
         if shape.is_committed && matches!(body, Body::Text(_)) {
@@ -229,16 +226,6 @@ impl Rows {
         match body {
             Body::Text(lines) => rows.push_file(lines, Setting::of(gutter, shape.width)),
             Body::Patch(lines) => rows.push_patch(lines, Setting::of(gutter, shape.width)),
-            Body::Paged(lines) => {
-                for (index, text) in lines.iter().enumerate() {
-                    rows.push_whole(Source {
-                        index,
-                        kind: LineKind::Note,
-                        number: None,
-                        text,
-                    });
-                }
-            }
             Body::Notice => rows.rows.push(PageRow::Notice),
             Body::Empty | Body::Loading => {}
         }
@@ -598,7 +585,7 @@ impl Page {
     }
 
     /// Moves the cursor to line `number` of the file it is in, or to the nearest that shows, centred
-    /// when it was off screen; says whether there was one, which what a pager drew never has.
+    /// when it was off screen; says whether there was one.
     pub(super) fn go_to_line(&mut self, number: NonZeroUsize) -> bool {
         let Some(row) = self.rows.row_nearest(number, self.view.cursor()) else {
             return false;
@@ -681,7 +668,7 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::preview::{Highlighter, Patch};
+    use agent_filetree::preview::Highlighter;
 
     use super::*;
     use crate::test_fs::patch_line as line;
@@ -1214,13 +1201,6 @@ impl Sessions {
     }
 
     #[test]
-    fn what_a_pager_drew_has_no_lines_to_go_to() {
-        let lines = [Line::raw("from delta"), Line::raw("more")];
-
-        assert_eq!(row_of_line(Body::Paged(&lines), shape(60), 0, 2), None);
-    }
-
-    #[test]
     fn going_to_a_line_shows_all_of_it_and_centres_one_off_screen() {
         let long = "one two three four five six";
         let text: Vec<Line> = (1..=20)
@@ -1247,18 +1227,5 @@ impl Sessions {
         assert_eq!(Body::Text(&text).code_x(59), 2);
         assert_eq!(Body::Text(&text).code_x(60), 4);
         assert_eq!(Body::Patch(&lines).code_x(60), 6);
-    }
-
-    #[test]
-    fn a_wide_page_shows_what_the_pager_drew() {
-        let content = Content::Diff {
-            patch: Patch { lines: patch() },
-            paged: Some(vec![Line::raw("from delta")]),
-            truncated: false,
-            pager_failed: None,
-        };
-
-        assert!(matches!(Body::of(Some(&content), 60), Body::Paged(_)));
-        assert!(matches!(Body::of(Some(&content), 59), Body::Patch(_)));
     }
 }

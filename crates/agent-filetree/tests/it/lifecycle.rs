@@ -804,11 +804,10 @@ fn the_configured_diff_groups_reach_the_diff() {
     let src = repo.path().join("src");
     fs::write(src.join("main.rs"), "fn main() {}\n// edited\n").unwrap();
     fs::write(src.join("Cargo.lock"), "x\n").unwrap();
-    // The companion reads the user's own git config, whose `pager.diff` could be off, and whose
-    // global gitignore could hide an untracked file, so the new one is staged.
-    let pager_on = git(repo.path(), &["config", "pager.diff", "true"]);
+    // The companion reads the user's own git config, whose global gitignore could hide an
+    // untracked file, so the new one is staged.
     let staged = git(repo.path(), &["add", "src/Cargo.lock"]);
-    assert!(pager_on.status.success() && staged.status.success());
+    assert!(staged.status.success());
 
     let config_home = tempfile::tempdir().unwrap();
     let config_dir = config_home.path().join("agent-filetree");
@@ -819,19 +818,22 @@ fn the_configured_diff_groups_reach_the_diff() {
     )
     .unwrap();
 
-    // Draws only the first file's header.
     let mut companion = Companion::start_at(
         Some(repo.path()),
         &[],
-        &[
-            ("XDG_CONFIG_HOME", config_home.path().to_str().unwrap()),
-            ("GIT_PAGER", "sed -n 1p"),
-        ],
+        &[("XDG_CONFIG_HOME", config_home.path().to_str().unwrap())],
     );
     companion.wait_for("src");
     companion.press(b"d");
 
-    companion.wait_for("b/src/main.rs");
+    companion.wait_for("src/main.rs");
+    companion.wait_for("src/Cargo.lock");
+    let text = companion.text();
+    let position_of = |name: &str| text.find(name).expect("both were drawn");
+    assert!(
+        position_of("src/main.rs") < position_of("src/Cargo.lock"),
+        "{text:?}"
+    );
 }
 
 #[test]

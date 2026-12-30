@@ -241,9 +241,7 @@ mod tests {
         let hunks = patch.hunks().collect();
         let content = Content::Diff {
             patch,
-            paged: None,
             truncated: false,
-            pager_failed: None,
         };
 
         (content, hunks)

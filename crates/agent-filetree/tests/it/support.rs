@@ -126,12 +126,7 @@ pub fn isolated_command(program: &str, dir: &Path) -> Command {
 
 /// Runs git in `dir` through [`isolated_command`].
 pub fn git(dir: &Path, args: &[&str]) -> Output {
-    isolated_command("git", dir)
-        .args(args)
-        // Git's default `auto` colour is off when TERM is unset or `dumb`, as on CI.
-        .env("TERM", "xterm-256color")
-        .output()
-        .unwrap()
+    isolated_command("git", dir).args(args).output().unwrap()
 }
 
 /// [`git`] as a `GitRunner`, so code under test reads no user config.

@@ -206,7 +206,7 @@ pub async fn run(
                     }
                     Err(error) => return Err(error).context("drawing the frame"),
                 }
-                // A page drawn wide enough for the pager only now asks for its diff.
+                // The frame may have opened a look, whose page now asks for its content.
                 workers.submit_preview(app);
             }
             needs_redraw = false;
@@ -751,7 +751,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
     use agent_filetree::rex::{Device, News};
     use agent_filetree::search::Found;
     use agent_filetree::terminal_colours::ReplyFilter;
@@ -895,7 +895,7 @@ mod tests {
             .map(|name| PreviewDone {
                 path: PathBuf::from(name),
                 kind: PreviewKind::File,
-                outcome: Outcome::Loaded(Arc::new(Content::Binary { len: 1 })),
+                content: Arc::new(Content::Binary { len: 1 }),
             })
             .collect();
         for preview in &previews {

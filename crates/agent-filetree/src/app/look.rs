@@ -32,8 +32,8 @@ pub(super) const ACTIONS: &[&Action] = &[&LOOK, &GO_TO_AGENT];
 
 /// The blank cells between the tree and a look's preview.
 const GAP: u16 = 2;
-/// The narrowest preview worth a look, border included: the diff pagers people use need about
-/// this much for a line of code beside its numbers.
+/// The narrowest preview worth a look, border included: about what a line of code needs beside its
+/// number.
 const MIN_PREVIEW: u16 = 60;
 
 /// The tree's place in the frame during a look: where it was before.
@@ -527,11 +527,6 @@ impl App {
             self.rex_requests.push(Request::WatchAgent);
         }
         self.look.stage = Stage::Open { spot, before };
-    }
-
-    /// How many columns the last frame had.
-    pub(super) fn frame_columns(&self) -> u16 {
-        self.look.frame_columns
     }
 
     /// Lays the look out in `frame`, once per frame before anything is drawn: opens a look that

@@ -503,11 +503,10 @@ pub(crate) mod tests {
     use ratatui::backend::{Backend, TestBackend};
     use ratatui::layout::Rect;
 
-    use std::sync::atomic::Ordering;
     use std::sync::{Arc, LazyLock};
 
     use agent_filetree::preview::{
-        Content, LineKind, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
+        Content, LineKind, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
     };
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::{Color, Modifier};
@@ -767,20 +766,6 @@ pub(crate) mod tests {
         insta::assert_snapshot!(terminal.backend());
     }
 
-    #[test]
-    fn inspects_diff_draws_at_the_resized_width() {
-        let mut app = app_with_an_edit("<C-w>j<Space>");
-        let job = app.take_preview_request().expect("a request");
-        assert_eq!(job.path, Path::new(test_fs::ROOT).join("README.md"));
-
-        // Beside the tree, the page gets 60 % of the columns, two of them its border and two its
-        // margins.
-        render_pane(&mut app, 100, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 56);
-        render_pane(&mut app, 200, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 116);
-    }
-
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
     pub(super) fn land_diff(app: &mut App, count: usize) {
         let job = app.take_preview_request().expect("a request");
@@ -792,14 +777,12 @@ pub(crate) mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(Content::Diff {
+            content: Arc::new(Content::Diff {
                 patch: Patch {
                     lines: lines.collect(),
                 },
-                paged: None,
                 truncated: false,
-                pager_failed: None,
-            })),
+            }),
         };
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
     }
@@ -853,7 +836,6 @@ pub(crate) mod tests {
         render_pane(&mut app, 100, 16);
         for open in ["d", "<C-w>j<Space>"] {
             press(&mut app, open);
-            assert!(app.take_preview_request().is_none());
             render_pane(&mut app, 100, 16);
             land_diff(&mut app, 50);
         }
@@ -906,7 +888,7 @@ pub(crate) mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: PreviewKind::File,
-            outcome: Outcome::Loaded(Arc::new(Content::Picture(picture))),
+            content: Arc::new(Content::Picture(picture)),
         };
         flow_for_event(app, AppEvent::Previewed(done), &fs);
     }
@@ -1711,10 +1693,10 @@ pub(crate) mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(Content::Text {
+            content: Arc::new(Content::Text {
                 lines: vec![Line::raw("one")],
                 truncated: None,
-            })),
+            }),
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
 

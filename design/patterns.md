@@ -435,11 +435,12 @@ A page with fewer than 16 rows of its own keeps only the first of the header's r
 activity opens under a page as it does under the tree, and whichever of the two lacks the
 keys keeps its cursor on `Hover`.
 
-The companion draws the diff itself, with `ui/code.rs`, on a page with fewer than 60
-columns of text. Over the tree that is a pane under 62 columns, and a frame beside the
-tree needs a wider one. A peek shares the sign, the ground and the syntax colours:
+The companion draws every diff itself, with `ui/code.rs`. A page is wide from 60 columns
+of text, which is a pane of 62 columns over the tree, and more for a frame beside it. A
+peek shares the sign, the ground and the syntax colours:
 
-- **Sign:** `+` or `-` in column 0, in green or red. The code starts in column 2.
+- **Sign:** `+` or `-` in green or red, in column 0, or after the numbers on a wide page.
+  The code starts two columns after it.
 - **Ground:** `Ground::Added` or `Ground::Removed`, which the cursor's band steps over.
   Where the terminal reports no colours, the code is green or red instead.
 - **Code:** in its syntax colours, on every line, so that a changed line still reads as
@@ -447,7 +448,8 @@ tree needs a wider one. A peek shares the sign, the ground and the syntax colour
 - **Hunks:** a blank row, then where the change is, in `Ink::Quiet`, such as
   `line 48 · impl Sessions`. `preview/scope.rs` keeps git's scope text only when it opens
   a function or a type, because git also names an import. It starts the text at the word
-  that opens it, so `pub(crate) async fn load` reads `fn load` and fits 28 columns.
+  that opens it, so `pub(crate) async fn load` reads `fn load` and fits 28 columns. A wide
+  page leaves out `line 48`, because the gutter says it.
 - **Indent:** a hunk drops the indent its lines share, and each level takes two columns
   whatever the file spends on one. `app/indent.rs` finds the file's level. A wider page
   keeps the file's own indent.
@@ -457,9 +459,8 @@ tree needs a wider one. A peek shares the sign, the ground and the syntax colour
   covers every row of the line, and `j` and `k` take the line as one. A count with `gg` or
   `G` goes to that line of the file, or in a diff to the nearest one it shows.
 
-There is no gutter of line numbers there, because it costs 4 or 5 of 34 cells. The hunks
-and the footer give the numbers. In a wider page the user's own pager draws the diff, and
-the companion draws the numbers where no pager does.
+A wide page numbers its lines in a gutter, before the signs. A narrower one has no gutter,
+because it costs 4 or 5 of 34 cells, and the hunks and the footer give the numbers.
 
 A view always says why it is empty. A file or folder with nothing to draw says why in
 `Ink::Quiet` where its code would start: `empty file`, `binary · 10 KB`, `not on disk`,
@@ -499,8 +500,7 @@ field.
 
 A look gives a file the whole Rex window. `app/look.rs` asks Rex to zoom the pane, and the
 tree keeps its width, its side and its scroll, so nothing the user was reading moves. The
-page fills the rest, in its frame, with the user's own pager where it has the width for
-one.
+page fills the rest, in its frame.
 
 It is the last of three steps: `l` goes from the row to its peek, to its page, to the
 whole window, and `h` goes back one step at a time. `<Space>` goes straight to the window

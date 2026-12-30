@@ -11,6 +11,7 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Changed
 
+- **Draws every diff itself.** A page of 60 columns or more used to show a diff as the pager in your git config drew it, such as delta. It now looks as it does in a narrow pane, with line numbers. `]c` steps through its changes one by one, and `42G` goes to line 42.
 - Draws a peek on your terminal's own background, beside a thin line, in place of a grey block.
 - Gives code the colours your terminal's theme picks for it, such as strings in yellow, functions in green and comments in its comment colour, so a peek and a page look closer to your editor.
 - Works with a mouse or a trackpad on an iPad as on a computer. In Rex's iPad app, a click acts on the row under the pointer, a right-click opens that row's menu, a drag marks rows or resizes the feed, and scrolling moves the rows and not the highlight. It used to treat a mouse there as a finger. Rex's app doesn't report where the pointer goes until you click or scroll, so nothing lights as you point at it, and scrolling moves the highlight until your first click. Taps and swipes work as before.

@@ -257,10 +257,10 @@ command." Look for:
    there, or `touched` when it stands alone. Look for: every file again, with the folders
    as they were.
 7. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
-   frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
-   `j`. Look for: the frame's accent leaving with the keys, and the page following the
-   tree's cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and
-   make the pane narrow again.
+   frame beside the tree, with a number beside each line. Press `<Tab>`, then `j`. Look
+   for: the frame's accent leaving with the keys, and the page following the tree's
+   cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and make the
+   pane narrow again.
 
 ## Open in nvim
 

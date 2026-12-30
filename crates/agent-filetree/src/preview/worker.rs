@@ -7,49 +7,40 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime};
 
-use super::{
-    Content, DiffReader, DiffRequest, Highlighter, PreviewKind, Reading, Start, Watch, picture,
-    read_start,
-};
+use super::{Content, DiffConfig, Highlighter, PreviewKind, Start, load_diff, picture, read_start};
 use crate::tree::CancelToken;
 use crate::worker::Worker;
 
 /// How many recent previews the worker keeps.
 const CACHE_SIZE: usize = 16;
 
+/// Why a preview job reads its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// The node opens anew.
+    Open,
+    /// The diff on screen is read again, so the job waits out the pause for a newer one.
+    Refresh,
+}
+
 /// A request to preview one path.
 #[derive(Debug, Clone)]
 pub struct PreviewJob {
     pub path: PathBuf,
     pub kind: PreviewKind,
-    /// The width in columns of the view the last frame drew the file or call in, 0 when it drew
-    /// none. A diff reads it when its pager runs, so a job queued before the frame that sizes the
-    /// view runs at that frame's width.
-    pub width: Arc<AtomicU16>,
-    /// Whether a view waits on the job, and so whether a diff may reuse its last draw.
     pub reading: Reading,
     pub cancel: CancelToken,
 }
 
-/// What a job sent for one path.
+/// What a job loaded for one path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewDone {
     pub path: PathBuf,
     pub kind: PreviewKind,
-    pub outcome: Outcome,
-}
-
-/// A job's word on its path: that its diff is still drawing, then what it loaded.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Outcome {
-    /// The diff's `pager` is still drawing it, past a few hundred ms; the diff follows.
-    Drawing { pager: String },
-    /// The finished preview.
-    Loaded(Arc<Content>),
+    pub content: Arc<Content>,
 }
 
 /// The preview worker's job queue.
@@ -62,11 +53,11 @@ impl Previewer {
     /// Starts the worker, which loads the [`Highlighter`] first and sends each result on the
     /// returned receiver. A path that opens is read at once, unless another opened less than
     /// `pause` before. That one, or a refresh, is read when `pause` passes with no newer job.
-    /// Diff jobs read through `diffs`.
+    /// Diff jobs read with `diff_config`.
     ///
     /// Dropping the `Previewer` stops and joins it.
     #[must_use]
-    pub fn spawn(pause: Duration, mut diffs: DiffReader) -> (Previewer, Receiver<PreviewDone>) {
+    pub fn spawn(pause: Duration, diff_config: DiffConfig) -> (Previewer, Receiver<PreviewDone>) {
         let (results, done) = mpsc::channel();
 
         let worker = Worker::spawn(move |queue, shutdown| {
@@ -75,7 +66,7 @@ impl Previewer {
                 pause,
                 opened: None,
             };
-            run_worker(jobs, &results, &mut diffs, &shutdown);
+            run_worker(jobs, &results, diff_config, &shutdown);
         });
 
         (Previewer { worker }, done)
@@ -91,7 +82,7 @@ impl Previewer {
 fn run_worker(
     mut jobs: Jobs,
     results: &Sender<PreviewDone>,
-    diffs: &mut DiffReader,
+    diff_config: DiffConfig,
     shutdown: &CancelToken,
 ) {
     let highlighter = Highlighter::load();
@@ -107,7 +98,7 @@ fn run_worker(
 
         let content = match job.kind {
             PreviewKind::File => preview(&job, &highlighter, &mut cache, shutdown),
-            PreviewKind::Diff => diff(&job, diffs, &highlighter, results, shutdown),
+            PreviewKind::Diff => diff(&job, diff_config, &highlighter, shutdown),
         };
         let Some(content) = content else {
             continue;
@@ -117,7 +108,7 @@ fn run_worker(
             .send(PreviewDone {
                 path: job.path,
                 kind: job.kind,
-                outcome: Outcome::Loaded(content),
+                content,
             })
             .is_err()
         {
@@ -204,39 +195,16 @@ fn preview(
 }
 
 /// The diff of the job's path against HEAD, read again for every job: it changes when the
-/// index or HEAD moves without the file changing. Sends `results` an [`Outcome::Drawing`]
-/// once its pager is slow. `None` when cancelled.
+/// index or HEAD moves without the file changing. `None` when cancelled.
 fn diff(
     job: &PreviewJob,
-    diffs: &mut DiffReader,
+    diff_config: DiffConfig,
     highlighter: &Highlighter,
-    results: &Sender<PreviewDone>,
     shutdown: &CancelToken,
 ) -> Option<Arc<Content>> {
     let stop = || job.cancel.is_cancelled() || shutdown.is_cancelled();
-    let slow = |pager: &str| {
-        let _ = results.send(PreviewDone {
-            path: job.path.clone(),
-            kind: PreviewKind::Diff,
-            outcome: Outcome::Drawing {
-                pager: pager.to_owned(),
-            },
-        });
-    };
-    let width = job.width.load(Ordering::Relaxed);
 
-    diffs.read(
-        DiffRequest {
-            path: &job.path,
-            width,
-            reading: job.reading,
-        },
-        highlighter,
-        &Watch {
-            stop: &stop,
-            slow: &slow,
-        },
-    )
+    load_diff(&job.path, diff_config, highlighter, &stop).map(Arc::new)
 }
 
 /// Reads and highlights the file at `path`, or decodes it when it is a PNG or JPEG, opening
@@ -410,7 +378,6 @@ mod tests {
         let job = PreviewJob {
             path: file.clone(),
             kind: PreviewKind::File,
-            width: Arc::default(),
             reading: Reading::Open,
             cancel: CancelToken::new(),
         };

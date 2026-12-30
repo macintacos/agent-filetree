@@ -28,7 +28,7 @@ use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
-use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT, Previewer};
+use agent_filetree::preview::{DiffConfig, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -362,8 +362,11 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
 
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
-    let diffs = DiffReader::new(diff_config(env::var("GIT_PAGER").ok(), app.diff_groups()));
-    let (previewer, preview_results) = Previewer::spawn(PREVIEW_PAUSE, diffs);
+    let diff_config = DiffConfig {
+        git: commits::run_git,
+        groups: app.diff_groups(),
+    };
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_PAUSE, diff_config);
     producers.spawn_blocking(event_loop::forward(
         preview_results,
         events_tx.clone(),
@@ -583,18 +586,6 @@ fn spawn_paster(
     producers.spawn_blocking(event_loop::forward(failures, events, AppEvent::PasteFailed));
 
     paster
-}
-
-/// The preview's diffs: read with the real git and clock, a folder's files in the order
-/// `groups` gives, and drawn through `git_pager`, the `GIT_PAGER` the companion started with.
-fn diff_config(git_pager: Option<String>, groups: DiffGroups) -> DiffConfig {
-    DiffConfig {
-        git: commits::run_git,
-        git_pager,
-        timeout: PAGER_TIMEOUT,
-        now: Instant::now,
-        groups,
-    }
 }
 
 /// Sets the cursor band from the terminal's colours, and has `app` ask again on each focus gain,

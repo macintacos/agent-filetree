@@ -177,8 +177,8 @@ these:
 - which files a tool call lights
 - the header or its switch, the keys named on screen, the footer or its corner
 - the look's line
-- a file's peek and page, with its diff: which pager draws it, its timeout, what of its
-  output shows, the order of a folder's files, and the notices drawn for it
+- a file's peek and page, with its diff: how it's drawn, the order of a folder's files,
+  and the notices drawn for it
 
 A file that starts drawing, keying or configuring something a user doc describes joins the
 `USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.

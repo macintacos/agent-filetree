@@ -156,10 +156,6 @@ or every changed file's under a folder — in place of its contents. A node git 
 changed opens in it, and any other node in the file view. `d` switches the node on screen
 between the two. _Avoid_: Diff mode, diff pane (Pane is already a term), git view
 
-**Diff pager**: The pager `git diff` would run, which draws the diff view of a page 60
-columns wide or wider; `less`, `more` and `cat` count as none. _Avoid_: diff tool,
-external diff (`diff.external` is a different git setting)
-
 **Active region**: The tree, a page or the entered feed, whichever the Move keys act on.
 _Avoid_: Focus (Focus is already a term), active pane, current window
 

@@ -409,7 +409,7 @@ mod tests {
     use std::sync::Arc;
 
     use agent_filetree::grep::Tool;
-    use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
     use agent_filetree::search::Syntax;
     use agent_filetree::tree::{DirEntry, SortOrder, Tree};
     use ratatui::text::Line;
@@ -799,7 +799,7 @@ mod tests {
         let done = PreviewDone {
             path: request.path,
             kind: PreviewKind::File,
-            outcome: Outcome::Loaded(content),
+            content,
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &fs);
         app.lay_out_page(34, 10);

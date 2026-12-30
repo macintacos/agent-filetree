@@ -46,11 +46,9 @@ This setup works well:
   different share, set the plugin's [`ratio`](config.md#plugin-options).
 - **A Nerd Font**, so the icons draw. If you see boxes instead, set `glyphs` as below.
 - **Your own editor**, for when you open a file from the tree. The default is `nvim`.
-- **Three optional tools**, which the tree uses when it finds them:
+- **Two optional tools**, which the tree uses when it finds them:
   - [ripgrep](https://github.com/BurntSushi/ripgrep) searches file contents.
   - [zoxide](https://github.com/ajeetdsouza/zoxide) ranks the folders you can jump to.
-  - [delta](https://github.com/dandavison/delta), or another pager your git config names,
-    draws the diffs on a wide page.
 
 Settings live in `~/.config/agent-filetree/config.toml`. You can start without the file.
 Most people need these two at most:

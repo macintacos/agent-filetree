@@ -15,7 +15,6 @@ mod written;
 use line::{Certainty, Segment, Step};
 use programs::Call;
 use word::{Form, Word};
-pub(crate) use written::is_assignment;
 pub use written::{commit_message, written_words};
 
 /// One sub-command of a command line.

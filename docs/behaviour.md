@@ -617,10 +617,9 @@ of 16 rows or fewer shows only the header.
   as one. The footer gives the line it is on, as in `line 8`, and `e` edits the file
   there.
 - `42gg` and `42G` go to line 42 of the file, or in a diff without that line to the
-  nearest one it shows. A folder's diff goes by the file the cursor is in, and a diff the
-  pager draws by its rows.
+  nearest one it shows. A folder's diff goes by the file the cursor is in.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
-  changed file. In a diff the pager draws they go from file to file.
+  changed file.
 - `w` and `b` go to the next and previous changed file. The page's last row names the next
   one, and a click on it goes there.
 - The page on screen stays until the next one is ready. When that takes over 200 ms, the
@@ -661,14 +660,19 @@ its line. The next file the cursor lands on picks its own view again.
 With neither a peek nor a page open, `d` opens the page of the diff.
 
 The diff is what `git diff HEAD` shows: staged and unstaged changes together, untracked
-files included. On a folder it holds every changed file inside. In a peek, and on a page
-narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
-green and a red ground, and a grey line above each group of changes says where it is, as
-in `line 48 · impl Sessions`. The second part is the function or type around it, when git
-finds one, without words such as `pub` and `async`. On a page of 60 columns or more each
-line has its number beside it instead, except a deleted one, which has no line in the file
-now. The cursor's band keeps the green or the red of the line under it. Where the terminal
-doesn't report its colours, the lines' text is green and red instead.
+files included. On a folder it holds every changed file inside.
+
+The companion draws the diff itself, and doesn't use a pager your git config names, such
+as delta:
+
+- Added and deleted lines lie on a green and a red ground, which the cursor's band keeps.
+  Where the terminal doesn't report its colours, the lines' text is green and red instead.
+- A grey line above each group of changes says where it is, as in
+  `line 48 · impl Sessions`. The second part is the function or type around it, when git
+  finds one, without words such as `pub` and `async`.
+- On a page of 60 columns or more, each line has its number beside it, except a deleted
+  one, which has no line in the file now. The grey line then gives only the function or
+  type.
 
 A file whose changes the agent has committed opens on its lines, under `committed 2m ago`.
 
@@ -678,42 +682,11 @@ each level of indentation takes two columns, however many the file uses, and a g
 changes leaves out the indentation that all its lines share. The file itself doesn't
 change.
 
-On a page of 60 columns or more, the diff runs through the pager `git diff` would use,
-such as delta, so it looks as it does in your terminal. The pager is the first of these
-that is set:
-
-1. `GIT_PAGER`, as set when the companion started.
-2. Your git config's `pager.diff`, when it holds a command.
-3. Your git config's `core.pager`, then `PAGER`.
-
-No key in the config file picks it.
-
-The companion draws a wide diff too when:
-
-- Your git config sets `pager.diff` to `false`. This wins even over `GIT_PAGER`.
-- No pager is set, or it is `less`, `more` or `cat`.
-- The pager fails or runs for over 5 seconds. The page then names the pager, such as
-  `delta timed out`.
-
-A pager that timed out on a file or folder doesn't run on it again until you restart the
-companion, and the page keeps naming it there. Other files and folders still go through
-the pager. A pager that failed runs again when you next open that diff or it changes.
-
-The pager reads the page's width from `COLUMNS`, and runs again when you resize the
-terminal. The companion keeps the pager's text, colours and styles, except on the cursor's
-line. There a soft band replaces the pager's background, and most text colours that would
-be hard to read on the band change. On a terminal that doesn't report its colours, that
-line shows the pager's colours in reverse video instead. Where the pager uses the
-terminal's 16 ANSI colours, your [palette overrides](config.md#palette-overrides) replace
-them on every line. The companion drops every other escape sequence, such as a hyperlink.
-While a slow pager runs, the page shows its name, such as `delta…`, until the diff
-appears. The page shows the first 1 MiB of a diff and of the pager's output.
-
 A folder's diff lists its changed files in path order. Set
 [`preview.diff_groups`](config.md#config-keys) to `"kind"` to put tests, builds and
-generated files last, whether the pager or the companion draws the diff. A diff over 1 MiB
-then loses those files first. Names match exactly, so `Tests` doesn't count. The files
-that go last are:
+generated files last. The page shows the first 1 MiB of a diff, so with `"kind"` a longer
+one loses those files first. Names match exactly, so `Tests` doesn't count. The files that
+go last are:
 
 - Any file under a folder named `test`, `tests`, `__tests__`, `__snapshots__`, `dist`,
   `build` or `out`, at any depth in the repo.
@@ -738,9 +711,9 @@ The companion names the most useful keys where they work, each with what it does
 A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys).
 
 A key that would do nothing isn't named, such as `w` when the agent changed no other file.
-A page names `]c next change` only while a change starts below its cursor. After that, and
-in a diff your pager draws, `]c` goes to the next file, as `w` does. While a list, a menu
-or the `/` prompt has the keys, the row above the footer is blank.
+A page names `]c next change` only while a change starts below its cursor. After that,
+`]c` goes to the next file, as `w` does. While a list, a menu or the `/` prompt has the
+keys, the row above the footer is blank.
 
 A narrow pane shortens the words, as in `space full`, then leaves out the least useful
 keys. Under a look, the key that goes back always stays. A pane under 16 rows has no row
@@ -762,9 +735,8 @@ There are two ways in:
 - `l` on the file's page, or a click on the `⤢` of its page or its peek. The page has the
   keys, on the line you were on, and `h` goes back to what you came from.
 - `<Space>`, or a click on the word `fullscreen`, from anywhere. In the tree the keys stay
-  there, so moving the cursor changes the file you see. `l`, `<CR>` or `<Tab>` moves them
-  to the page, and `h` moves them back to the tree. On a page, `<Space>` does what `l`
-  does.
+  there, so moving the cursor changes the file you see. `l` or `<CR>` moves them to the
+  page, and `h` moves them back to the tree. On a page, `<Space>` does what `l` does.
 
 Either way, `<Tab>` moves the keys between the page and the tree.
 

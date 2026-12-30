@@ -678,7 +678,7 @@ pub(super) mod tests {
     use std::time::{Duration, SystemTime};
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree::preview::{self, Content, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
     use agent_filetree::rex::{Device, Request};
     use agent_filetree::theme::Ink;
     use agent_filetree_core::{Activity, FEED_LINES, Kind, Outcome, Phase};
@@ -1030,10 +1030,10 @@ pub(super) mod tests {
             app.apply_preview(PreviewDone {
                 path: job.path,
                 kind,
-                outcome: preview::Outcome::Loaded(Arc::new(Content::Text {
+                content: Arc::new(Content::Text {
                     lines: vec![Line::from("one")],
                     truncated: None,
-                })),
+                }),
             });
             let shown = |app: &App| {
                 let path = app.preview_path().map(Path::to_path_buf);

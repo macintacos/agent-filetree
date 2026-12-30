@@ -6,14 +6,31 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2026-12-29: The companion draws every diff itself
+
+- **Asked:** "I don't think just dropping delta into the previewer is going to work for
+  what I want. I want a previewer that we can fully customize over time", and whether that
+  takes a Rust library.
+- **Compared:** the companion's own diff, which already drew narrow pages and peeks;
+  `ratatui-diff`, a ready-made widget; and the user's git pager, which drew pages of 60
+  columns or more.
+- **Won:** the companion's own diff at every width. `syntect` and `two-face` colour its
+  code, as they do a file's, so it needed no new library.
+- **Why:** a pager hands back finished rows, so the companion can't tell a line's number
+  or where a change starts in them, and can't restyle them. A ready-made widget brings its
+  own look too. In the companion's own diff, `]c` steps through the changes and `42G` goes
+  to a line at every width.
+- **Costs:** a user who set up delta no longer sees its look here. The companion doesn't
+  mark which words changed inside a line, as delta does.
+
 ## 2026-12-29: Fullscreen is the companion's page again
 
 - **Asked:** embedding Neovim in fullscreen "was not a great move", so "switch us back to
   the old previewer", and "feel free to adjust the keybindings, since we have more freedom
   without clashing with a user's neovim configuration".
 - **Won:** a look shows the file's page in its frame, for every file and every editor, as
-  it did before Neovim. A changed file opens on its diff, drawn by the user's git pager
-  when they have one. `e` still opens the user's own editor.
+  it did before Neovim. A changed file opens on its diff. `e` still opens the user's own
+  editor.
 - **Keys:** every key works the same in a look as on any other page, so `<Space>`, `q` and
   `<Esc>` end it, and `<Tab>` goes to the tree and back. The second keys that only Neovim
   needed are gone: `]f`, `[f`, `<C-w>z`, `<C-w>a` and `<C-w>t`.
@@ -66,8 +83,7 @@ won, and why. Add new entries at the top, dated.
 - **Asked:** "allow a user to switch between views that show all of the files in the
   filetree or to only show the files that were "touched" by the agent in this session".
 - **Won:** a switch under the header, `all  touched 5  T`, that names both views, how many
-  files the second holds, and the key. It works in the tree and in a look, and from inside
-  Neovim.
+  files the second holds, and the key. It works in the tree and in a look.
 - **Why there:** the row was blank most of the time, and a view that hides files has to
   say so where the user looks for them.
 
@@ -589,6 +605,8 @@ won, and why. Add new entries at the top, dated.
 - **Why:** half of a 34-column pane is too narrow for a diff and leaves too little tree. A
   peek keeps the file among its neighbours. A look gives the user's own pager the width it
   is set up for, without opening or moving a pane.
+- **Superseded:** in what draws a look's diff, by "The companion draws every diff itself",
+  above. The three steps still hold.
 
 ## 2026-12-23: The companion draws a narrow diff itself
 
@@ -602,6 +620,7 @@ won, and why. Add new entries at the top, dated.
   are on, take 10 of the 34. With the file's own indent, a method body had ten columns
   left and broke inside its names. The maintainer asked for their own diff tool, and gets
   it wherever it has room, which in a narrow pane is one `<Space>` away.
+- **Superseded:** from 60 columns, by "The companion draws every diff itself", above.
 
 ## 2026-12-23: What a fresh look at the built redesign changed
 
@@ -870,7 +889,9 @@ won, and why. Add new entries at the top, dated.
   - **A marked cursor row:** the 2026-12-09 entry "Toggles in the title row, one palette
     for keys, grep and jump" says a mark keeps its fill.
 - **Settled since:** "Hue means the agent did it", above, replaced dimmed text with greys
-  worked out for each ground, and a mark now has a check and the band under the cursor.
+  worked out for each ground, and a mark now has a check and the band under the cursor. No
+  pager draws a diff now, by "The companion draws every diff itself", above, so what this
+  says of a pager's colours no longer applies.
 
 ## 2026-12-22: The `g/` and `zi` palettes
 
@@ -978,7 +999,9 @@ won, and why. Add new entries at the top, dated.
   pager the other repository's config names.
 - **Settled since:** inspect is the page of a feed line, by "Look at a file: the row, the
   pane, the window", above. The one column and `outside the tree` still hold. The rule is
-  now the words `changes since the last commit`.
+  now the words `changes since the last commit`. No diff runs a pager now, by "The
+  companion draws every diff itself", above, so only the first reason for
+  `outside the tree` still applies.
 
 ## 2026-12-21: Feed rails and labels
 
@@ -1152,7 +1175,8 @@ won, and why. Add new entries at the top, dated.
   whatever diff tool is used in the user's gitconfig. I don't think we need to come up
   with mockusp for this". A diff that looks the way the user reads diffs everywhere else
   needs no new design of its own.
-- **Superseded:** under 60 columns, by "The companion draws a narrow diff itself", above.
+- **Superseded:** under 60 columns, by "The companion draws a narrow diff itself", and at
+  any width by "The companion draws every diff itself", both above.
 
 ## 2026-12-09: The whole direction
 

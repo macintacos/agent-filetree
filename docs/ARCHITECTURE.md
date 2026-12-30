@@ -885,8 +885,7 @@ reads the first path that opens at once, and of those that follow within `PREVIE
 100 ms, only the last (`Jobs` in `src/preview/worker.rs`). It caches file results by path,
 length and modified time. The app requests a file as its peek or page opens, and for a
 folder its diff. The loop submits the request before drawing and once more after it, and
-results come back as `AppEvent::Previewed`. In a pane wide enough for a pager, the first
-diff goes out after the draw, because its pager needs the page's width.
+results come back as `AppEvent::Previewed`.
 
 A file's peek and page: `src/app/preview.rs` holds which of them shows (`Mode`), what
 going back from a page returns to (`Back`), and the one `Loader` both read, so opening a
@@ -976,23 +975,15 @@ runs porcelain `git diff`, which rewrites the index and would set the watcher of
 `Previewer` thread runs diff jobs beside file jobs but reads each diff again, since a diff
 changes when the index or HEAD moves. `src/preview/diff.rs` styles the result into a
 `Patch` (`src/preview/patch.rs`), whose lines each know their kind and their number in the
-new file, and a git read of the root reloads a shown diff. `git_diff::list` sets the file
-order for both the built-in diff and the pager's patch, and `DiffConfig` carries
-`[preview] diff_groups` to the `Previewer` thread.
+new file, and a git read of the root reloads a shown diff. That refresh always waits out
+the pause, since the diff it replaces is on screen. `git_diff::list` sets the file order,
+and `DiffConfig` carries `[preview] diff_groups` to the `Previewer` thread.
 
-Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, for a file
-and for the page of a feed line. It always builds the `Patch`, and runs a pager over the
-same bytes only for a page of `PAGER_MIN_WIDTH`, 60 columns, or more. It runs
-`pager::find` (`src/preview/pager.rs`), which finds the pager `git diff` would run, in the
-order `docs/behaviour.md` § The diff and the file gives; `git_diff::read_patch`, which
-builds the patch with plumbing; `Pager::draw`; and `ansi::lines` (`src/preview/ansi.rs`),
-which keeps only SGR (Select Graphic Rendition) colours and styles and drops every other
-escape. With no pager, or one that fails or times out, the page draws the `Patch`. Each
-job says whether it opens a node or refreshes the diff on screen: only a refresh reuses
-the last draw, while its path, command, width and patch bytes all match, so a git read
-doesn't rerun the pager. A refresh also always waits out the pause, since the diff it
-replaces is on screen. A path the pager timed out on is remembered, and that pager never
-runs on it again.
+No external program draws a diff: `preview::load_diff` is the one way to read one for the
+screen, for a file and for the page of a feed line. To change how one looks, start from
+`src/preview/patch.rs` for its lines and their styles, `src/app/page.rs` for its rows and
+numbers, and `src/ui/code.rs` and `src/ui/page.rs` for the signs, the grounds and the
+drawing.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
@@ -1271,8 +1262,7 @@ which stays under it, so whatever hides or leaves the feed closes it; any other 
 switch closes it in `follow.rs`'s `show`. `App::inspected` gives the line under the feed's
 cursor, and while there is one `ui::draw` draws it with `ui/page.rs` in place of a file's
 page: the details `ui/inspect.rs` builds, as the page's first rows, then the current git
-diff of the call's first path other than the root and its ancestors. Both share one
-recorded width, which the diff is drawn to.
+diff of the call's first path other than the root and its ancestors.
 
 `app/inspect.rs` holds inspect's `Page` and its diff, and `app/preview.rs` the file's.
 Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file

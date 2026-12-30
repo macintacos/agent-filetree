@@ -56,14 +56,6 @@ reviewer read the departure as intended.
   Those colours are the user's choice, not a palette of agent-filetree's own. The
   companion adjusts an override's contrast only in the tree, in the code of a peek and a
   page, and wherever a ground lies.
-- **The diff: in the user's diff pager's colours.** The default stays within the
-  terminal's ANSI slots. A diff drawn by the user's pager, such as delta, keeps that
-  pager's colours and styles, 24-bit colours included, because the user already reads
-  diffs in them. The pager's output in the 16 ANSI colours follows `[theme.palette]`, just
-  as that output follows the terminal's theme. The pager's colours are the user's choice,
-  not a palette of agent-filetree's own. So are the pager's markers and layout: a pager
-  set up to mark added and removed lines by colour alone is the user's own setup. The
-  built-in diff the companion falls back to keeps its `+` and `-`.
 - **Comments in code: slot 8.** The companion's greys never use that slot, because in some
   themes it is a hue. In code a hue is right: terminal themes name slot 8 for comments, so
   they look as they do in an editor with the same theme. `Shades` still steps it to 4.5:1.
@@ -75,10 +67,7 @@ reviewer read the departure as intended.
   match, as steps between the background and the text colour the terminal reports. A
   slot's colour with less than 4.5:1 contrast on its ground steps toward the text colour
   until it reaches that ratio. The greys and grounds follow the terminal's theme, so they
-  are no palette of agent-filetree's own. On the cursor row a diff pager's background
-  gives way to the band, and its text colours step too. The pager's 256-colour text
-  (indexes 16–255) keeps its colour, because the companion doesn't ask the terminal for
-  those colours, so that text can fall under 4.5:1 on the band.
+  are no palette of agent-filetree's own.
 
 ## Refused
 

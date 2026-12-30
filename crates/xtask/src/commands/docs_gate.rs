@@ -122,11 +122,9 @@ pub const USER_VISIBLE: &[Surface] = &[
         docs: &[BEHAVIOUR],
     },
     Surface {
-        name: "a file's peek and page, and its diff: which pager draws it, its timeout, what of its output shows, the order of a folder's files, and the notices drawn for it",
+        name: "a file's peek and page, and its diff: how it's drawn, the order of a folder's files, and the notices drawn for it",
         globs: &[
             "crates/agent-filetree/src/git_diff.rs",
-            "crates/agent-filetree/src/preview/pager.rs",
-            "crates/agent-filetree/src/preview/ansi.rs",
             "crates/agent-filetree/src/preview/diff.rs",
             "crates/agent-filetree/src/preview/highlight.rs",
             "crates/agent-filetree/src/preview/patch.rs",
