@@ -275,7 +275,7 @@ fn covered(app: &App, width: usize, now: SystemTime) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
@@ -619,6 +619,7 @@ mod tests {
             },
             statuses: HashMap::new(),
             line_counts: HashMap::new(),
+            tracked_ignored: HashSet::new(),
         }
     }
 

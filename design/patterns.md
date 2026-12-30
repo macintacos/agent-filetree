@@ -55,7 +55,8 @@ columns the right end stops moving out, so the facts stay near their names.
 
 The row under the cursor or the pointer says one more thing when it shows no counts or
 word: `ignored`, `untracked` or its age. While a call runs on a row, or inside a closed
-folder, the call's seconds take the place of the age, in cyan.
+folder, the call's seconds take the place of the age, in cyan, unless the call is on an
+ignored file and git doesn't ignore the folder.
 
 `I` shows size, lines and age as columns, for the pane widths that hold them. They start
 hidden. The count of a file over `[tree] long_file_lines` is bold, in `Ink::Quiet`.
@@ -170,10 +171,11 @@ row, for as long as it flies.
   agent and naming in the prompt skip that row, because it stands for no file.
 - **A file that changes on disk** while a command runs is lit as that command's
   (`app/on_disk.rs`), opens its folder, and takes no badge.
-- **A gitignored file** opens nothing. Its call lights the nearest row that already shows,
-  its own or a folder's above it, at `QUIET` of a light's strength, because the row itself
-  recedes. Its signs recede too, and its name keeps no hue. `zg` gives such files the same
-  light as any other.
+- **A gitignored file** opens nothing. Its call lights the nearest ignored row that
+  already shows, its own or a folder's above it, at `QUIET` of a light's strength, because
+  the row itself recedes. The ignored row's signs recede too, and its name keeps no hue. A
+  closed folder that git doesn't ignore stays dark for the file (`ShownTouches::on_row`).
+  `zg` gives such files the same light as any other.
 - **A commit of several files** starts each row a little after the row above
   (`app/cascade.rs`), so one light runs down the tree.
 - **A denied call** loses its light at once, first pass included, so a refusal never looks

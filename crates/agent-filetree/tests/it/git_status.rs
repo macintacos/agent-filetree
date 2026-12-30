@@ -433,3 +433,65 @@ fn an_unchanged_poll_sends_nothing() {
 
     assert!(reads.recv_timeout(Duration::from_millis(500)).is_err());
 }
+
+/// Runs git, but fails to list the files it tracks in a folder that holds a file `broken`.
+fn git_that_may_not_list(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    if args.contains(&"--cached") && dir.join("broken").exists() {
+        anyhow::bail!("broken");
+    }
+
+    run_git(dir, args)
+}
+
+#[test]
+fn a_read_outlives_a_failure_to_list_the_tracked_files_that_rules_ignore() {
+    let dir = committed(&[(".gitignore", "*.log\n"), ("src/a.rs", "a\n")]);
+    let root = dir.path();
+    fs::write(root.join("src/kept.log"), "a\n").unwrap();
+    ok(root, &["add", "-f", "src/kept.log"]);
+    let (reader, reads) =
+        GitReader::spawn(Duration::from_secs(60), git_that_may_not_list, Instant::now);
+    let read = |root: &Path| {
+        reader.submit(root.to_path_buf());
+        reads.recv_timeout(Duration::from_secs(5)).unwrap()
+    };
+    let tracked_ignored_of = |read: GitRead| read.repo.unwrap().tracked_ignored;
+    assert_eq!(
+        tracked_ignored_of(read(root)),
+        [PathBuf::from("src/kept.log")].into()
+    );
+
+    fs::write(root.join("broken"), "").unwrap();
+    fs::write(root.join("src/broken"), "").unwrap();
+    ok(root, &["add", "broken"]);
+
+    let same_root = read(root);
+    assert_eq!(status_of(&same_root, "broken"), Some(GitStatus::Added));
+    assert_eq!(
+        tracked_ignored_of(same_root),
+        [PathBuf::from("src/kept.log")].into()
+    );
+
+    let other_root = read(&root.join("src"));
+    assert_eq!(status_of(&other_root, "broken"), Some(GitStatus::Untracked));
+    assert_eq!(tracked_ignored_of(other_root), [].into());
+}
+
+#[test]
+fn a_file_added_in_spite_of_the_rules_is_named_from_the_next_read_on() {
+    let dir = committed(&[(".gitignore", "*.log\n"), ("src/a.rs", "a\n")]);
+    let root = dir.path();
+    let second = Duration::from_secs(1);
+    let (reader, reads) = GitReader::spawn(Duration::from_secs(60), run_git, Instant::now);
+    let next_tracked_ignored = || {
+        reader.submit(root.join("src"));
+        let repo = reads.recv_timeout(second).unwrap().repo.unwrap();
+        repo.tracked_ignored
+    };
+    fs::write(root.join("src/kept.log"), "a\n").unwrap();
+    assert_eq!(next_tracked_ignored(), [].into());
+
+    ok(root, &["add", "-f", "src/kept.log"]);
+
+    assert_eq!(next_tracked_ignored(), [PathBuf::from("kept.log")].into());
+}

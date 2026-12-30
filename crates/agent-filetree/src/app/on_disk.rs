@@ -24,6 +24,12 @@ pub(super) struct OnDisk {
     last_frame: Option<SystemTime>,
 }
 
+impl OnDisk {
+    pub(super) fn changed(&self) -> impl Iterator<Item = &PathBuf> {
+        self.changed.iter()
+    }
+}
+
 impl App {
     /// Keeps what the watcher saw change that a command may light in the next frame.
     pub(super) fn note_on_disk(&mut self, changes: &Changes) -> Flow {
@@ -331,6 +337,21 @@ mod tests {
         }
     }
 
+    /// Starts a command, changes `file` on disk, and draws a frame.
+    fn change_while_a_command_runs(app: &mut App, file: &str, fs: &MemFs) {
+        let running = Followed::Activity(vec![command(Phase::Started)]);
+        for followed in [test_fs::shows("ses_a", ROOT), running] {
+            flow_for_event(app, AppEvent::Followed(followed), fs);
+        }
+
+        let changes = Changes {
+            paths: [under_root(file)].into(),
+            ..Changes::default()
+        };
+        flow_for_event(app, AppEvent::Changed(changes), fs);
+        app.advance(test_fs::now(), fs);
+    }
+
     #[test]
     fn a_build_lights_the_closed_folder_git_ignores_and_opens_none() {
         let fs = test_fs::fixture_fs();
@@ -343,17 +364,8 @@ mod tests {
                 let docs = app.tree.find(&under_root("docs")).unwrap();
                 app.tree.expand(docs, &fs).unwrap();
             }
-            let running = Followed::Activity(vec![command(Phase::Started)]);
-            for followed in [test_fs::shows("ses_a", ROOT), running] {
-                flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
-            }
 
-            let changes = Changes {
-                paths: [under_root("docs/config.md")].into(),
-                ..Changes::default()
-            };
-            flow_for_event(&mut app, AppEvent::Changed(changes), &fs);
-            app.advance(test_fs::now(), &fs);
+            change_while_a_command_runs(&mut app, "docs/config.md", &fs);
 
             let family = app.store.shown().unwrap();
             let touched: Vec<&PathBuf> = family.touches.keys().collect();
@@ -365,6 +377,28 @@ mod tests {
             let docs = app.tree.find(&under_root("docs")).unwrap();
             assert_eq!(app.tree.node(docs).is_expanded(), is_open);
             assert!(app.is_animating(test_fs::now()));
+        }
+    }
+
+    #[test]
+    fn a_folder_made_since_the_last_git_read_stays_closed_when_a_rule_ignores_it() {
+        for (rules, holds) in [
+            (".gitignore", "docs/\n"),
+            (".git/info/exclude", "docs/\n"),
+            // As ruff and pytest leave in their caches, which no other rule names.
+            ("docs/.gitignore", "*\n"),
+        ] {
+            let mut fs = test_fs::fixture_fs();
+            fs.files.insert(under_root(rules), holds.into());
+            let mut app = app();
+            app.set_viewport(24);
+
+            change_while_a_command_runs(&mut app, "docs/config.md", &fs);
+
+            let docs = app.tree.find(&under_root("docs")).unwrap();
+            assert!(!app.tree.node(docs).is_expanded(), "{rules}");
+            let touched: Vec<&PathBuf> = app.store.shown().unwrap().touches.keys().collect();
+            assert_eq!(touched, [&under_root("docs")], "{rules}");
         }
     }
 

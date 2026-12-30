@@ -325,6 +325,7 @@ impl App {
             .and_then(|path| tree.find(path));
         self.search.drop_hidden(&tree);
         self.tree = tree;
+        self.forget_ignored();
         self.note_project(fs);
         self.arrival = Some(FrameClock::default());
         self.glide = Glide::default();

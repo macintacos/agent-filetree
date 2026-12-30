@@ -432,10 +432,11 @@ Before each step:
    in once the file is there. Then ask it to rewrite the whole file with the same tool.
    Look for: src/poem.txt shimmering yellow while Claude is still writing, before the
    agent's pane shows the call's result.
-6. In a repository whose `.gitignore` names `build/`, with `build` closed in the tree,
+6. In a repository whose `.gitignore` names `build/`, and which has no `build` folder yet,
    ask: "Write the date to build/a/stamp.txt with your shell tool." Look for: `build`
-   staying closed and shimmering faintly, with a faint sign, and nothing else lighting.
-   Press `zg` and ask again. Look for: `build` opening to stamp.txt, at full strength.
+   coming up grey, staying closed and shimmering faintly, with a faint pencil at its right
+   end, beside a plus if the agent ran `mkdir`, and nothing else lighting. Press `zg` and
+   ask again. Look for: `build` opening to stamp.txt, at full strength.
 
 ## The installer
 

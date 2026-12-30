@@ -285,6 +285,8 @@ impl App {
     /// below it ends.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         self.end_hover(now);
+        // First, because each step below asks what git ignores.
+        self.note_ignored(fs);
         self.cut_to_touched(fs);
         self.reveal_prompted(now, fs);
         self.light_on_disk(now, fs);
@@ -549,7 +551,7 @@ pub(super) mod tests {
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::tests::{feed, relative_cursor_path};
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
-    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT, fs_ignoring_docs};
 
     fn app() -> App {
         app_with_config("")
@@ -676,6 +678,72 @@ pub(super) mod tests {
             app.advance(test_fs::now(), &fs);
             let has_file = app.notice() != Some(Notice::NoAgentFile);
             assert_eq!(has_file, shows, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_call_in_a_folder_git_has_yet_to_see_opens_it_only_when_no_rule_ignores_it() {
+        for (fs, shows) in [(fs_ignoring_docs(), false), (test_fs::fixture_fs(), true)] {
+            let mut app = app();
+            touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
+
+            app.advance(test_fs::now(), &fs);
+
+            assert_eq!(docs_expanded(&app), shows);
+            assert!(app.is_animating(test_fs::now()));
+        }
+    }
+
+    #[test]
+    fn showing_only_touched_files_leaves_out_one_in_a_folder_git_has_yet_to_see() {
+        let fs = fs_ignoring_docs();
+        let mut app = app();
+        feed(&mut app, "T", &fs);
+        touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
+
+        app.advance(test_fs::now(), &fs);
+
+        assert_eq!(row_of(&app, "docs/config.md"), None);
+    }
+
+    #[test]
+    fn what_git_ignores_in_a_closed_folder_that_it_does_not_ignore_lights_nothing() {
+        let fs = test_fs::fixture_fs();
+        for (ignored, lights) in [("crates/core", false), ("crates", true)] {
+            let mut app = app();
+            app.tree.collapse_all();
+            app.tree
+                .set_git_statuses([(PathBuf::from(ignored), GitStatus::Ignored)].into());
+            app.refresh_rows(Cause::Agent);
+            touch(&mut app, started_edit_of("crates/core/lib.rs", NOW_MS));
+
+            app.advance(test_fs::now(), &fs);
+
+            assert_eq!(app.is_animating(test_fs::now()), lights, "{ignored}");
+        }
+    }
+
+    #[test]
+    fn a_search_result_that_a_rule_ignores_lights_no_folder_however_many_come_before_it() {
+        let mut fs = test_fs::fixture_fs();
+        fs.files
+            .insert(Path::new(ROOT).join(".gitignore"), "core/\n".into());
+        for before in [0, 10] {
+            let mut app = app();
+            app.tree.collapse_all();
+            app.refresh_rows(Cause::Agent);
+            let mut paths = vec![PathBuf::from("/elsewhere/a.rs"); before];
+            paths.push(Path::new(ROOT).join("crates/core/lib.rs"));
+            let search = Activity {
+                paths,
+                at: NOW_MS,
+                ..test_fs::activity("search", Kind::Search, Phase::Succeeded)
+            };
+            touch(&mut app, search);
+
+            app.advance(test_fs::now(), &fs);
+
+            assert!(!app.is_animating(test_fs::now()), "after {before}");
         }
     }
 

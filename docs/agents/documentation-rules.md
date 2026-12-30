@@ -254,8 +254,9 @@ it matches. It gates:
   `crates/agent-filetree/src/corners.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/agent-filetree/src/theme/*.rs`, `crates/core/src/store.rs`. Described in
   `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`
-- which files a tool call lights: `crates/agent-filetree/src/shell.rs`,
-  `crates/agent-filetree/src/shell/*.rs`, `crates/agent-filetree/src/tool_paths.rs`,
+- which files a tool call lights: `crates/agent-filetree/src/ignore_rules.rs`,
+  `crates/agent-filetree/src/shell.rs`, `crates/agent-filetree/src/shell/*.rs`,
+  `crates/agent-filetree/src/tool_paths.rs`,
   `crates/agent-filetree/src/claude/hook/tool.rs`,
   `crates/agent-filetree/src/opencode/adapter.rs`. Described in `docs/behaviour.md`,
   `docs/config.md`

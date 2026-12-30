@@ -694,6 +694,7 @@ mod tests {
                     (PathBuf::from("docs/config.md"), counts(0, 9)),
                 ]
                 .into(),
+                tracked_ignored: [].into(),
             }),
         });
         flow_for_event(app, read, &test_fs::fixture_fs());

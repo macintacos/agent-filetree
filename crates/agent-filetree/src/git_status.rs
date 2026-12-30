@@ -6,9 +6,10 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use crate::tree::{GitStatus, looks_binary, status_rank};
+use crate::tree::{GitStatus, RealFs, looks_binary, status_rank};
+use crate::watch::git_dir;
 use crate::worker::Worker;
 
 mod pace;
@@ -37,6 +38,9 @@ pub struct Repo {
     /// Root-relative files changed against HEAD, an untracked one with every line added, and
     /// each folder above them with their sum. Binary files are left out.
     pub line_counts: HashMap<PathBuf, LineCounts>,
+    /// Root-relative files that git tracks although its rules ignore them. [`read`] leaves it empty,
+    /// and [`GitReader`] fills it.
+    pub tracked_ignored: HashSet<PathBuf>,
 }
 
 /// The repo state the header shows.
@@ -293,6 +297,7 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
         branch,
         statuses: root_statuses(&prefix, entries),
         line_counts: with_folder_sums(&line_counts),
+        tracked_ignored: HashSet::new(),
     }))
 }
 
@@ -470,6 +475,7 @@ fn read_when_due(
     let mut root: Option<PathBuf> = None;
     let mut is_asked = false;
     let mut last_sent: Option<Option<Repo>> = None;
+    let mut tracked_ignored_cache = TrackedIgnored::default();
     loop {
         let told = if root.is_some() {
             let due = pace.next_read(is_asked);
@@ -502,7 +508,12 @@ fn read_when_due(
         };
 
         let started = clock();
-        let found = read(root, git);
+        let found = read(root, git).map(|mut repo| {
+            if let Some(repo) = &mut repo {
+                repo.tracked_ignored = tracked_ignored_cache.list(root, git);
+            }
+            repo
+        });
         let has_changed = matches!(&found, Ok(repo) if last_sent.as_ref() != Some(repo));
         let is_news = is_asked || has_changed;
         pace.note_read(started, clock(), is_news);
@@ -526,6 +537,54 @@ fn read_when_due(
         if results.send(read).is_err() {
             return;
         }
+    }
+}
+
+/// The files git tracks although its rules ignore them, listed again only once the index has
+/// changed: git matches every tracked file against the rules, which takes as long as its status.
+// shortcut: misses a new rule for a file already tracked until the index changes, as the rule's own
+// commit does; stamp the ignore files too if that shows.
+#[derive(Debug, Default)]
+struct TrackedIgnored {
+    root: PathBuf,
+    /// When the root's index was written, as of the last listing that worked.
+    index_written_at: Option<SystemTime>,
+    files: HashSet<PathBuf>,
+}
+
+impl TrackedIgnored {
+    /// Those below `root`, relative to it; the last ones listed for it when git fails.
+    fn list(&mut self, root: &Path, git: GitRunner) -> HashSet<PathBuf> {
+        if self.root != root {
+            *self = Self {
+                root: root.to_path_buf(),
+                ..Self::default()
+            };
+        }
+
+        let written_at = git_dir(root, &RealFs)
+            .and_then(|git_dir| fs::metadata(git_dir.join("index")).ok()?.modified().ok());
+        if written_at.is_none() || written_at != self.index_written_at {
+            let command = [
+                "ls-files",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                "-z",
+            ];
+            match git(root, &[&QUIETLY[..], &command].concat()) {
+                Ok(listed) => {
+                    let files = listed.split(|&b| b == 0).filter(|path| !path.is_empty());
+                    self.files = files.map(path_from).collect();
+                    self.index_written_at = written_at;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, root = %root.display(), "listing tracked files that rules ignore");
+                }
+            }
+        }
+
+        self.files.clone()
     }
 }
 

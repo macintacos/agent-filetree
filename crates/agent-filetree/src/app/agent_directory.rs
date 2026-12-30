@@ -773,6 +773,7 @@ mod tests {
                 branch: branch.clone(),
                 statuses: HashMap::new(),
                 line_counts: HashMap::from([("README.md".into(), counts)]),
+                tracked_ignored: [].into(),
             }),
         };
         flow_for_event(&mut app, AppEvent::GitRead(read), &fs);

@@ -26,12 +26,15 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
 
     if app.is_touched_only() {
         app.show_all_files(fs);
-    } else if !app.has_touched_files() {
-        app.notice = Some(Notice::NoAgentFile);
     } else {
-        app.touched = Some(BTreeSet::new());
-        app.cut_to_touched(fs);
-        app.repeat_search();
+        app.note_ignored(fs);
+        if app.has_touched_files() {
+            app.touched = Some(BTreeSet::new());
+            app.cut_to_touched(fs);
+            app.repeat_search();
+        } else {
+            app.notice = Some(Notice::NoAgentFile);
+        }
     }
 
     Some(Flow::Redraw)
@@ -171,6 +174,23 @@ mod tests {
         assert!(!app.is_touched_only());
         assert_eq!(rows(&app), before);
         assert_eq!(app.notice(), Some(Notice::NoAgentFile));
+    }
+
+    #[test]
+    fn t_leaves_out_an_old_touch_that_only_a_repo_below_the_root_ignores() {
+        let mut fs = test_fs::fixture_fs();
+        for (file, holds) in [("crates/.git/HEAD", ""), ("crates/.gitignore", "core/\n")] {
+            fs.files.insert(Path::new(ROOT).join(file), holds.into());
+        }
+        let mut app = app();
+        touch(&mut app, read_of("crates/core/lib.rs", NOW_MS - 60_000));
+
+        feed(&mut app, "T", &fs);
+        assert_eq!(app.notice(), Some(Notice::NoAgentFile));
+
+        hear(&mut app, ended_edit_of("README.md", NOW_MS - 60_000));
+        feed(&mut app, "T", &fs);
+        assert_eq!(rows(&app), ["README.md"]);
     }
 
     #[test]

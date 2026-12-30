@@ -93,6 +93,7 @@ pub const USER_VISIBLE: &[Surface] = &[
     Surface {
         name: "which files a tool call lights",
         globs: &[
+            "crates/agent-filetree/src/ignore_rules.rs",
             "crates/agent-filetree/src/shell.rs",
             "crates/agent-filetree/src/shell/*.rs",
             "crates/agent-filetree/src/tool_paths.rs",

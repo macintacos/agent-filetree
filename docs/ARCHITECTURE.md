@@ -619,24 +619,25 @@ files the watcher sees change while a command runs to that command's call, throu
 `Store::files_changed`, which leaves no badge and reveals each. It lists the folders they
 changed in, or none when there are more than `FOUND_LIMIT` (200). `Store::changed_below`
 lights the row of a file that git ignores, or of the first closed folder on the way down
-to it from the topmost ignored one (`Tree::ignored_front`), and opens nothing. Once a
-command would light more than `FOUND_LIMIT` such rows, `App::fronts` in
-`src/app/on_disk.rs` gives it the topmost ignored folder above each file instead, or
-nothing where there is none or when those folders are more than `FOUND_LIMIT` too.
-`advance` then closes the folders activity opened once `[auto_collapse] delay_seconds`
-passes after the last call below them ends, by `Touch::ended_at`; a user fold change
-claims a folder for the user, and so does the cursor in it. The frame tick runs only while
-`App::is_animating(drawn_at)` finds a touch under the root, other than on the root itself,
-that shimmers (`Cascades::shimmer`, which the tree view shares), a file in flight, line
-counts running up or a folder's rows coming out, or a menu, a new root's tree or a change
-in the corner still on its way in the frame on screen, so the frame that clears them is
-always drawn. A name that only glows after its call draws every `COOLING_FRAME` (250 ms)
-instead. One sleep wakes the loop at `App::next_wake(now)`, the soonest of the next
-auto-collapse, the next second a row counts for a running call while the shimmer is off, a
-due move to the agent's directory, a folder waiting to open and the end of a tap's wait
-for a second. A faster tick runs in its place only while `App::is_gliding()` or
-`App::is_stroking(drawn_at)`, so nothing runs while nothing is lit, moving, opening,
-gliding or waiting.
+to it from the topmost ignored one (`Tree::ignored_front`), and opens nothing. A closed
+folder's row also shows the touches on what is inside it, so `ShownTouches::on_row` leaves
+out those on ignored files when git doesn't ignore the folder. Once a command would light
+more than `FOUND_LIMIT` such rows, `App::fronts` in `src/app/on_disk.rs` gives it the
+topmost ignored folder above each file instead, or nothing where there is none or when
+those folders are more than `FOUND_LIMIT` too. `advance` then closes the folders activity
+opened once `[auto_collapse] delay_seconds` passes after the last call below them ends, by
+`Touch::ended_at`; a user fold change claims a folder for the user, and so does the cursor
+in it. The frame tick runs only while `App::is_animating(drawn_at)` finds a touch under
+the root, other than on the root itself, that shimmers (`Cascades::shimmer`, which the
+tree view shares), a file in flight, line counts running up or a folder's rows coming out,
+or a menu, a new root's tree or a change in the corner still on its way in the frame on
+screen, so the frame that clears them is always drawn. A name that only glows after its
+call draws every `COOLING_FRAME` (250 ms) instead. One sleep wakes the loop at
+`App::next_wake(now)`, the soonest of the next auto-collapse, the next second a row counts
+for a running call while the shimmer is off, a due move to the agent's directory, a folder
+waiting to open and the end of a tap's wait for a second. A faster tick runs in its place
+only while `App::is_gliding()` or `App::is_stroking(drawn_at)`, so nothing runs while
+nothing is lit, moving, opening, gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
@@ -646,8 +647,9 @@ strike its name, land on it whole after a flight, or press on it.
 `src/ui/tree_view/light.rs` lays it over a drawn row, last of all, so nothing else in the
 row knows of it. It draws every light on the row, the newest call's on top, from
 `App::shown_touches()`, which leaves out the calls `[activity] kinds` hides. It skips a
-denied call's light. Where `Shades` knows no colours, which `NO_COLOR` also causes, the
-same lights draw as bold and an underline.
+denied call's light, and on the row of a folder that git doesn't ignore, the light of a
+call on an ignored file inside it. Where `Shades` knows no colours, which `NO_COLOR` also
+causes, the same lights draw as bold and an underline.
 
 `src/app/cascade.rs` says when each light starts. When a call runs, or ended less than
 `FOLLOW_FOR` ago, the first `advance` that finds its row on screen starts its light there.
@@ -706,10 +708,11 @@ finds them for both adapters: only the file system knows where the path ends in
 written first and at most 100 spellings a text. What reaches the app is absolute paths
 that existed. `App::note_prompts` keeps the shown root's newest prompt, and `App::advance`
 takes it before the live activity: it opens the folders above each path with `Tree::sift`
-and leaves the cursor where it is, silently passing over a path the tree hides. It drops
-the prompt instead when it is over 10 s old, since a Claude Code attach reads every prompt
-in the file, when the last input is within `BUSY_FOR`, or while a palette, the search
-prompt, the feed or a page has the keys. It never re-roots.
+and leaves the cursor where it is, silently passing over a path the tree hides, and one
+that git ignores unless `zg` or `[activity] gitignored` is on. It drops the prompt instead
+when it is over 10 s old, since a Claude Code attach reads every prompt in the file, when
+the last input is within `BUSY_FOR`, or while a palette, the search prompt, the feed or a
+page has the keys. It never re-roots.
 
 `src/app/references.rs` keeps, for each session family, the lines its root session's
 replies named, newest reply first and at most `REFERENCE_CAP` a family, which `gr` lists.
@@ -1141,7 +1144,7 @@ one is quiet too, `WatcherHealth` (`src/app/watcher_health.rs`) is `Silent` unti
 comes, and the footer says so. A size or a time that changed is no evidence, because
 FSEvents reports a write only once the file is closed.
 
-Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
+Git status: the library's `git_status` module (`src/git_status.rs`) runs up to five git
 calls through `commits::run_git`, which strips inherited `GIT_*` variables.
 `rev-parse --show-prefix` finds the root's place in the repo, and failing means no work
 tree. `status --porcelain=v2 -z --branch`, with flags that override the user's `status.*`
@@ -1185,6 +1188,30 @@ file's row, and a closed folder's, with its line counts. Outside a repo all of t
 `App::note_project` finds both at startup and on every re-root, so the header names the
 project before git answers. It runs again on each read of git that changes what is shown,
 because a repo may have appeared or gone away.
+
+Ignore rules: a read of git doesn't name a folder made after it, and the files in such a
+folder change before the next read lands. So `App::note_ignored` (`src/app/ignored.rs`),
+the first step of `App::advance` that asks about git, judges paths before the frame opens
+a folder: those the shown family touched, however long ago, those that changed on disk and
+those a prompt named. `T` asks for that before it first cuts the tree down. The library's
+`IgnoreRules::top_ignored` (`src/ignore_rules.rs`) reads the `.gitignore` files from the
+repo's top down to the path, and the repo's `.git/info/exclude`, which its worktrees
+share. `main.rs` reads the user's own file for every repo (git's `core.excludesFile`) once
+and passes it in. The walk stops at the topmost ignored folder and reads nothing inside,
+so a repo in there is ignored too. A path that is gone counts as a folder, though git
+takes it for a file, because a call that deletes an ignored folder still names it. What it
+finds goes into the tree's snapshot as `Ignored`, so every later question gets the same
+answer.
+
+git applies ignore rules only to files it doesn't track, so a folder that holds a file in
+`Repo::tracked_ignored` is never ignored whole. After a read, `GitReader` lists those
+files with `ls-files --cached --ignored`. That takes about as long as the status, so it
+runs only for a new root, a changed index or after a failure. When it fails, the root's
+last list stays and the status still arrives. `App::keep_ignored` judges the ignored paths
+again on each read of git, because a read that started before the folder was made doesn't
+name the folder, and git never names what a repo below the root ignores. It also marks a
+folder whose own `.gitignore` ignores everything, because git names only the files in one.
+git's own status for a path always wins.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the

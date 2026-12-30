@@ -502,7 +502,7 @@ fn saturate(n: usize) -> u16 {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
@@ -2047,6 +2047,7 @@ pub(crate) mod tests {
                         deleted: 3,
                     },
                 )]),
+                tracked_ignored: HashSet::new(),
             }),
         };
         flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());

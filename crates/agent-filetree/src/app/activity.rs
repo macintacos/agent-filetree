@@ -110,7 +110,8 @@ pub struct ShownTouches<'a> {
 impl ShownTouches<'_> {
     /// The touches on `row` of the tree, whose node is at `path`, each with the path it touched:
     /// those on what the row names, and while it is a closed folder, those on everything inside it.
-    /// The row for what a folder leaves out has those on everything left out.
+    /// The row for what a folder leaves out has those on everything left out. A folder that git
+    /// doesn't ignore has none on what git ignores inside it, unless such activity opens folders.
     pub fn on_row(&self, row: &Row, path: &Path) -> impl Iterator<Item = (&Path, &Touch)> {
         let node = self.tree.node(row.id);
         let is_closed_folder = matches!(node.kind(), NodeKind::Dir) && !node.is_expanded();
@@ -135,7 +136,7 @@ impl ShownTouches<'_> {
 
         own.chain(inside)
             .flat_map(|(path, touches)| touches.iter().map(|touch| (path.as_path(), touch)))
-            .filter(|(_, touch)| self.shows(touch))
+            .filter(|(touched, touch)| self.shows(touch) && self.is_shown_on(row, touched))
     }
 
     /// Whether the sifted folder `id`, at `folder`, leaves out what holds `touched`.
@@ -170,6 +171,12 @@ impl ShownTouches<'_> {
     /// where a file it moved had been, since the light goes along with the file.
     pub fn is_lighting(&self, touch: &Touch) -> bool {
         !self.is_denied(touch) && self.destination(touch).is_none()
+    }
+
+    /// Whether `row`, which has the touches on `path`, says so: a folder that git doesn't ignore
+    /// says nothing of what git ignores inside it.
+    fn is_shown_on(&self, row: &Row, path: &Path) -> bool {
+        row.dimmed || !self.leaves_out(path)
     }
 
     /// Whether `path` is gitignored while activity on such files opens no folder and stays quiet.
