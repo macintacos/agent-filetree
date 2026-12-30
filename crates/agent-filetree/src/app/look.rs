@@ -18,13 +18,13 @@ use super::{App, Flow, FocusSource, Notice, PaneFocus, QUIT};
 /// Opens the look, or closes it.
 pub const LOOK: Action = Action {
     name: "look",
-    default_keys: &["<Space>", "<C-w>z"],
+    default_keys: &["<Space>"],
     description: "show the file across the window, or go back",
 };
 /// Goes to the agent's pane, which also ends a look.
 pub const GO_TO_AGENT: Action = Action {
     name: "go_to_agent",
-    default_keys: &["ga", "<C-w>a"],
+    default_keys: &["ga"],
     description: "go to the agent's pane",
 };
 /// The key actions this module performs.
@@ -32,8 +32,8 @@ pub(super) const ACTIONS: &[&Action] = &[&LOOK, &GO_TO_AGENT];
 
 /// The blank cells between the tree and a look's preview.
 const GAP: u16 = 2;
-/// The narrowest preview worth a look, border included: the diff pagers people use need about
-/// this much for a line of code beside its numbers.
+/// The narrowest preview worth a look, border included: about what a line of code needs beside its
+/// number.
 const MIN_PREVIEW: u16 = 60;
 
 /// The tree's place in the frame during a look: where it was before.
@@ -264,17 +264,6 @@ impl App {
         )
     }
 
-    /// The side of the look's file that the tree is on.
-    pub(super) fn look_tree_side(&self) -> Side {
-        match self.look.stage {
-            Stage::Open {
-                spot: Spot::Window { tree, .. },
-                ..
-            } => tree.side,
-            _ => Side::Left,
-        }
-    }
-
     /// What the control on the open file does; `None` with no file open, or where it is as large
     /// as it gets.
     pub fn expander(&self) -> Option<Expander> {
@@ -347,7 +336,6 @@ impl App {
             } => self.look.stage = Stage::Narrowing(tree),
             Stage::Widening { tree, .. } => self.narrow(tree),
             Stage::Open { spot, before } => {
-                self.end_nvims_look();
                 self.show_as_before(before);
                 if let Spot::Window { tree, zoom } = spot {
                     self.look.agent = None;
@@ -525,7 +513,6 @@ impl App {
         let before = self.preview.mode;
         if self.is_peek_on_cursor() {
             self.land_on_peeks_change();
-            self.reopen_in_nvim();
         }
 
         let has_keys = asked == Asked::AsRung || matches!(before, Mode::Page { .. });
@@ -542,17 +529,11 @@ impl App {
         self.look.stage = Stage::Open { spot, before };
     }
 
-    /// How many columns the last frame had.
-    pub(super) fn frame_columns(&self) -> u16 {
-        self.look.frame_columns
-    }
-
     /// Lays the look out in `frame`, once per frame before anything is drawn: opens a look that
     /// waited for this width, which queues requests of Rex, and notes the frame's columns and the
     /// tree's. Returns the look's places, or `None` when the pane's usual contents take all of
     /// the frame.
     pub fn lay_out_look(&mut self, frame: Rect) -> Option<LookAreas> {
-        self.start_nvim_frame();
         // The pane can widen before the loop reads its resize.
         if let Stage::Widening { tree, .. } = self.look.stage
             && frame.width > self.look.frame_columns
@@ -727,7 +708,7 @@ pub(super) mod tests {
     }
 
     /// `narrow_app` with a look open across a window of 118 columns.
-    pub(in crate::app) fn looking_app() -> App {
+    fn looking_app() -> App {
         let mut app = narrow_app();
         press(&mut app, "<Space>");
         hear(&mut app, News::Place(Some(place(RIGHT))));

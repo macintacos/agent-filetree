@@ -1,8 +1,6 @@
 //! Keeping inspect's diff on the first file or folder the feed cursor's call names.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicU16;
 
 use agent_filetree::preview::{Content, PreviewKind};
 use agent_filetree_core::Outcome;
@@ -25,10 +23,10 @@ pub(super) struct InspectState {
 }
 
 impl InspectState {
-    pub(super) fn new(width: Arc<AtomicU16>) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             call_id: None,
-            diff: Loader::new(PreviewKind::Diff, width),
+            diff: Loader::new(PreviewKind::Diff),
             page: Page::new(),
         }
     }
@@ -42,10 +40,8 @@ pub enum DiffBody<'a> {
     Absent,
     /// The tree doesn't reach the path, so its diff is never asked for.
     OutsideTree,
-    /// Waiting on the worker, and on this pager once it is slow.
-    Loading {
-        drawing: Option<&'a str>,
-    },
+    /// Waiting on the worker.
+    Loading,
     Loaded(&'a Content),
 }
 
@@ -64,9 +60,7 @@ impl App {
         } else if let Some(content) = loader.and_then(Loader::content) {
             DiffBody::Loaded(content)
         } else {
-            DiffBody::Loading {
-                drawing: loader.and_then(Loader::drawing),
-            }
+            DiffBody::Loading
         };
 
         Some(body)
@@ -111,9 +105,8 @@ impl App {
         };
 
         let inspect = &mut self.inspect;
-        inspect.diff.set_width(width);
         let body = match shows_diff {
-            Some(true) => Body::of(inspect.diff.content(), width),
+            Some(true) => Body::of(inspect.diff.content()),
             Some(false) => Body::Notice,
             None => Body::Empty,
         };
@@ -209,13 +202,12 @@ mod tests {
     use agent_filetree::git_status::GitRead;
     use agent_filetree::preview::Reading;
     use agent_filetree_core::{Activity, Kind, Phase};
-    use crossterm::event::Event;
 
     use super::*;
     use crate::app::feed::tests::{app_with, call, follow};
     use crate::app::preview::tests::{cursor_path, diff_done, diff_request, done, size};
     use crate::app::tests::feed;
-    use crate::app::{AppEvent, Flow, flow_for_event, flow_for_input};
+    use crate::app::{AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
     fn at(path: &str) -> PathBuf {
@@ -247,10 +239,6 @@ mod tests {
             repo: None,
         });
         flow_for_event(app, read, &test_fs::fixture_fs())
-    }
-
-    fn resize(app: &mut App) {
-        flow_for_input(app, &Event::Resize(120, 40), &test_fs::fixture_fs());
     }
 
     #[test]
@@ -298,10 +286,7 @@ mod tests {
 
         press(&mut app, "hk<Space>");
 
-        assert_matches!(
-            app.inspect_diff(),
-            Some(DiffBody::Loading { drawing: None })
-        );
+        assert_matches!(app.inspect_diff(), Some(DiffBody::Loading));
     }
 
     #[test]
@@ -361,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn a_git_read_and_a_resize_refresh_inspects_diff() {
+    fn a_git_read_refreshes_inspects_diff() {
         let mut app = inspecting(vec![call("1", &["README.md"])]);
         let path = diff_request(&mut app);
         app.apply_preview(diff_done(path.clone(), 3));
@@ -370,11 +355,8 @@ mod tests {
         let job = app.take_preview_request().expect("a refresh");
         assert_eq!((&job.path, job.reading), (&path, Reading::Refresh));
         assert_eq!(shown_changes(&app), Some(3));
-        app.apply_preview(diff_done(path.clone(), 5));
+        app.apply_preview(diff_done(path, 5));
         assert_eq!(shown_changes(&app), Some(5));
-
-        resize(&mut app);
-        assert_eq!(diff_request(&mut app), path);
     }
 
     #[test]
@@ -383,7 +365,6 @@ mod tests {
         let path = diff_request(&mut app);
 
         git_read(&mut app);
-        resize(&mut app);
         assert!(app.take_preview_request().is_none());
 
         app.apply_preview(diff_done(path.clone(), 3));

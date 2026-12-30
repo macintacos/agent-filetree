@@ -515,8 +515,8 @@ mod tests {
     use crate::app::{App, AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS};
     use crate::ui::tests::{
-        LOOK, app_with_config, app_with_glyphs, click_at, land_diff, mouse_at, press, render_after,
-        render_pane, row_text, type_in_nvim, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, click_at, land_diff, mouse_at, press, render_after,
+        row_text, typed, van_helsing_shades,
     };
 
     fn follow(app: &mut App, followed: Followed) {
@@ -961,17 +961,6 @@ mod tests {
                 assert!(cell.symbol() == " " || cell.fg == quiet, "{x} at {width}");
             }
         }
-    }
-
-    #[test]
-    fn while_neovim_has_the_keys_the_corner_names_the_one_that_works_there() {
-        let mut app = finished(&["README.md", "docs/config.md"], "");
-        type_in_nvim(&mut app);
-
-        let terminal = render_pane(&mut app, LOOK.0, LOOK.1);
-
-        let row = row_text(&terminal, LOOK.1 - 1);
-        assert!(row.contains("2 files changed  ]f"), "{row}");
     }
 
     #[test]

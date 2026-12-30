@@ -142,7 +142,7 @@ mod tests {
     use std::time::Duration;
 
     use agent_filetree::launch::Os;
-    use agent_filetree::preview::{Content, Outcome, PreviewDone};
+    use agent_filetree::preview::{Content, PreviewDone};
     use agent_filetree::theme::{GlyphSet, MENU_OPENS};
     use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::Terminal;
@@ -214,10 +214,10 @@ mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(Content::Text {
+            content: Arc::new(Content::Text {
                 lines,
                 truncated: None,
-            })),
+            }),
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
         app.set_shades(&van_helsing_shades());

@@ -1,10 +1,8 @@
 //! What a peek or a page shows: the start of a file, read and highlighted (or decoded, when it is
 //! a picture), or a path's git diff, off the UI thread, and the `[preview]` config section.
 
-mod ansi;
 mod diff;
 mod highlight;
-mod pager;
 mod patch;
 mod picture;
 mod scope;
@@ -15,22 +13,17 @@ use std::io::{self, Read};
 use ratatui::text::Line;
 use serde::Deserialize;
 
-pub use diff::{DiffConfig, DiffReader, DiffRequest, Reading, Watch};
+pub use diff::{DiffConfig, load_diff};
 pub use highlight::Highlighter;
-pub use pager::PAGER_TIMEOUT;
 pub use patch::{LineKind, Patch, PatchLine};
 pub use picture::{MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, Picture};
-pub use worker::{Outcome, PreviewDone, PreviewJob, Previewer, load};
+pub use worker::{PreviewDone, PreviewJob, Previewer, Reading, load};
 
 use crate::config::Section;
 use crate::tree::{GitStatus, looks_binary};
 
 /// The most of a file the preview reads: 1 MiB.
 pub const MAX_BYTES: usize = 1024 * 1024;
-
-/// The narrowest view, in columns, that shows a diff as the user's pager draws it: pagers spend
-/// this much on a line of code beside its numbers. A narrower one shows the companion's own.
-pub const PAGER_MIN_WIDTH: u16 = 60;
 
 /// `[preview]`: where a page goes in a wide pane, and the order of a folder's diff.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -86,15 +79,7 @@ pub enum Content {
     TooLarge(Oversize),
     /// A path's git diff against HEAD, empty when nothing changed. `truncated` when only the
     /// first [`MAX_BYTES`] show.
-    Diff {
-        patch: Patch,
-        /// The same diff as the user's pager drew it, styled and inert, for a view at least
-        /// [`PAGER_MIN_WIDTH`] wide.
-        paged: Option<Vec<Line<'static>>>,
-        truncated: bool,
-        /// Why the user's pager drew nothing, naming it, such as `delta timed out`.
-        pager_failed: Option<String>,
-    },
+    Diff { patch: Patch, truncated: bool },
     /// A diff asked of a path in no git work tree.
     NotARepo,
     /// A diff asked in a repo with no commit yet.
@@ -161,7 +146,7 @@ fn read_past_max(reader: impl Read) -> io::Result<Vec<u8>> {
 
 /// Cuts `bytes` past [`MAX_BYTES`] after the last line break within the first [`MAX_BYTES`]
 /// (at [`MAX_BYTES`] when there is none); says whether it cut.
-pub(crate) fn cut_at_max(bytes: &mut Vec<u8>) -> bool {
+fn cut_at_max(bytes: &mut Vec<u8>) -> bool {
     let truncated = bytes.len() > MAX_BYTES;
     if truncated {
         bytes.truncate(MAX_BYTES);

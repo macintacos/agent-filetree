@@ -32,10 +32,6 @@ bun   = "latest"
 node  = "latest"
 biome = "latest"
 
-# Lua, for the embedded Neovim's setup.
-stylua                    = "latest" # Lua format (config in stylua.toml)
-"aqua:Kampfkarren/selene" = "latest" # Lua lint (config in selene.toml)
-
 # Python, for scripts/. uv runs each script with the dependencies it declares.
 uv   = "latest"
 ruff = "latest"

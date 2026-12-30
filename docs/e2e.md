@@ -257,10 +257,10 @@ command." Look for:
    there, or `touched` when it stands alone. Look for: every file again, with the folders
    as they were.
 7. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
-   frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
-   `j`. Look for: the frame's accent leaving with the keys, and the page following the
-   tree's cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and
-   make the pane narrow again.
+   frame beside the tree, with a number beside each line. Press `<Tab>`, then `j`. Look
+   for: the frame's accent leaving with the keys, and the page following the tree's
+   cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and make the
+   pane narrow again.
 
 ## Open in nvim
 
@@ -350,33 +350,29 @@ Skip this section if you have no iPhone or iPad with Rex on it.
 ## The look and the agent's pane
 
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree
-   where it was, and src/main.rs beside it in your own nvim, in your colours. Move the
-   cursor. Look for: the other file. Press `<Space>`. Look for: every pane back as it was,
-   and the file in view until then.
+   where it was, and src/main.rs beside it. Move the cursor. Look for: the other file.
+   Press `<Space>`. Look for: every pane back as it was, and the file in view until then.
 2. Ask the agent to wait 20 seconds and then edit src/lib.rs. Meanwhile, on README.md,
-   press `<Space>`, then `<CR>`. Look for: nvim's cursor on the line the agent added,
-   which lies on green, and the keys under it changing. Wait for the edit. Look for: the
-   row of src/lib.rs lighting up beside nvim. Press `]f` until src/lib.rs shows. Look for:
-   the tree's cursor on it too. Press `<C-w>w`, then `<CR>`. Look for: the keys going to
-   the tree and back.
-3. Type `ix`, then `<Esc>` and `<C-w>z`. Look for: every pane back. Press `q`. Look for:
-   `unsaved: quit again?` in the footer, and the companion still there. Press `<Space>`,
-   then `<CR>`. Look for: your `x` still in nvim. Press `u`, then type `:q` and press
-   `<CR>`. Look for: every pane back.
-4. On README.md, press `<CR>`. Look for: a sign like a full-screen button at the end of
+   press `<Space>`, then `<CR>`. Look for: the frame's accent coming on, and the keys
+   under it changing. Wait for the edit. Look for: the row of src/lib.rs lighting up
+   beside the page. Press `w` until src/lib.rs shows. Look for: the tree's cursor on it
+   too. Press `<Tab>` twice. Look for: the keys going to the tree and back. Press `d`.
+   Look for: the whole file in place of its diff, on the same line. Press `q`. Look for:
+   every pane back.
+3. On README.md, press `<CR>`. Look for: a sign like a full-screen button at the end of
    the page's header. Move down a few lines and press `l`. Look for: the companion filling
-   the window, nvim on the same line, and a matching sign at the end of the frame's title.
-   Click that sign. Look for: every pane back, and the page. Press `h`, then `l`, and
-   click `fullscreen` on the peek's last row. Look for: the whole window again. Press
+   the window, the page on the same line, and a matching sign at the end of the frame's
+   title. Click that sign. Look for: every pane back, and the page. Press `h`, then `l`,
+   and click `fullscreen` on the peek's last row. Look for: the whole window again. Press
    `<Space>`. Look for: every pane back.
-5. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
+4. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
    file beside the tree, then the tree alone with the pane still zoomed. Zoom out again.
-6. Press `ga`. Look for: the focus in OpenCode's pane.
-7. Press `?`. Look for: a sheet of keys in groups, under the version that
-   `agent-filetree --version` prints. Click the version. Look for: its commit on GitHub,
-   on the device you clicked from, and the sheet closed. Press `?`, then `G`. Look for:
-   the sheet scrolling to its last row. Press `H`. Look for: the sheet closed, and
-   `dotfiles hidden` in the footer. Press `H` again.
+5. Press `ga`. Look for: the focus in OpenCode's pane.
+6. Move the focus back to the tree, then press `?`. Look for: a sheet of keys in groups,
+   under the version that `agent-filetree --version` prints. Click the version. Look for:
+   its commit on GitHub, on the device you clicked from, and the sheet closed. Press `?`,
+   then `G`. Look for: the sheet scrolling to its last row. Press `H`. Look for: the sheet
+   closed, and `dotfiles hidden` in the footer. Press `H` again.
 
 ## Files a command or an MCP tool names
 

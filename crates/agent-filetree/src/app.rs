@@ -32,7 +32,6 @@ mod marks;
 mod menu;
 pub(crate) mod mouse;
 mod navigate;
-mod nvim;
 mod on_disk;
 mod outside;
 mod page;
@@ -98,7 +97,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::corners::Rounded;
@@ -107,7 +105,6 @@ use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::launch::{Launch, Os};
-use agent_filetree::nvim::{self as embedded, Background};
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
@@ -121,7 +118,7 @@ use agent_filetree::tree::{Fs, NodeId, Relisted, Row, RowKey, ScanDone, ScanJob,
 use agent_filetree::version::Version;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Agent, Prompted};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{Event, KeyEvent, KeyEventKind};
 use jiff::tz::TimeZone;
 use ratatui::layout::Rect;
 
@@ -176,7 +173,6 @@ pub struct App {
     preview: preview::PreviewState,
     inspect: inspect::InspectState,
     look: look::LookState,
-    nvim: nvim::NvimState,
     /// What to ask of Rex next, oldest first.
     rex_requests: Vec<rex::Request>,
     feed: feed::FeedState,
@@ -189,8 +185,6 @@ pub struct App {
     recent_jobs: Vec<RecentJob>,
     marks: Marks,
     notice: Option<Notice>,
-    /// The notice that showed until the key sequence, click or wheel turn being acted on.
-    cleared_notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
     mouse: mouse::Mouse,
     touch: touch::TouchInput,
@@ -394,8 +388,6 @@ impl App {
     pub fn new(mut tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
         tree.set_name_filter(sections.tree.name_filter());
 
-        // A file's page and inspect's draw in one place, so their diffs share its width.
-        let width = Arc::default();
         Self {
             rows: tree.visible_rows(),
             project: tree.root().to_path_buf(),
@@ -405,10 +397,9 @@ impl App {
             os: Os::HOST,
             pending: Pending::default(),
             help: None,
-            preview: preview::PreviewState::new(Arc::clone(&width)),
-            inspect: inspect::InspectState::new(width),
+            preview: preview::PreviewState::new(),
+            inspect: inspect::InspectState::new(),
             look: look::LookState::default(),
-            nvim: nvim::NvimState::default(),
             rex_requests: Vec::new(),
             feed: feed::FeedState::new(&sections.feed),
             search: Search::default(),
@@ -419,7 +410,6 @@ impl App {
             recent_jobs: Vec::new(),
             marks: Marks::default(),
             notice: None,
-            cleared_notice: None,
             clipboard: None,
             mouse: mouse::Mouse::default(),
             touch: touch::TouchInput::default(),
@@ -700,12 +690,6 @@ impl App {
 
     /// Moves the grounds and greys to `colours`, redrawing only when that changes them.
     pub fn recolour(&mut self, colours: &TerminalColours) -> Flow {
-        self.set_nvim_background(if colours.is_light_on_dark() {
-            Background::Dark
-        } else {
-            Background::Light
-        });
-
         let shades = self.shades_for(colours);
         if self.shades == shades {
             return Flow::Continue;
@@ -858,11 +842,6 @@ impl App {
             self.leave_page();
         }
 
-        let was_warned = self.cleared_notice == Some(Notice::UnsavedEdits);
-        if action == &QUIT && self.has_unsaved_in_nvim() && !was_warned {
-            self.notice = Some(Notice::UnsavedEdits);
-            return Flow::Redraw;
-        }
         if action == &QUIT {
             self.quit_by_user = true;
             return Flow::Quit;
@@ -1157,8 +1136,6 @@ pub enum Notice {
     RebuildFailed,
     /// The agent does not work in a checkout of agent-filetree.
     NotOwnCheckout,
-    /// Neovim holds edits to save, and the next quit goes on without.
-    UnsavedEdits,
 }
 
 /// What the loop hears besides terminal input.
@@ -1192,8 +1169,6 @@ pub enum AppEvent {
     TerminalColours(TerminalColours),
     /// Rex answered a request.
     Rex(rex::News),
-    /// The embedded Neovim told something.
-    Nvim(embedded::News),
 }
 
 /// What the loop does after one input, event or frame tick. A later variant outranks an earlier
@@ -1222,9 +1197,8 @@ impl From<Relisted> for Flow {
 /// the agent; gaining it lights the cursor, has Rex asked what device the pane is on and requests the
 /// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, has
 /// Rex asked that too, takes a mouse on a touchscreen for gone unless the look asked for the size,
-/// asks again for a shown diff its pager drew to the old width, and opens or closes the look the new
-/// width is for; pasted text goes to Neovim while it has the keys, or else is typed key by key;
-/// anything else, mouse events included (the loop sends those to `flow_for_mouse`), is ignored.
+/// and opens or closes the look the new width is for; anything else, mouse events included (the
+/// loop sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     let flow = match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -1253,26 +1227,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             if !is_by_look {
                 app.note_new_size();
             }
-            app.refresh_diff();
             Flow::Redraw
         }
-        Event::Paste(text) if nvim::paste(app, text) => Flow::Continue,
-        Event::Paste(text) => text
-            .chars()
-            .map(|typed| match typed {
-                '\n' | '\r' => KeyCode::Enter,
-                '\t' => KeyCode::Tab,
-                typed => KeyCode::Char(typed),
-            })
-            .map(|code| {
-                // A key before it closed what covered Neovim, whose file it was not meant for.
-                if app.is_nvim_keyed() {
-                    return Flow::Continue;
-                }
-                flow_for_input(app, &Event::Key(code.into()), fs)
-            })
-            .max()
-            .unwrap_or(Flow::Continue),
         _ => Flow::Continue,
     };
     app.note_selection();
@@ -1282,8 +1238,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 
 /// While the keys sheet is open, it takes the press; while the name search's prompt is open,
 /// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that
-/// takes it; while Neovim has the keys, it goes there; otherwise it goes through the keymap to
-/// [`dispatch`].
+/// takes it; otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
         return help::type_key(app, key, fs);
@@ -1299,9 +1254,6 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
     if app.menu.is_some() {
         return menu::type_key(app, key, fs);
-    }
-    if app.is_nvim_keyed() {
-        return nvim::type_key(app, key);
     }
 
     let fired = if app.is_feed_active() {
@@ -1358,13 +1310,7 @@ fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
 
 /// Runs `act` with the notice cleared first, redrawing when clearing it is all `act` changed.
 fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
-    let cleared = app.notice.take();
-    let had_notice = cleared.is_some();
-    // The later keys of a sequence find the notice cleared by its first.
-    if had_notice || app.pending.is_empty() {
-        app.cleared_notice = cleared;
-    }
-
+    let had_notice = app.notice.take().is_some();
     match act(app) {
         Flow::Continue if had_notice => Flow::Redraw,
         flow => flow,
@@ -1411,8 +1357,7 @@ pub fn actions() -> Vec<&'static Action> {
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
 /// paste, updates the footer; the terminal's colours move the grounds and greys, redrawing only
-/// when they changed; what Rex answered goes to `look::heard`, and what Neovim told to
-/// `nvim::heard`.
+/// when they changed; what Rex answered goes to `look::heard`.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -1422,10 +1367,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
-        AppEvent::Changed(changes) => {
-            let nvim_flow = app.note_changes_for_nvim(&changes);
-            app.hear_watcher(&changes, fs).max(nvim_flow)
-        }
+        AppEvent::Changed(changes) => app.hear_watcher(&changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
@@ -1434,7 +1376,6 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
         AppEvent::TerminalColours(colours) => app.recolour(&colours),
         AppEvent::Rex(news) => look::heard(app, news),
-        AppEvent::Nvim(news) => nvim::heard(app, news, fs),
     }
 }
 
@@ -1856,21 +1797,9 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
         ),
         (
-            "next_changed",
-            "",
-            "]f",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
-        ),
-        (
             "prev_changed",
             "",
             "b",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
-        ),
-        (
-            "prev_changed",
-            "",
-            "[f",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
         ),
         (
@@ -2108,21 +2037,9 @@ mod tests {
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 rex=Locate",
         ),
         (
-            "look",
-            "5j",
-            "<C-w>z",
-            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 rex=Locate",
-        ),
-        (
             "go_to_agent",
             "",
             "ga",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 rex=GoToAgent",
-        ),
-        (
-            "go_to_agent",
-            "",
-            "<C-w>a",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 rex=GoToAgent",
         ),
         (
@@ -2153,12 +2070,6 @@ mod tests {
             "toggle_touched",
             "",
             "T",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
-        ),
-        (
-            "toggle_touched",
-            "",
-            "<C-w>t",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
         ),
         (

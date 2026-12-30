@@ -23,10 +23,7 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 - **Strip or escape control characters before rendering.** Any text that comes from the
   repo or the agent can carry C0 and C1 control characters, OSC sequences or CSI
   sequences, which would let it move the cursor or rewrite the terminal. That covers file
-  names, commands, reasons, snippets and file contents. It covers a diff pager's output
-  too, of which only SGR (Select Graphic Rendition) colours and styles survive, with
-  erase-to-line-end kept as a row background (`preview/ansi.rs`). Neovim's screen needs no
-  stripping, because Neovim sends each such character as text, such as `^[`.
+  names, commands, reasons, snippets and file contents.
 
 ## Keys
 
@@ -58,9 +55,6 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 
 - **Take colours and glyphs from the theme tokens.** They live in
   `crates/agent-filetree/src/theme.rs`. Never pick a colour or glyph ad hoc in a view.
-  There are two exceptions (`design/exceptions.md`). A diff drawn by the user's diff pager
-  keeps its own colours except on the cursor row and where its 16-colour output follows
-  `[theme.palette]`. The user's Neovim keeps its whole screen, which `ui/nvim.rs` copies.
 - **Name an ANSI slot, never a hex value, and draw before `ui::draw`'s last pass.** That
   pass, `override_slots`, applies the user's `[theme.palette]` by slot, so it misses a hex
   value and anything drawn after it.
@@ -83,10 +77,9 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   list for its place in `src/app/key_hints.rs`, with words for a wide and a narrow pane,
   and only while the key does something there. The view then gets the user's own key, the
   click and the button on a touchscreen. For a key without words, use `keys::key`.
-- **Take a key to show from `App::key_for`, never from the keymap.** While Neovim has the
-  keys, most of the companion's do something else there, and `key_for` gives only one that
-  works. With none, draw the rest without it. It knows who has the keys only once the page
-  is laid out, so draw a view that names a key after the page.
+- **Take a key to show from `App::key_for`.** It gives the first key the user has for an
+  action. When it gives `None`, because they unbound the action, draw the rest without the
+  key.
 
 ## Snapshots
 

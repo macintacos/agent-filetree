@@ -57,8 +57,8 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | go to the agent's file | `go_to_agent_file` |
-| `w`, `]f` | next file the agent changed | `next_changed` |
-| `b`, `[f` | previous file the agent changed | `prev_changed` |
+| `w` | next file the agent changed | `next_changed` |
+| `b` | previous file the agent changed | `prev_changed` |
 | `]c` | next change, then the next changed file | `next_change` |
 | `[c` | previous change, then the file before | `prev_change` |
 | `m` | menu for this row | `menu` |
@@ -71,10 +71,10 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `gx` | open with the default app | `default_app` |
 | `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
-| `T`, `<C-w>t` | all files, or only those the agent touched | `toggle_touched` |
+| `T` | all files, or only those the agent touched | `toggle_touched` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
 | `zg` | show or hide activity on gitignored files | `toggle_gitignored` |
-| `ga`, `<C-w>a` | go to the agent's pane | `go_to_agent` |
+| `ga` | go to the agent's pane | `go_to_agent` |
 
 More: [Moving and folding](behaviour.md#moving-and-folding),
 [Following the agent](behaviour.md#following-the-agent),
@@ -107,15 +107,13 @@ More: [Moving and folding](behaviour.md#moving-and-folding) and
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `<Space>`, `<C-w>z` | show the file across the window, or go back | `look` |
+| `<Space>` | show the file across the window, or go back | `look` |
 | `P` | keep a peek open under the cursor | `toggle_preview` |
 | `d` | switch between the diff and the file | `toggle_diff` |
 | `<Tab>`, `<C-w>w` | switch tree and page, or activity | `switch_region` |
 
 More: [A file's peek and page](behaviour.md#a-files-peek-and-page) and
-[The look](behaviour.md#the-look). When the look shows the file in Neovim, only
-[some keys](behaviour.md#neovim-in-the-look) are the companion's there, and the screen
-names only those.
+[The look](behaviour.md#the-look).
 
 ### Search
 
@@ -185,7 +183,7 @@ them and does nothing else.
 | scroll: `<C-e>`, `<C-y>` | scrolls that many rows |
 | half a page: `<C-d>`, `<C-u>` | scrolls that many rows for this press only, unlike vim's `'scroll'` option |
 | first and last: `gg`, `G` | goes to that row, or on [a page](behaviour.md#the-page) to that line of the file |
-| siblings, matches and changed files: `}`, `{`, `n`, `N`, `w`, `b`, `]f`, `[f` | goes that many on |
+| siblings, matches and changed files: `}`, `{`, `n`, `N`, `w`, `b` | goes that many on |
 | feed size: `<C-w>+`, `<C-w>-` | changes it by that many rows |
 
 Every other action ignores a count.
@@ -217,8 +215,7 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | a page's line | click | move the page's cursor there |
 | a page's line | click twice | edit the file at that line |
 | a page's last row, when it names a file | click | go to that file, the next one the agent changed |
-| a page or Neovim beside the tree, or the tree beside it | click | give it the keys |
-| Neovim, in [a look](behaviour.md#neovim-in-the-look) | click, drag or turn the wheel | do what Neovim does |
+| a page beside the tree, or the tree beside it | click | give it the keys |
 | a feed line | click | move the feed's cursor there and give the feed the keys |
 | a feed line | click twice | open [the call's page](behaviour.md#a-calls-page) |
 | the line above the feed | drag | resize the feed |

@@ -25,11 +25,9 @@ repo root, and the servers tests run against.
   exists drops out, and so does a record that only adds such files. Use it to check the
   rest of a call, such as its phase, its error and the paths that need no lookup.
 - **Spawn `git` only through `support::git`.** Start a shell, or any program but the
-  companion that may run git, through `support::isolated_command`. When the code under
-  test takes only a program to run, give it a script that `support::write_script` writes
-  from such a command. Git hooks export `GIT_DIR`, and hk's `pre-push` runs the tests
-  inside one. Both helpers strip every inherited `GIT_*` variable, so a test never writes
-  to the real repo.
+  companion that may run git, through `support::isolated_command`. Git hooks export
+  `GIT_DIR`, and hk's `pre-push` runs the tests inside one. Both helpers strip every
+  inherited `GIT_*` variable, so a test never writes to the real repo.
 - **In `crates/xtask`, spawn `git` only through its own `support::git`.** Its tests can't
   import the companion's helpers, so `crates/xtask/tests/it/support.rs` holds its own
   `git` and the docs-map and scrub fixtures.
@@ -42,17 +40,6 @@ repo root, and the servers tests run against.
   snapshot it with insta, Rust's snapshot-testing crate. `crates/agent-filetree/src/ui.rs`
   shows the pattern and keeps its snapshots in `src/snapshots/`. Review a changed snapshot
   as you would changed code.
-
-## Neovim in tests
-
-- **Run a real `nvim`, in folders of the test's own.**
-  `crates/agent-filetree/tests/it/nvim.rs` starts one through `nvim::Link`, with the four
-  `XDG_*_HOME` folders in a temporary one, so a test never reads or writes the user's
-  setup. The `test` and `preflight` tasks have mise install the version they name. Test
-  what only Neovim can answer there, such as whose key wins; test what `App` makes of its
-  news in `crates/agent-filetree/src/app/nvim.rs`, with no `nvim`.
-- **Wait for what the screen shows, never for a time.** Neovim draws in its own time, and
-  plugins, prompts and the machine's load change it.
 
 ## OpenCode in tests
 

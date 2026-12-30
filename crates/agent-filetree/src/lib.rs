@@ -29,7 +29,6 @@ pub mod grep;
 pub mod keymap;
 pub mod launch;
 pub mod mentions;
-pub mod nvim;
 pub mod opencode;
 pub mod pane_paste;
 pub mod preview;

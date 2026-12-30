@@ -617,12 +617,11 @@ of 16 rows or fewer shows only the header.
   as one. The footer gives the line it is on, as in `line 8`, and `e` edits the file
   there.
 - `42gg` and `42G` go to line 42 of the file, or in a diff without that line to the
-  nearest one it shows. A folder's diff goes by the file the cursor is in, and a diff the
-  pager draws by its rows.
+  nearest one it shows. A folder's diff goes by the file the cursor is in.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
-  changed file. In a diff the pager draws they go from file to file.
-- `w` and `b`, or `]f` and `[f`, go to the next and previous changed file. The page's last
-  row names the next one, and a click on it goes there.
+  changed file.
+- `w` and `b` go to the next and previous changed file. The page's last row names the next
+  one, and a click on it goes there.
 - The page on screen stays until the next one is ready. When that takes over 200 ms, the
   next one's header shows over `loading…`.
 - `l`, `<Space>` or a click on the `⤢` shows the file across the window.
@@ -661,14 +660,19 @@ its line. The next file the cursor lands on picks its own view again.
 With neither a peek nor a page open, `d` opens the page of the diff.
 
 The diff is what `git diff HEAD` shows: staged and unstaged changes together, untracked
-files included. On a folder it holds every changed file inside. In a peek, and on a page
-narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
-green and a red ground, and a grey line above each group of changes says where it is, as
-in `line 48 · impl Sessions`. The second part is the function or type around it, when git
-finds one, without words such as `pub` and `async`. On a page of 60 columns or more each
-line has its number beside it instead, except a deleted one, which has no line in the file
-now. The cursor's band keeps the green or the red of the line under it. Where the terminal
-doesn't report its colours, the lines' text is green and red instead.
+files included. On a folder it holds every changed file inside.
+
+The companion draws the diff itself, and doesn't use a pager your git config names, such
+as delta:
+
+- Added and deleted lines lie on a green and a red ground, which the cursor's band keeps.
+  Where the terminal doesn't report its colours, the lines' text is green and red instead.
+- A grey line above each group of changes says where it is, as in
+  `line 48 · impl Sessions`. The second part is the function or type around it, when git
+  finds one, without words such as `pub` and `async`.
+- On a page of 60 columns or more, each line has its number beside it, except a deleted
+  one, which has no line in the file now. The grey line then gives only the function or
+  type.
 
 A file whose changes the agent has committed opens on its lines, under `committed 2m ago`.
 
@@ -678,42 +682,11 @@ each level of indentation takes two columns, however many the file uses, and a g
 changes leaves out the indentation that all its lines share. The file itself doesn't
 change.
 
-On a page of 60 columns or more, the diff runs through the pager `git diff` would use,
-such as delta, so it looks as it does in your terminal. The pager is the first of these
-that is set:
-
-1. `GIT_PAGER`, as set when the companion started.
-2. Your git config's `pager.diff`, when it holds a command.
-3. Your git config's `core.pager`, then `PAGER`.
-
-No key in the config file picks it.
-
-The companion draws a wide diff too when:
-
-- Your git config sets `pager.diff` to `false`. This wins even over `GIT_PAGER`.
-- No pager is set, or it is `less`, `more` or `cat`.
-- The pager fails or runs for over 5 seconds. The page then names the pager, such as
-  `delta timed out`.
-
-A pager that timed out on a file or folder doesn't run on it again until you restart the
-companion, and the page keeps naming it there. Other files and folders still go through
-the pager. A pager that failed runs again when you next open that diff or it changes.
-
-The pager reads the page's width from `COLUMNS`, and runs again when you resize the
-terminal. The companion keeps the pager's text, colours and styles, except on the cursor's
-line. There a soft band replaces the pager's background, and most text colours that would
-be hard to read on the band change. On a terminal that doesn't report its colours, that
-line shows the pager's colours in reverse video instead. Where the pager uses the
-terminal's 16 ANSI colours, your [palette overrides](config.md#palette-overrides) replace
-them on every line. The companion drops every other escape sequence, such as a hyperlink.
-While a slow pager runs, the page shows its name, such as `delta…`, until the diff
-appears. The page shows the first 1 MiB of a diff and of the pager's output.
-
 A folder's diff lists its changed files in path order. Set
 [`preview.diff_groups`](config.md#config-keys) to `"kind"` to put tests, builds and
-generated files last, whether the pager or the companion draws the diff. A diff over 1 MiB
-then loses those files first. Names match exactly, so `Tests` doesn't count. The files
-that go last are:
+generated files last. The page shows the first 1 MiB of a diff, so with `"kind"` a longer
+one loses those files first. Names match exactly, so `Tests` doesn't count. The files that
+go last are:
 
 - Any file under a folder named `test`, `tests`, `__tests__`, `__snapshots__`, `dist`,
   `build` or `out`, at any depth in the repo.
@@ -731,12 +704,17 @@ The companion names the most useful keys where they work, each with what it does
   beside the tree, `fullscreen` is there from both, while the window has the room.
 - **On a peek's last row**, for its file. When the peek is too short for them, the row
   above the footer names `page` and `fullscreen`.
-- **Under a look**, at the right: the keys for the tree or for the file, whichever has
-  them.
+- **Under a look**, at the right. With the keys on the file: `next change`, `next file`,
+  `whole file` or `diff`, and `back`. With them in the tree: only `whole file` or `diff`,
+  and `back`. While the agent waits for you, `answer` joins them.
 
-A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys), and a key
-that would do nothing isn't named, such as `w` when the agent changed no other file. While
-a list, a menu or the `/` prompt has the keys, the row above the footer is blank.
+A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys).
+
+A key that would do nothing isn't named, such as `w` when the agent changed no other file.
+A page names `]c next change` only while a change starts below its cursor, and a peek only
+while the file has a change after the one it shows. After that, `]c` goes to the next
+file, as `w` does. While a list, a menu or the `/` prompt has the keys, the row above the
+footer is blank.
 
 A narrow pane shortens the words, as in `space full`, then leaves out the least useful
 keys. Under a look, the key that goes back always stays. A pane under 16 rows has no row
@@ -749,32 +727,32 @@ header. The keys under a look stay, because they say how to leave it.
 
 ## The look
 
-In a narrow pane a line of code doesn't fit, so the look lends the file the whole Rex
-window. The tree keeps its width, its side and its scroll, and the file fills the rest.
-The tree goes on following the agent there. When your editor is Neovim, the file opens
-[in Neovim](#neovim-in-the-look); otherwise its page shows.
+The look, which the screen calls `fullscreen`, gives a file the whole Rex window, because
+a line of code doesn't fit in a narrow pane. The tree keeps its width, its side and its
+scroll, and the file fills the rest. The tree goes on following the agent there.
 
 There are two ways in:
 
-- `l` on the file's page, or a click on the `⤢` of its page or its peek. The file has the
+- `l` on the file's page, or a click on the `⤢` of its page or its peek. The page has the
   keys, on the line you were on, and `h` goes back to what you came from.
 - `<Space>`, or a click on the word `fullscreen`, from anywhere. In the tree the keys stay
-  there, so moving the cursor changes the file you see. `l`, `<CR>` or `<Tab>` moves them
-  to the file, and `h` moves them back to the tree. On a page, `<Space>` does what `l`
-  does. Neovim has [other keys](#neovim-in-the-look) for going back.
+  there, so moving the cursor changes the file you see. `l` or `<CR>` moves them to the
+  page, and `h` moves them back to the tree. On a page, `<Space>` does what `l` does.
+
+Either way, `<Tab>` moves the keys between the page and the tree.
 
 Going back always puts the panes back as they were. A pane you had zoomed yourself stays
 zoomed. These end the look:
 
-- `<Space>`, `<Esc>` or `q`, except in Neovim, where `<C-w>z` does.
-- A click on the `⤡` in the frame's title.
+- `<Space>`, `<Esc>`, `q` or a click on the `⤡` in the frame's title.
+- `h` on the page, when you came in from the file's page or by a click on a peek's `⤢`.
+- `ga`, which goes to the agent's pane.
 - `P`, which then keeps a peek open or stops.
 - Something deleting the file you are looking at.
 - Anything that makes the pane narrow again, such as zooming out in Rex.
 
 The line under the file says what the agent in the covered pane is doing, or what it needs
-from you, and names [the most useful keys](#the-keys-on-screen). `ga` goes to the agent's
-pane, which ends the look.
+from you, and names [the most useful keys](#the-keys-on-screen).
 
 There is no `⤢`, `l` does nothing on a page, and `<Space>` opens the file's page in the
 pane instead, when:
@@ -785,61 +763,6 @@ pane instead, when:
 
 In a pane you zoomed yourself there is no `⤢` either, and `<Space>` shows the file beside
 the tree.
-
-### Neovim in the look
-
-While [`editor.command`](config.md#config-keys) is `nvim`, its default, a look shows the
-file in your own Neovim, with your config, plugins and colours. It runs inside the
-companion, so the tree stays beside it. A changed file opens at its first change, and any
-other at its first line. From the file's page, it opens at the line you were on. Lines
-added since the last commit lie on your colour scheme's background for added lines,
-`DiffAdd`, and the deleted ones show between them on its `DiffDelete`.
-
-`l`, `<CR>`, `<Tab>` or a click takes the keys into Neovim. There every key is Neovim's
-own, apart from these. They win over your own mappings in normal mode:
-
-| Keys | Do |
-| --- | --- |
-| `]c`, `[c` | go to the next or previous change, then on to the next or previous changed file |
-| `]f`, `[f` | go to the next or previous file the agent changed |
-| `<C-w>w` | goes to Neovim's next window, then from the last one to the tree |
-| `<C-w>l` | goes to the window on the right, then to the tree; `<C-w>h` when the tree is on the left |
-| `<C-w>t` | switches the tree between all files and [the touched ones](#only-the-touched-files) |
-| `<C-w>z` | ends the look |
-| `<C-w>a` | goes to the agent's pane, which ends the look |
-
-If you [remap](config.md#remapping-keys) one of these actions, Neovim takes only its keys
-that start with `Ctrl`, `]` or `[`, because any other key types or edits there.
-
-While the keys are in Neovim, each key the companion shows is one that works there: the
-switch under the header shows `^wt`, not `T`. What has no key there shows without one, as
-the agent's file does in [the corner](#the-corner), and the `?` in the footer goes.
-
-- When you open another file in Neovim, the tree's cursor goes to it, if the tree can show
-  it. Moving the cursor in the tree opens that file in Neovim.
-- `d`, from the tree, shows the page of the diff in Neovim's place, and `d` again brings
-  Neovim back.
-- `:q` in the last window ends Neovim and the look. The next look starts it again.
-- When the agent changes the file, Neovim reads it again. When you have unsaved edits in
-  it, Neovim asks which text to keep.
-
-**Unsaved edits stay.** Ending the look leaves Neovim running with your edits, and the
-next look shows them. Quitting the companion while there are some says
-`unsaved: quit again?` first. That holds only until your next key or click, so a `q` after
-another key asks again. [A rebuild](#rebuilding-the-companion) restarts without asking.
-
-Neovim also keeps your edits in its swap files, the copies it can recover from, even if
-your config turns those off. So after a second `q`, a rebuild, a crash or a closed pane,
-it offers to recover them when you next open the file. Text you haven't given a file name
-counts as unsaved too, but no file you open brings that text back.
-
-The page shows in place of Neovim for a folder, a picture, a file that isn't text and a
-deleted file. It also shows when Neovim isn't on the companion's `PATH` or ends before it
-shows a file, and [the log](reference.md#files) then says why. It needs Neovim 0.12 or
-later.
-
-Your config can tell that it runs here, for example to leave out a file tree of its own:
-`vim.g.agent_filetree` is `true` before the config loads.
 
 ## Opening a file elsewhere
 
@@ -856,8 +779,7 @@ Your config can tell that it runs here, for example to leave out a file tree of 
 - `ga` goes to the pane the companion was opened from. With none, or outside Rex, the
   footer says so.
 - `q` leaves the companion and goes to that pane too. On a page, in the feed and during
-  [the look](#the-look) it only goes back. With [unsaved edits](#neovim-in-the-look) in
-  Neovim, the first `q` only warns you.
+  [the look](#the-look) it only goes back.
 
 ## Name search
 

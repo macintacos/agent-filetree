@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Run every step before a push: set up, then docs-map, scrub, format, lint and test"
 #MISE depends=["setup"]
-#MISE tools={neovim="0.13"}
 #MISE raw_args=true
-# Not in mise.toml, where it would come before the user's own nvim; test pins the same version.
 
 set -euo pipefail
 

@@ -17,7 +17,6 @@ mod keys;
 mod lanes;
 mod look;
 mod menu;
-mod nvim;
 mod page;
 mod palette;
 mod peek;
@@ -73,8 +72,8 @@ const MEDIUM: u16 = 16;
 /// - A file's peek under its row.
 /// - A page, over everything but those keys and the footer, or in a frame beside or below the tree
 ///   in a pane of 100 columns, a loaded picture drawn into its body.
-/// - During a look, all of the above but the page in the tree's own column, and the page or Neovim
-///   over the rest of the frame, with the agent's status and more keys under it.
+/// - During a look, all of the above but the page in the tree's own column, and the page over the
+///   rest of the frame, with the agent's status and more keys under it.
 /// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
 ///   header and the footer, or the open menu beside its row.
 /// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
@@ -136,11 +135,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         };
         app.set_viewport(usize::from(rows.height));
         app.set_areas(rows, beside);
+        header::draw_place(frame, app, place);
         if let Some(beside) = beside {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
-        // After the page, which settles whether Neovim has the keys and so what the switch names.
-        header::draw_place(frame, app, place);
         draw_tree(frame, app, rows, now);
         rows
     };
@@ -491,7 +489,6 @@ pub(crate) mod tests {
 
     use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
     use agent_filetree::keymap::KeySequence;
-    use agent_filetree::nvim;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::rex;
@@ -504,14 +501,12 @@ pub(crate) mod tests {
     };
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
-    use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    use std::sync::atomic::Ordering;
     use std::sync::{Arc, LazyLock};
 
     use agent_filetree::preview::{
-        Content, LineKind, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
+        Content, LineKind, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
     };
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::{Color, Modifier};
@@ -771,20 +766,6 @@ pub(crate) mod tests {
         insta::assert_snapshot!(terminal.backend());
     }
 
-    #[test]
-    fn inspects_diff_draws_at_the_resized_width() {
-        let mut app = app_with_an_edit("<C-w>j<Space>");
-        let job = app.take_preview_request().expect("a request");
-        assert_eq!(job.path, Path::new(test_fs::ROOT).join("README.md"));
-
-        // Beside the tree, the page gets 60 % of the columns, two of them its border and two its
-        // margins.
-        render_pane(&mut app, 100, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 56);
-        render_pane(&mut app, 200, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 116);
-    }
-
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
     pub(super) fn land_diff(app: &mut App, count: usize) {
         let job = app.take_preview_request().expect("a request");
@@ -796,49 +777,14 @@ pub(crate) mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(Content::Diff {
+            content: Arc::new(Content::Diff {
                 patch: Patch {
                     lines: lines.collect(),
                 },
-                paged: None,
                 truncated: false,
-                pager_failed: None,
-            })),
+            }),
         };
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
-    }
-
-    /// The pane of a look that [`type_in_nvim`] opens.
-    pub(super) const LOOK: (u16, u16) = (113, 20);
-
-    /// Opens a look on README.md, which the agent edited, and gives its Neovim the keys.
-    pub(super) fn type_in_nvim(app: &mut App) {
-        let fs = test_fs::fixture_fs();
-        press(app, "G");
-        render_pane(app, 34, LOOK.1);
-        press(app, "<Space>");
-        locate(app);
-        flow_for_input(app, &Event::Resize(LOOK.0, LOOK.1), &fs);
-        render_pane(app, LOOK.0, LOOK.1);
-        land_diff(app, 1);
-        render_pane(app, LOOK.0, LOOK.1);
-
-        let shows = nvim::News::Shows {
-            path: Path::new(test_fs::ROOT).join("README.md"),
-            by_user: false,
-        };
-        let screen = nvim::News::Screen(Box::new(nvim::Screen {
-            cells: Buffer::empty(Rect::new(0, 0, 77, 17)),
-            cursor: None,
-            shape: nvim::CursorShape::Block,
-        }));
-        for news in [shows, screen] {
-            flow_for_event(app, AppEvent::Nvim(news), &fs);
-        }
-        render_pane(app, LOOK.0, LOOK.1);
-        press(app, "<Tab>");
-        render_pane(app, LOOK.0, LOOK.1);
-        assert!(app.is_nvim_keyed());
     }
 
     #[test]
@@ -890,7 +836,6 @@ pub(crate) mod tests {
         render_pane(&mut app, 100, 16);
         for open in ["d", "<C-w>j<Space>"] {
             press(&mut app, open);
-            assert!(app.take_preview_request().is_none());
             render_pane(&mut app, 100, 16);
             land_diff(&mut app, 50);
         }
@@ -943,7 +888,7 @@ pub(crate) mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: PreviewKind::File,
-            outcome: Outcome::Loaded(Arc::new(Content::Picture(picture))),
+            content: Arc::new(Content::Picture(picture)),
         };
         flow_for_event(app, AppEvent::Previewed(done), &fs);
     }
@@ -1748,10 +1693,10 @@ pub(crate) mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(Content::Text {
+            content: Arc::new(Content::Text {
                 lines: vec![Line::raw("one")],
                 truncated: None,
-            })),
+            }),
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
 

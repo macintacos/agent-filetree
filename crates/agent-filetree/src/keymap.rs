@@ -121,12 +121,6 @@ impl From<&KeyEvent> for Key {
 }
 
 impl Key {
-    /// The key in vim's notation; `None` for one that has no name in it.
-    #[must_use]
-    pub fn notation(&self) -> Option<String> {
-        key_name(self.code).map(|_| self.to_string())
-    }
-
     fn label(&self, enter: &str) -> String {
         let name = match self.code {
             KeyCode::Char(' ') => "space".to_owned(),

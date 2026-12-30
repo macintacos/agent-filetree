@@ -257,7 +257,7 @@ mod tests {
     use std::num::NonZeroUsize;
     use std::sync::Arc;
 
-    use agent_filetree::preview::{Outcome, Patch, PreviewDone};
+    use agent_filetree::preview::{Patch, PreviewDone};
     use agent_filetree::rex::Request;
     use agent_filetree::theme::{GlyphSet, Shades};
     use crossterm::event::Event;
@@ -292,9 +292,7 @@ mod tests {
                     line(LineKind::Added, 90, "// end"),
                 ],
             },
-            paged: None,
             truncated: false,
-            pager_failed: None,
         }
     }
 
@@ -315,7 +313,7 @@ mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(content)),
+            content: Arc::new(content),
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
         app

@@ -83,10 +83,6 @@ must also hold from 28 to 48 columns and at 16 rows.
   to find the way to a bigger view or back out of one. A quiet row names three or so keys
   that help with what is under the cursor, and changes with it. It never names a key that
   would do nothing. The keys sheet is for everything else.
-- **Show a file at length in the user's own editor.** A look puts their Neovim beside the
-  tree, with their colours and keys, because no viewer of the companion's would be as
-  familiar. The companion keeps only the keys that go to another change, another file, the
-  tree, the touched files, the agent or the way out.
 - **Give the name the room.** In a narrow pane, drop counts, folders and words before you
   cut a name.
 - **Say trouble in words.** A denial, a failure or a missing agent gets a word beside its

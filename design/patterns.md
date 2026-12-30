@@ -295,10 +295,11 @@ says which, the most useful first, for each place:
 - **Under a look**, at the right end of its line.
 
 Name three or so, in one to three plain words that say where the key leads, not what it is
-called: `next file`, `to the tree`. Leave out a key that would do nothing now. Every view
-that names a key takes it from `App::key_for`, never from the keymap, because Neovim has
-its own use for most keys while it has them. The words are the same as the keys sheet's
-and the menu's for the same thing, so a look is `fullscreen` in all three.
+called: `next file`, `to the tree`. Leave out a key that would do nothing now. Leave out
+`]c next change` once the page has no change below its cursor, or the peek shows the
+file's last, because `]c` then goes to the next file, as `w` does. The words are the same
+as the keys sheet's and the menu's for the same thing, so a look is `fullscreen` in all
+three.
 
 What gives way: the hints after the third, then the long words for short ones, such as
 `full`, then the last hints. Under the pointer a hint takes `Hover`, as every control
@@ -435,11 +436,12 @@ A page with fewer than 16 rows of its own keeps only the first of the header's r
 activity opens under a page as it does under the tree, and whichever of the two lacks the
 keys keeps its cursor on `Hover`.
 
-The companion draws the diff itself, with `ui/code.rs`, on a page with fewer than 60
-columns of text. Over the tree that is a pane under 62 columns, and a frame beside the
-tree needs a wider one. A peek shares the sign, the ground and the syntax colours:
+The companion draws every diff itself, with `ui/code.rs`. A page is wide from 60 columns
+of text, which is a pane of 62 columns over the tree, and more for a frame beside it. A
+peek shares the sign, the ground and the syntax colours:
 
-- **Sign:** `+` or `-` in column 0, in green or red. The code starts in column 2.
+- **Sign:** `+` or `-` in green or red, in column 0, or after the numbers on a wide page.
+  The code starts two columns after it.
 - **Ground:** `Ground::Added` or `Ground::Removed`, which the cursor's band steps over.
   Where the terminal reports no colours, the code is green or red instead.
 - **Code:** in its syntax colours, on every line, so that a changed line still reads as
@@ -447,7 +449,8 @@ tree needs a wider one. A peek shares the sign, the ground and the syntax colour
 - **Hunks:** a blank row, then where the change is, in `Ink::Quiet`, such as
   `line 48 · impl Sessions`. `preview/scope.rs` keeps git's scope text only when it opens
   a function or a type, because git also names an import. It starts the text at the word
-  that opens it, so `pub(crate) async fn load` reads `fn load` and fits 28 columns.
+  that opens it, so `pub(crate) async fn load` reads `fn load` and fits 28 columns. A wide
+  page leaves out `line 48`, because the gutter says it.
 - **Indent:** a hunk drops the indent its lines share, and each level takes two columns
   whatever the file spends on one. `app/indent.rs` finds the file's level. A wider page
   keeps the file's own indent.
@@ -457,9 +460,8 @@ tree needs a wider one. A peek shares the sign, the ground and the syntax colour
   covers every row of the line, and `j` and `k` take the line as one. A count with `gg` or
   `G` goes to that line of the file, or in a diff to the nearest one it shows.
 
-There is no gutter of line numbers there, because it costs 4 or 5 of 34 cells. The hunks
-and the footer give the numbers. In a wider page the user's own pager draws the diff, and
-the companion draws the numbers where no pager does.
+A wide page numbers its lines in a gutter, before the signs. A narrower one has no gutter,
+because it costs 4 or 5 of 34 cells, and the hunks and the footer give the numbers.
 
 A view always says why it is empty. A file or folder with nothing to draw says why in
 `Ink::Quiet` where its code would start: `empty file`, `binary · 10 KB`, `not on disk`,
@@ -499,18 +501,7 @@ field.
 
 A look gives a file the whole Rex window. `app/look.rs` asks Rex to zoom the pane, and the
 tree keeps its width, its side and its scroll, so nothing the user was reading moves. The
-file fills the rest, in a frame.
-
-What fills the frame is the user's own Neovim when that is their editor, so that reading
-and editing the file is what they know. `ui/nvim.rs` copies its screen as it is, on the
-whole inside of the frame. It opens a changed file at its first change, or at the line the
-user was on in the page. Lines added since the last commit lie on the user's `DiffAdd`,
-and deleted ones show between them on `DiffDelete`, so the agent's work stands out in
-their own scheme. The terminal's cursor is Neovim's while Neovim has the keys, in the
-shape it asks for. `app/nvim.rs` keeps the few keys that go to another change, another
-file, the tree, the touched files, the agent or the way out. `d` from the tree trades it
-for the page of the diff, with the user's own pager. A folder, a picture and whatever else
-isn't text show their page too, and so does every file for a user of another editor.
+page fills the rest, in its frame.
 
 It is the last of three steps: `l` goes from the row to its peek, to its page, to the
 whole window, and `h` goes back one step at a time. `<Space>` goes straight to the window
@@ -523,7 +514,7 @@ never stands empty.
 
 `ui/look.rs` draws the row under the frame. At the left it says what the agent in the
 covered pane is doing, or what it needs. At the right are the [hints](#hints), for the
-tree or for the file, whichever has the keys. `back` is the last, so it stays in the
+tree or for the page, whichever has the keys. `back` is the last, so it stays in the
 corner. `ga answer` joins while the agent waits. The status keeps 16 cells, so in a narrow
 window the hints furthest from `back` go first, then the status loses its end.
 

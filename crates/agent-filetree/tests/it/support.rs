@@ -16,11 +16,10 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -125,35 +124,9 @@ pub fn isolated_command(program: &str, dir: &Path) -> Command {
     cmd
 }
 
-/// Writes to `path` a script that runs `command`'s program in its environment, with the script's
-/// own arguments and folder, for code that takes only a program to run.
-pub fn write_script(command: &Command, path: &Path) {
-    let quoted = |text: &OsStr| format!("'{}'", text.to_str().unwrap().replace('\'', r"'\''"));
-    let environment = command.get_envs().map(|(name, value)| {
-        let name = name.to_str().unwrap();
-        value.map_or_else(
-            || format!("unset {name}\n"),
-            |value| format!("export {name}={}\n", quoted(value)),
-        )
-    });
-    let script = format!(
-        "#!/bin/sh\n{}exec {} \"$@\"\n",
-        environment.collect::<String>(),
-        quoted(command.get_program())
-    );
-
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// Runs git in `dir` through [`isolated_command`].
 pub fn git(dir: &Path, args: &[&str]) -> Output {
-    isolated_command("git", dir)
-        .args(args)
-        // Git's default `auto` colour is off when TERM is unset or `dumb`, as on CI.
-        .env("TERM", "xterm-256color")
-        .output()
-        .unwrap()
+    isolated_command("git", dir).args(args).output().unwrap()
 }
 
 /// [`git`] as a `GitRunner`, so code under test reads no user config.

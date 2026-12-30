@@ -22,8 +22,8 @@ use super::feed::time_ago;
 use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
 use super::{
-    MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, nvim, printable,
-    root_name, saturate,
+    MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, printable, root_name,
+    saturate,
 };
 use crate::app::{App, Body, DiffBody, FileToVisit, Gutter, NEXT_CHANGED, PageRow, Part, Target};
 
@@ -48,17 +48,14 @@ pub(super) enum Spot {
 
 /// Draws the page that shows in `area`, the open feed line's or else the file's, laying it out for
 /// its body with `App::lay_out_inspect` or `App::lay_out_page`, and places a target on the row that
-/// goes back and on each row of the body. In a frame, Neovim's screen takes the body's place while
-/// it shows.
+/// goes back and on each row of the body.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now: SystemTime) {
     app.time_page(now);
-    let inside = Block::bordered().inner(area);
     let (rows, body) = match spot {
         Spot::Cover => (area, draw_header(frame, app, area, now)),
         Spot::Frame => {
-            // Before the page's own layout, which takes the line it lands on.
-            app.lay_out_nvim(inside);
-            (inside.inner(MARGIN), inside.inner(MARGIN))
+            let inside = Block::bordered().inner(area).inner(MARGIN);
+            (inside, inside)
         }
     };
 
@@ -80,10 +77,6 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
             app.place_target(control, Target::Expander);
             expander::light(frame.buffer_mut(), app, control, Glyph::Centred);
         }
-    }
-    if app.is_nvim_shown() {
-        nvim::draw(frame, app, inside);
-        return;
     }
     draw_rows(frame, app, body, &fields, now);
     ground::draw_ends(frame, app, rows);
@@ -291,7 +284,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         let title = inspect::title(line, &line_context(app, now), room);
         (title, None)
     } else {
-        let mark = if app.shown_kind() == PreviewKind::Diff && !app.is_nvim_shown() {
+        let mark = if app.shown_kind() == PreviewKind::Diff {
             " diff "
         } else {
             ""
@@ -319,12 +312,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     if let Some(control) = control {
         block = block.title(control.right_aligned());
     }
-    // Neovim says its own on its status line.
-    let status: Vec<String> = if app.is_nvim_shown() {
-        Vec::new()
-    } else {
-        shortfalls(app).into_iter().chain(line(app)).collect()
-    };
+    let status: Vec<String> = shortfalls(app).into_iter().chain(line(app)).collect();
     if !status.is_empty() {
         let status = status.join(&format!(" {} ", glyphs.separator));
         let status = Line::styled(format!(" {status} "), ink(Ink::Quiet));
@@ -351,13 +339,12 @@ pub(super) fn shortfalls(app: &App) -> Vec<String> {
     content.map_or_default(notes)
 }
 
-/// Says that the page's file is still loading, or which pager is still drawing its diff.
+/// Says that the page's file is still loading.
 fn draw_loading(frame: &mut Frame, app: &App, body: Rect) {
     let Some(row) = body.rows().next() else {
         return;
     };
-    let what = app.preview_drawing().unwrap_or("loading");
-    let text = format!("{what}{}", app.glyphs().ellipsis);
+    let text = format!("loading{}", app.glyphs().ellipsis);
 
     let quiet = app.shades().ink(Ink::Quiet);
     frame.render_widget(Span::styled(text, quiet), code_area(Body::Loading, row));
@@ -440,7 +427,7 @@ fn draw_row(
             }
         }
         PageRow::Committed => {
-            let area = code_area(shown_body(app, area.width), area);
+            let area = code_area(shown_body(app), area);
             let words = committed(app, now).unwrap_or_default();
             frame.render_widget(Span::styled(words, quiet), area);
         }
@@ -451,12 +438,12 @@ fn draw_row(
 
 /// Draws one row of the content, behind its line number in a page with room for one.
 fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
-    let body = shown_body(app, area.width);
+    let body = shown_body(app);
     let shades = app.shades();
     let quiet = Style::new().fg(shades.ink(Ink::Quiet));
     let buf = frame.buffer_mut();
     let line = match body {
-        Body::Text(lines) | Body::Paged(lines) => lines.get(part.line),
+        Body::Text(lines) => lines.get(part.line),
         Body::Patch(lines) => lines.get(part.line).map(|line| &line.text),
         Body::Empty | Body::Notice | Body::Loading => None,
     };
@@ -480,13 +467,13 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
         buf.set_span(area.x + x, area.y, &Span::styled(words, quiet), room);
         return;
     }
-    if kind == LineKind::Note && !matches!(body, Body::Paged(_)) {
+    if kind == LineKind::Note {
         let x = code_x.min(area.width);
         let shown = shown.patch_style(quiet);
         buf.set_line(area.x + x, area.y, &shown, area.width - x);
         return;
     }
-    if matches!(kind, LineKind::File | LineKind::Note) {
+    if kind == LineKind::File {
         buf.set_line(area.x, area.y, &shown, area.width);
         return;
     }
@@ -518,12 +505,12 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
     code::lay_kind(buf, area, &shades, kind, Ground::Plain);
 }
 
-/// What the page that shows draws in a body `width` columns wide.
-fn shown_body(app: &App, width: u16) -> Body<'_> {
+/// What the page that shows draws.
+fn shown_body(app: &App) -> Body<'_> {
     match app.inspect_diff() {
-        Some(DiffBody::Loaded(content)) => Body::of(Some(content), width),
+        Some(DiffBody::Loaded(content)) => Body::of(Some(content)),
         Some(_) => Body::Empty,
-        None => Body::of(app.shown_content(), width),
+        None => Body::of(app.shown_content()),
     }
 }
 
@@ -584,9 +571,10 @@ fn page_notice(app: &App, width: u16, now: SystemTime) -> Option<String> {
         Some(DiffBody::Loaded(content)) => content,
         Some(DiffBody::Absent) => return None,
         Some(DiffBody::OutsideTree) => return Some("outside the tree".to_owned()),
-        Some(DiffBody::Loading { drawing }) => {
-            let what = drawing.or_else(|| app.is_page_slow(now).then_some("loading"))?;
-            return Some(format!("{what}{}", glyphs.ellipsis));
+        Some(DiffBody::Loading) => {
+            return app
+                .is_page_slow(now)
+                .then(|| format!("loading{}", glyphs.ellipsis));
         }
     };
 
@@ -642,19 +630,14 @@ pub(super) fn notice(content: &Content, width: u16, glyphs: &Glyphs) -> Option<S
     Some(text)
 }
 
-/// What a page says besides the lines of `content`: the pager that failed, that only its start
-/// shows, or a picture's size.
+/// What a page says besides the lines of `content`: that only its start shows, or a picture's
+/// size.
 fn notes(content: &Content) -> Vec<String> {
     let start = MAX_BYTES / (1024 * 1024);
     match content {
         Content::Diff {
-            truncated,
-            pager_failed,
-            ..
-        } => {
-            let cut = truncated.then(|| format!("first {start} MiB of the diff"));
-            pager_failed.iter().cloned().chain(cut).collect()
-        }
+            truncated: true, ..
+        } => vec![format!("first {start} MiB of the diff")],
         Content::Text {
             truncated: Some(len),
             ..
@@ -675,7 +658,7 @@ mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::preview::{
-        Highlighter, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewJob,
+        Highlighter, Patch, PatchLine, Picture, PreviewDone, PreviewJob,
     };
     use agent_filetree::rex::Request;
     use agent_filetree::tree::GitStatus;
@@ -715,9 +698,7 @@ mod tests {
     fn diff(lines: Vec<PatchLine>) -> Content {
         Content::Diff {
             patch: Patch { lines },
-            paged: None,
             truncated: false,
-            pager_failed: None,
         }
     }
 
@@ -732,7 +713,7 @@ mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
-            outcome: Outcome::Loaded(Arc::new(content)),
+            content: Arc::new(content),
         };
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
     }
@@ -946,24 +927,6 @@ mod tests {
             press(&mut app, keys);
             assert_eq!(app.page_line(), NonZeroUsize::new(line), "{keys}");
         }
-    }
-
-    #[test]
-    fn a_count_goes_by_rows_where_a_pager_drew_the_diff() {
-        let drawn = Content::Diff {
-            patch: Patch {
-                lines: vec![line(LineKind::Added, 1, "new")],
-            },
-            paged: Some(vec![Line::raw("from delta"); 5]),
-            truncated: false,
-            pager_failed: None,
-        };
-        let mut app = on_readme(drawn);
-        render_sized(&mut app, 72, 30);
-
-        press(&mut app, "3G");
-
-        assert_eq!(app.page_cursor_rows(), 2..3);
     }
 
     #[test]
@@ -1212,26 +1175,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_names_the_pager_still_drawing_its_diff() {
-        let mut app = typed("7jd");
-        let job = app.take_preview_request().expect("a request");
-        let drawing = AppEvent::Previewed(PreviewDone {
-            path: job.path,
-            kind: PreviewKind::Diff,
-            outcome: Outcome::Drawing {
-                pager: "delta".to_owned(),
-            },
-        });
-        flow_for_event(&mut app, drawing, &test_fs::fixture_fs());
-
-        render_sized(&mut app, 72, 20);
-        let terminal = render_after(&mut app, (72, 20), Duration::from_millis(200));
-
-        let row = row_text(&terminal, 3);
-        assert_eq!(row.trim_end(), format!("{:6}delta~", ""));
-    }
-
-    #[test]
     fn the_footer_says_what_the_page_is_short_of_and_the_line_it_is_on() {
         let start = || Content::Text {
             lines: vec![Line::raw("a"), Line::raw("b")],
@@ -1382,9 +1325,7 @@ mod tests {
                 patch: Patch {
                     lines: vec![line(LineKind::Added, 7, "a")],
                 },
-                paged: None,
                 truncated: true,
-                pager_failed: Some("delta timed out".to_owned()),
             },
         );
 
@@ -1393,8 +1334,7 @@ mod tests {
         let row = |y| row_text(&terminal, y);
         assert!((0..4).any(|y| row(y).ends_with(" diff +")));
         assert!(
-            (6..12)
-                .any(|y| row(y).ends_with(" delta timed out - first 1 MiB of the diff - line 7 +")),
+            (6..12).any(|y| row(y).ends_with(" first 1 MiB of the diff - line 7 +")),
             "{}",
             terminal.backend()
         );

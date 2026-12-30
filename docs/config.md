@@ -29,8 +29,8 @@ open = ["l"]
 open_page = ["<CR>"]
 navigate_up = ["-"]
 go_to_agent_file = ["f"]
-next_changed = ["w", "]f"]
-prev_changed = ["b", "[f"]
+next_changed = ["w"]
+prev_changed = ["b"]
 next_change = ["]c"]
 prev_change = ["[c"]
 menu = ["m"]
@@ -43,10 +43,10 @@ shell = ["t"]
 default_app = ["gx"]
 quick_look = ["gq"]
 toggle_details = ["I"]
-toggle_touched = ["T", "<C-w>t"]
+toggle_touched = ["T"]
 toggle_dotfiles = ["H"]
 toggle_gitignored = ["zg"]
-go_to_agent = ["ga", "<C-w>a"]
+go_to_agent = ["ga"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -56,7 +56,7 @@ toggle_auto_collapse = ["zA"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
-look = ["<Space>", "<C-w>z"]
+look = ["<Space>"]
 toggle_preview = ["P"]
 toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
@@ -159,19 +159,10 @@ command = "nvim"
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](behaviour.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
-When `editor.command` names `nvim`, a file shown `fullscreen` opens
-[in Neovim](behaviour.md#neovim-in-the-look) too. The companion starts that one itself,
-from its own `PATH`. With any other editor, `fullscreen` shows the file's page.
-
 `theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
 boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8, or where
 `TERM` is `dumb` or `linux`, set `"text"`, or `"auto"` to have the companion pick `text`
 there. `auto` can't detect a missing Nerd Font either.
-
-No config key picks the diff's pager. A page of 60 columns or more uses the pager your git
-config names for `git diff`, such as delta, as
-[The diff and the file](behaviour.md#the-diff-and-the-file) describes. A peek and a
-narrower page never run a pager. `preview.diff_groups` applies at every width.
 
 ## Palette overrides
 
@@ -190,26 +181,26 @@ lights are mixed from the colours of the calls they stand for.
 
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
-| `black` | 0 | nothing of its own; pagers may use it |
+| `black` | 0 | nothing of its own |
 | `red` | 1 | deleted files and lines, denied calls, errors, conflicts, broken links, and the footer's messages about what a key could not do |
 | `green` | 2 | files the agent created, the icons of shell scripts, added lines, and in a diff that lists files, the letter of an added or untracked one; the names of functions in code |
 | `yellow` | 3 | files the agent edited, the icons of JavaScript, JSON and licence files, warnings, and in a diff that lists files, the letter of a modified or renamed one; strings in code |
 | `blue` | 4 | folders, read files, and the icons of Markdown, TypeScript, Python and Docker files; numbers, constants and headings in code |
 | `magenta` | 5 | the icons of Rust files, `Cargo.toml` and `Cargo.lock`, images, and the instruction files an agent loads, such as `AGENTS.md`; keywords in code |
-| `cyan` | 6 | the icons of other TOML files, of YAML, Go and TSX files, and of symlinks, and the accent: running calls, the corner's icon while the agent works, [the keys on screen](behaviour.md#the-keys-on-screen) and on the keys sheet, the line beside a peek, the file the corner points at, the active region's border, and a diff's hunk headers; types in code |
-| `white` | 7 | nothing of its own; pagers may use it |
+| `cyan` | 6 | the icons of other TOML files, of YAML, Go and TSX files, and of symlinks, and the accent: running calls, the corner's icon while the agent works, [the keys on screen](behaviour.md#the-keys-on-screen) and on the keys sheet, the line beside a peek, the file the corner points at, and the active region's border; types in code |
+| `white` | 7 | nothing of its own |
 | `bright_black` | 8 | comments in code, and muted text when your terminal doesn't report its colours |
-| `bright_red` | 9 | nothing of its own; pagers may use it |
-| `bright_green` | 10 | nothing of its own; pagers may use it |
-| `bright_yellow` | 11 | nothing of its own; pagers may use it |
-| `bright_blue` | 12 | nothing of its own; pagers may use it |
-| `bright_magenta` | 13 | nothing of its own; pagers may use it |
-| `bright_cyan` | 14 | nothing of its own; pagers may use it |
-| `bright_white` | 15 | nothing of its own; pagers may use it |
+| `bright_red` | 9 | nothing of its own |
+| `bright_green` | 10 | nothing of its own |
+| `bright_yellow` | 11 | nothing of its own |
+| `bright_blue` | 12 | nothing of its own |
+| `bright_magenta` | 13 | nothing of its own |
+| `bright_cyan` | 14 | nothing of its own |
+| `bright_white` | 15 | nothing of its own |
 
-- Syntax highlighting uses these colours too, so it follows your overrides. So does a diff
-  pager's output in the 16 colours. A pager's 24-bit colours don't change, and neither do
-  its 256-colour ones (indexes 16–255).
+Your [tool signs](#tool-signs) can use any of the 16.
+
+- Syntax highlighting uses these colours too, so it follows your overrides.
 - You can't override the default text and background colours. The companion's greys are
   steps between the two: counts, ages, ignored files, files deleted in an earlier turn,
   the old rows of moved files, and the header's and footer's quiet text. The text colour

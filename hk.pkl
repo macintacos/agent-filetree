@@ -56,8 +56,6 @@ local formatters = new Mapping<String, Step> {
   }
 
   ["Python(Format)    [[builtins.ruff_format]]"] = Builtins.ruff_format
-
-  ["Lua(Format)       [[builtins.stylua]]"] = Builtins.stylua
 }
 
 // Linters — check rules without rewriting.
@@ -107,8 +105,6 @@ local linters = new Mapping<String, Step> {
     env { ["UV_PREVIEW"] = "1" }
   }
 
-  ["Lua(Lint)         [[builtins.selene]]"] = Builtins.selene
-
   // GitHub Actions workflows. zizmor logs to stderr, which hk shows even on a
   // pass, so it runs quiet; offline keeps commits off the network.
   // `fix = null` keeps its --fix from rewriting a workflow mid-commit.
@@ -155,7 +151,6 @@ hooks {
             "Cargo.lock",
             "rust-toolchain.toml",
             "**/*.ts",
-            "**/*.lua",
             "**/package.json",
             "**/bun.lock",
             "scripts/*.py",

@@ -7,13 +7,11 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU16;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
-    Content, DiffGroups, PAGER_MIN_WIDTH, Patch, PreviewDone, PreviewJob, PreviewKind,
-    PreviewPosition,
+    Content, DiffGroups, Patch, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
 };
 use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId};
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Outcome};
@@ -161,13 +159,11 @@ pub(super) struct PreviewState {
 }
 
 impl PreviewState {
-    /// Records the page's width in `width`, 0 for a peek, which the caller may share with another
-    /// view.
-    pub(super) fn new(width: Arc<AtomicU16>) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             mode: Mode::Hidden,
             keeps_peek: false,
-            loader: Loader::new(PreviewKind::File, width),
+            loader: Loader::new(PreviewKind::File),
             picked_by: PickedBy::Key,
             hunks: Vec::new(),
             unit: Unit::KEPT,
@@ -280,11 +276,7 @@ impl PreviewState {
 /// Performs `action` when it is one of this module's.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     match action {
-        a if a == &TOGGLE_DIFF => {
-            if !app.trade_nvim() {
-                app.toggle_diff();
-            }
-        }
+        a if a == &TOGGLE_DIFF => app.toggle_diff(),
         a if a == &TOGGLE_PREVIEW => app.toggle_kept_peek(),
         a if a == &SWITCH_REGION => match app.preview.mode {
             Mode::Beside { .. } => app.enter_page(),
@@ -369,11 +361,6 @@ impl App {
         self.preview.loader.content()
     }
 
-    /// The pager still drawing the diff the page waits on, once it is slow.
-    pub fn preview_drawing(&self) -> Option<&str> {
-        self.preview.loader.drawing()
-    }
-
     /// The path of the file's page on screen, which stays the one before while the next loads.
     pub fn shown_path(&self) -> Option<&Path> {
         match &self.preview.held {
@@ -402,7 +389,7 @@ impl App {
     /// once that is slow. A frame that draws a page calls it first.
     pub fn time_page(&mut self, now: SystemTime) {
         let is_waiting = match self.inspect_diff() {
-            Some(body) => matches!(body, DiffBody::Loading { .. }),
+            Some(body) => matches!(body, DiffBody::Loading),
             None => self.is_file_loading(),
         };
         if !is_waiting {
@@ -536,32 +523,13 @@ impl App {
 
     /// The line the peek's change starts on.
     fn peek_line(&self) -> Option<NonZeroUsize> {
-        self.change_line(self.preview.hunks.get(self.preview.change)?)
-    }
-
-    fn change_line(&self, hunk: &Range<usize>) -> Option<NonZeroUsize> {
         let patch = self.preview.patch()?;
+        let hunk = self.preview.hunks.get(self.preview.change)?;
 
         patch.lines[patch.first_change(hunk)].number
     }
 
-    /// Where the file's page goes once it is next laid out.
-    pub(super) fn page_landing(&self) -> Option<Landing> {
-        self.preview.page.landing()
-    }
-
-    /// The line of the loaded file at [`Self::page_landing`].
-    pub(super) fn landing_line(&self) -> Option<NonZeroUsize> {
-        let hunks = &self.preview.hunks;
-        match self.page_landing()? {
-            Landing::Line(line) => Some(line),
-            Landing::Change(change) => self.change_line(hunks.get(change)?),
-            Landing::LastChange => self.change_line(hunks.last()?),
-        }
-    }
-
-    /// Lays the page out in a body `width` columns wide and `height` rows tall, and asks again for
-    /// a diff that is now wide enough for the user's pager to draw.
+    /// Lays the page out in a body `width` columns wide and `height` rows tall.
     pub fn lay_out_page(&mut self, width: u16, height: usize) {
         let shape = Shape {
             width,
@@ -570,35 +538,26 @@ impl App {
             has_next: self.has_next_file_to_visit(),
         };
         let preview = &mut self.preview;
-        preview.loader.set_width(width);
 
         let (page, content) = match &mut preview.held {
             Some(held) => (&mut held.page, Some(&*held.content)),
             None => (&mut preview.page, preview.loader.content()),
         };
-        page.lay_out(Body::of(content, width), shape, height);
+        page.lay_out(Body::of(content), shape, height);
     }
 
     /// Points inspect at the feed cursor's call while it is open, or else the peek or the page at
     /// its node, then hands over the job that view waits on, once; the loop calls it before each
-    /// draw and after it, and submits the job to the `Previewer`. In a pane wide enough for the
-    /// user's pager, a page's diff goes after the draw that gives the page its width.
+    /// draw and after it, and submits the job to the `Previewer`.
     pub fn take_preview_request(&mut self) -> Option<PreviewJob> {
-        let has_room_for_pager = self.frame_columns() >= PAGER_MIN_WIDTH;
         let loader = if self.follow_feed() {
             &mut self.inspect.diff
         } else {
             self.follow_cursor();
-            if self.preview.mode == Mode::Peek {
-                self.preview.loader.set_width(0);
-            }
             self.lay_out_peek();
             &mut self.preview.loader
         };
 
-        if has_room_for_pager && loader.awaits_width() {
-            return None;
-        }
         loader.take_request()
     }
 
@@ -849,7 +808,7 @@ impl App {
 
     /// Switches the open file between its diff and its lines, its page staying on its line, or opens
     /// the page of the cursor's diff when nothing on it is open.
-    pub(super) fn toggle_diff(&mut self) {
+    fn toggle_diff(&mut self) {
         let is_open = match self.preview.mode {
             Mode::Hidden => false,
             Mode::Peek => self.is_peek_on_cursor(),
@@ -1054,7 +1013,7 @@ impl App {
     /// Points a peek that stays under the cursor, or a page, at the cursor's node; the file keeps
     /// its view while it stays the same one, but a peek of a file git now sees otherwise opens in
     /// the view for that. Closes a peek whose row the tree no longer shows.
-    pub(super) fn follow_cursor(&mut self) {
+    fn follow_cursor(&mut self) {
         match self.preview.mode {
             Mode::Hidden | Mode::Peek if self.preview.keeps_peek => self.follow_with_peek(),
             Mode::Hidden => return,
@@ -1171,8 +1130,7 @@ impl App {
     }
 
     /// Shows a loaded file or diff wherever it is still waited on, or is the refresh of the
-    /// diff shown, in a peek, a page, inspect or several; a stale result is dropped. A diff's slow
-    /// pager is named only while nothing else shows.
+    /// diff shown, in a peek, a page, inspect or several; a stale result is dropped.
     pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
         let older = self
             .follows_new_changes_with_peek()
@@ -1181,11 +1139,11 @@ impl App {
         let inspect_applied = self.inspect.diff.apply(done.clone());
         let preview_applied = self.preview.loader.apply(done);
         match inspect_applied {
-            Applied::Dropped | Applied::Drawing => {}
+            Applied::Dropped => {}
             Applied::Opened | Applied::Refreshed => self.inspect.page.change(None),
         }
         match preview_applied {
-            Applied::Dropped | Applied::Drawing => {}
+            Applied::Dropped => {}
             Applied::Opened => self.place_opened(),
             Applied::Refreshed => self.place_refreshed(older.as_ref()),
         }
@@ -1272,6 +1230,11 @@ impl App {
         true
     }
 
+    /// Whether the file has a change after the one the peek is at.
+    pub(super) fn has_peek_change_below(&self) -> bool {
+        self.preview.change + 1 < self.preview.hunks.len()
+    }
+
     /// Moves the open page's cursor to the change after or before it, and says whether there is one.
     pub(super) fn step_page(&mut self, direction: Direction) -> bool {
         if self.inspected().is_some() {
@@ -1279,6 +1242,11 @@ impl App {
         } else {
             self.preview.page.step_change(direction)
         }
+    }
+
+    /// Whether the page has a change below its cursor.
+    pub(super) fn has_change_below(&self) -> bool {
+        self.page().has_change_below()
     }
 
     /// Opens the cursor's file at its first or last change, in a peek unless a page or the place
@@ -1296,10 +1264,8 @@ impl App {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::sync::atomic::Ordering;
-
     use agent_filetree::git_status::GitRead;
-    use agent_filetree::preview::{LineKind, Outcome, PatchLine, Picture, Reading};
+    use agent_filetree::preview::{LineKind, PatchLine, Picture, Reading};
     use agent_filetree::rex::{News, Request};
     use crossterm::event::Event;
     use image::DynamicImage;
@@ -1334,9 +1300,7 @@ pub(super) mod tests {
             patch: Patch {
                 lines: hunks.collect(),
             },
-            paged: None,
             truncated: false,
-            pager_failed: None,
         }
     }
 
@@ -1344,7 +1308,7 @@ pub(super) mod tests {
         PreviewDone {
             path,
             kind,
-            outcome: Outcome::Loaded(Arc::new(content)),
+            content: Arc::new(content),
         }
     }
 
@@ -1953,124 +1917,6 @@ pub(super) mod tests {
         );
     }
 
-    fn drawing(path: PathBuf, pager: &str) -> PreviewDone {
-        PreviewDone {
-            path,
-            kind: PreviewKind::Diff,
-            outcome: Outcome::Drawing {
-                pager: pager.to_owned(),
-            },
-        }
-    }
-
-    #[test]
-    fn a_loading_diff_names_its_pager_until_the_diff_lands() {
-        let mut app = on_first_file("d");
-        let path = diff_request(&mut app);
-
-        assert_eq!(
-            app.apply_preview(drawing(path.clone(), "delta")),
-            Flow::Redraw
-        );
-        assert_eq!(app.preview_drawing(), Some("delta"));
-
-        app.apply_preview(diff_done(path, 3));
-        assert_eq!(app.preview_content().map(size), Some(3));
-    }
-
-    #[test]
-    fn a_refreshing_diff_stays_shown_while_its_pager_draws() {
-        let mut app = on_first_file("d");
-        let path = diff_request(&mut app);
-        app.apply_preview(diff_done(path.clone(), 3));
-        app.refresh_diff();
-
-        assert_eq!(app.apply_preview(drawing(path, "delta")), Flow::Continue);
-        assert_eq!(app.preview_content().map(size), Some(3));
-    }
-
-    #[test]
-    fn a_job_draws_at_the_width_the_page_last_drew() {
-        let mut app = on_first_file("d");
-        app.lay_out_page(40, 10);
-
-        let job = app.take_preview_request().expect("a request");
-        assert_eq!(job.width.load(Ordering::Relaxed), 40);
-
-        app.lay_out_page(72, 10);
-        assert_eq!(job.width.load(Ordering::Relaxed), 72);
-    }
-
-    #[test]
-    fn a_diff_in_a_wide_pane_is_asked_for_once_a_frame_has_sized_its_page() {
-        let mut app = wide("d");
-        assert!(app.take_preview_request().is_none());
-        app.lay_out_page(62, 10);
-        answer(&mut app, diff_of(&["one"]));
-        assert!(app.take_preview_request().is_none());
-
-        // The next page is as wide as the last.
-        press(&mut app, "dd");
-        assert_eq!(diff_request(&mut app), cursor_path(&app));
-
-        // One too narrow for the pager is sized too.
-        app.lay_out_page(56, 10);
-        press(&mut app, "dd");
-        assert!(app.take_preview_request().is_none());
-        app.lay_out_page(56, 10);
-        assert_eq!(diff_request(&mut app), cursor_path(&app));
-    }
-
-    #[test]
-    fn a_file_or_a_peek_in_a_wide_pane_is_asked_for_before_the_frame() {
-        let mut app = wide("<CR>");
-        assert_eq!(file_request(&mut app), cursor_path(&app));
-
-        let mut app = wide("ld");
-        assert_eq!(diff_request(&mut app), cursor_path(&app));
-    }
-
-    #[test]
-    fn a_page_that_grows_wide_enough_for_the_pager_opens_its_diff_again() {
-        let mut app = on_first_file("d");
-        app.lay_out_page(40, 10);
-        let path = diff_request(&mut app);
-        app.apply_preview(diff_done(path.clone(), 3));
-        app.lay_out_page(59, 10);
-        assert!(app.take_preview_request().is_none());
-
-        app.lay_out_page(60, 10);
-
-        let job = app.take_preview_request().expect("a request");
-        assert_eq!((job.path, job.reading), (path, Reading::Open));
-    }
-
-    #[test]
-    fn a_page_that_grows_while_its_diff_loads_asks_for_it_again_once_it_lands() {
-        let mut app = on_first_file("d");
-        app.lay_out_page(40, 10);
-        let path = diff_request(&mut app);
-
-        app.lay_out_page(60, 10);
-        assert!(app.take_preview_request().is_none());
-
-        app.apply_preview(diff_done(path.clone(), 3));
-        assert_eq!(diff_request(&mut app), path);
-    }
-
-    #[test]
-    fn a_resize_asks_again_for_the_shown_diff() {
-        let fs = test_fs::fixture_fs();
-        let mut app = on_first_file("d");
-        let path = diff_request(&mut app);
-        app.apply_preview(diff_done(path.clone(), 3));
-
-        let flow = flow_for_input(&mut app, &Event::Resize(120, 40), &fs);
-
-        assert_eq!(flow, Flow::Redraw);
-        assert_eq!(diff_request(&mut app), path);
-    }
-
     #[test]
     fn a_changed_file_opens_in_its_diff() {
         for open in ["l", "<CR>", "P"] {
@@ -2221,7 +2067,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn only_a_refresh_of_the_shown_diff_may_reuse_its_draw() {
+    fn a_refresh_of_the_shown_diff_is_read_as_one() {
         let mut app = on_first_file("d");
         let opened = app.take_preview_request().expect("a request");
         app.apply_preview(diff_done(opened.path.clone(), 3));
