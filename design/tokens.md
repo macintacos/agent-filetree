@@ -77,7 +77,8 @@ With `NO_COLOR` set, the same step drops every colour instead.
   comes before the glyph set's `tools` table.
 
 - **Older signs:** `Shades::receded` draws a sign closer to the background for each call
-  that came after it, and never under a shape's 3:1.
+  that came after it, and never under a shape's 3:1. A row's right end holds `SIGNS` signs
+  at most, the newest included, from `ui/tree_view.rs`.
 
 - **Indexed colours:** `palette` maps an ANSI palette index to a colour.
 
@@ -90,8 +91,12 @@ What each slot means to a user is the table in
   is, how fast it moves, and how long it takes to fade and settle. `Shimmer` says how far
   it has taken each cell at a moment, and `Shades::light` turns that into colours. Nothing
   shimmers past `RUN_CAP`, from `agent_filetree_core`.
+- **One light after another:** `light_starts` says when a call's light starts on a row
+  that already has one. `NEXT_LIGHT` is how far apart two start, and `LIGHT_WAITS` the
+  longest one waits.
 - **The glow after a call:** `AFTERGLOW` sets how long it lasts, `WARM` how strong it is
   next to the light, and `COOLING_FRAME` how often a row that only glows draws.
+- **What git ignores:** `QUIET` is how strong its light and glow are next to any other.
 - **The corner:** `come_up` says how far up what is new in it has come. It takes `GLIDES`,
   on a jump's curve. `Shades::turned` mixes a colour on its way to another. `SLIDE` in
   `app/corner_motion.rs` is the most cells a sign moves.
@@ -105,6 +110,10 @@ What each slot means to a user is the table in
   `Flight` how far it has gone and how warm its trail is behind it.
 - **Rows that change together:** `stroke_step` says how long each waits after the row
   above it, from `STROKE_STEP` and `STROKE_SPREAD`.
+- **A folder that opens:** its rows come out over `UNFOLDS`, on the menu's curve.
+  `unfolded` says how far down them the edge is, `row_unfolded` how far one row has gone,
+  and `UNFOLDING` how many are on their way at once. `folder_opening` says how strongly a
+  folder that the agent's call opened is lit.
 - **A row's menu:** it opens over `MENU_OPENS`, on the curve in `ease_out`, a whole row at
   a time.
 - **A tree on a new root:** it comes up over `TREE_ARRIVES`. `row_arrived` says how far up

@@ -7,10 +7,10 @@ people do with it most. Open the tree and try each step as you read.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/live-dark.gif">
-    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. Folders open to the files the agent works on, which light up as it finds, reads, creates and edits them. The bottom right corner shows an icon for each of its last calls and a failed test run, and at the end it says 3 files changed. The row above it names the most useful keys.">
+    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. Folders open to the files the agent works on, which light up as it finds, reads, creates and edits them, each with signs at the end of its row for what was done. The bottom right corner shows an icon for each of its last calls and a failed test run, and at the end it says 3 files changed. The row above it names the most useful keys.">
   </picture>
   <br>
-  <em>One turn, seen from the tree: a search, a read, two edits, a new file, a test run that fails, another edit, and a run that passes.</em>
+  <em>One turn, seen from the tree: a search, two reads, two edits, a new file, a test run that fails, another edit, and a run that passes.</em>
 </p>
 
 | You want to | Go to |
@@ -63,22 +63,29 @@ glyphs = "plain" # only for a terminal without a Nerd Font
 
 ## Read the tree
 
-Folders are blue. A file's icon and its colour show its type until the agent touches the
-file. Then the icon says what the agent did: a blue eye for read, a yellow pencil for
-edited, a green plus for created, a red bin for deleted. Once a call ends, a coloured name
-means the agent changed that file in its latest turn. The colours are your terminal
-theme's own, so their shades may differ from the pictures here. A light moving across a
-name again and again means a call is working on that file now. A soft glow stays for eight
-seconds after the call. Until the glow has gone, the icon shows
-[which tool](reference.md#the-tools) the agent used, if that tool has a sign. Then it
-shows what the agent did. When a call has changed a file,
-[its row moves once](behaviour.md#how-a-changed-files-row-moves) to show how.
+The icon before a name shows what the row is: a folder, or the file's type. The signs at
+the end of the row show what the agent did there: a blue eye for read, a yellow pencil for
+edited, a green plus for created, a red bin for deleted. A file it read and then edited
+has both, the newest at the edge.
+
+A light moving across a name means a call is working on that file now, in the colour of
+what the call does. Each call has its own light, so a read and then an edit show as a blue
+one and a yellow one. A soft glow stays for eight seconds after the call. While the glow
+lasts, the sign says [which tool](reference.md#the-tools) the agent used, if that tool has
+one. When a call has changed a file,
+[its row moves once](behaviour.md#how-a-changed-files-row-moves) to show how. To turn all
+of this motion off, set [`[shimmer] enabled = false`](config.md#config-keys).
+
+Once a call ends, a coloured name means the agent changed that file in its latest turn.
+The colours are your terminal theme's own, so their shades may differ from the pictures
+here.
 
 Five other places are worth a look:
 
 - **The highlighted row** is the cursor. Only you move it. Folders open around it as the
   agent works.
-- **The end of a row** counts the lines added and deleted since the last commit.
+- **The numbers near the end of a row** count the lines added and deleted since the last
+  commit.
 - **The bottom right corner** shows the tools the agent last used, and says what it is
   running, what went wrong, or how many files its last turn changed.
 - **The top row** names the project, its branch and how many files git reports changed, as
@@ -139,7 +146,7 @@ Press it again to close it.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/peek-dark.png">
-    <img src="images/peek-light.png" width="300" alt="A peek open under middleware.rs. It shows when the agent edited the file, three lines of code with an added one on a green background, and line 8, 1 of 2 changes. Its last row names the keys for the page, the full window and closing it.">
+    <img src="images/peek-light.png" width="300" alt="A peek open under middleware.rs, whose row ends with an eye and a pencil. The peek shows when the agent read and edited the file, three lines of code with an added one on a green background, and line 8, 1 of 2 changes. Its last row names the keys for the page and for closing it.">
   </picture>
   <br>
   <em>A peek: the first change in a file, without leaving the tree.</em>

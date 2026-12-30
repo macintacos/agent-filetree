@@ -33,8 +33,8 @@ columns wide:
 
 - `live-dark.gif` and `live-light.gif`, also in `README.md`: one agent turn, with no key
   pressed. The agent searches with `rg`, reads `session.rs` with `sed -n` and edits it,
-  creates `refresh.rs`, edits `middleware.rs`, runs a test that fails, corrects
-  `session.rs` with `sed -i`, then runs one that passes.
+  creates `refresh.rs`, reads and edits `middleware.rs` in quick succession, runs a test
+  that fails, corrects `session.rs` with `sed -i`, then runs one that passes.
 - `peek-dark.png` and `peek-light.png`: the tree after a turn, then `w` and `l`, so a peek
   is open on the first change of `middleware.rs`.
 - `activity-dark.png` and `activity-light.png`: a `cargo test` that fails with exit code
@@ -44,7 +44,9 @@ The text calls edited files yellow, so take a light picture in a terminal theme 
 yellow looks yellow.
 
 When one is wrong, take it again from a running companion, or remove it with its caption.
-Replace both versions, and rewrite the `alt` text to say what the new one shows. Keep the
+Replace both versions, and rewrite the `alt` text to say what the new one shows. Make a
+GIF from lossless frames, such as those of a `vhs` tape whose `Output` is a folder,
+because the noise of a video's compression makes it larger and its colours wrong. Keep the
 six under 1.5 MB together. The repo is public, so show no home path, user name or
 hostname, and strip the metadata with `magick <file> -strip <file>`.
 

@@ -11,7 +11,7 @@ operate, not to read: the user glances over from the agent's pane to see what is
 now.
 
 Every screen leads with what the agent touches now. In the tree, a coloured name at rest
-means the agent changed the file this turn, and a badge in the place of a file's icon says
+means the agent changed the file this turn, and the signs at the right end of its row say
 what the agent did to it. The footer's corner says what the tree can't show, such as a
 running command, and shows the signs of the tools it last used. Repo state, such as line
 counts, the branch and ages, is present but recedes.
@@ -24,10 +24,16 @@ must also hold from 28 to 48 columns and at 16 rows.
 - **Let a coloured name mean the agent did it.** In the tree a name takes a hue only for
   the agent's work, and so does what a row ends with, apart from a conflict and a broken
   link, which need the user.
-- **Let an icon's colour say the file's type, until the agent touches the file.** Then its
-  badge takes the icon's place, so a row never shows both. No type is red, because red
-  says trouble. A folder's icon is filled and blue, so the folders stand out from the
-  files while their names stay the brightest text.
+- **Let the icon before a name always say what the row is.** The agent's work changes its
+  colour and never its shape, because the user finds a file by its icon. What was done
+  goes to the right end, where there is room for more than one sign. No type is red,
+  because red says trouble. A folder's icon is filled and blue, so the folders stand out
+  from the files while their names stay the brightest text.
+- **Show every operation as it happens.** The lights are what the user watches, so each
+  call gets one. It starts once the harness has named the file and the row shows, and a
+  quick call after another never swallows the first one's light.
+- **Let what git ignores stay in the background.** Work on it opens nothing and lights
+  quietly.
 - **Take every hue from the terminal's ANSI slots, and work out the greys.** The
   terminal's theme then supplies every colour, in dark and light, unless the user's
   `[theme.palette]` replaces a slot's, and agent-filetree ships no theme of its own. The
@@ -39,16 +45,17 @@ must also hold from 28 to 48 columns and at 16 rows.
   them a grey at 8:1. Among the greys for text, only `Dim` goes down to 4.5:1: for what
   git ignores, a file deleted in an earlier turn, a key that can't run and a search option
   that is off. Shapes keep 3:1. Each holds on whatever ground it lies.
-- **Move only to show state, where a menu came from, where a jump or a fast scroll went,
-  or that the tree went to another folder.** While a call runs, a soft light crosses the
-  touched row's icon and name again and again. It takes the colour of the badge the call
-  leaves, else the tool's own colour, else cyan, the working colour. No bar crosses the
-  row. When the call ends, the same light shows what it did: it writes a new name, strikes
-  a deleted one, carries a moved one to its new row, and glows stronger for a bigger edit.
-  A jump glides the view and the cursor to where it went. The wheel moves the view with
-  the hand that turns it, and a fast scroll slows to its rest. A tree in another folder
-  fades its rows in once, from the top down. What is new in the footer's corner comes up
-  in place.
+- **Move only to show state, where a menu or a folder's rows came from, where a jump or a
+  fast scroll went, or that the tree went to another folder.** While a call runs, a soft
+  light crosses the touched row's icon and name again and again. It takes the colour of
+  the badge the call leaves, else the tool's own colour, else cyan, the working colour. No
+  bar crosses the row. When the call ends, the same light shows what it did: it writes a
+  new name, strikes a deleted one, carries a moved one to its new row, and glows stronger
+  for a bigger edit. A folder's files come out from under it, and it lights up when the
+  agent's call opened it. A jump glides the view and the cursor to where it went. The
+  wheel moves the view with the hand that turns it, and a fast scroll slows to its rest. A
+  tree in another folder fades its rows in once, from the top down. What is new in the
+  footer's corner comes up in place.
 - **Keep the last few calls lit.** A touched name glows where the light has been, and the
   glow fades over eight seconds, so a glance shows where the agent has just worked.
 - **Leave the selection to the user.** Only their own input moves the cursor. Folders that

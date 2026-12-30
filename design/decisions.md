@@ -6,6 +6,58 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2026-12-30: A folder's files come out of it
+
+- **Asked:** "nice animations too when folders are expanded and files are revealed", and
+  "when an agent acts on the file, the folder should still animate opening and the files
+  should animate coming out of the folder. subtle but quick."
+- **Won:** the new rows come out from under their folder in 280 ms while the rows below
+  make way. Each starts faint in the folder's icon column and slides to its indent. When
+  the agent's call opened the folder, its icon and name light in the call's colour as the
+  files come out.
+- **Why the folder lights too:** the light on the file alone starts lower down, so a
+  glance at the folder missed what opened it.
+- **Why it never waits:** the first row is there in the first frame, and a scroll or a
+  move of the cursor ends the moving. A folder closes at once.
+- **Limit:** past six places at once the rows only come up where they stand.
+
+## 2026-12-30: What git ignores lights quietly, and opens nothing
+
+- **Asked:** "while we shouldn't open folders or files that are gitignored to animate
+  operations that are affecting them, we can still show activity / animations on the
+  folder or file itself if it's already visible", "but it should be subdued, since ignored
+  files are subdued".
+- **Won:** a call on an ignored file lights the nearest row that already shows, at half a
+  light's strength, with fainter signs and no lasting hue in the name.
+- **Replaces:** ignored files stayed dark. `zg` and `[activity] gitignored` still make
+  them open folders, and now light them at full strength.
+
+## 2026-12-30: Every call has its own light, and signs move to the right end
+
+- **Asked:** "I just saw a session where a file had a read and a write within a short
+  period of time and all I saw was that the icon of the file updated, I didn't see an
+  animation", and "I want to leave the actual folder or filetype icons where they are
+  instead of replacing them", with the action's icons "in the gutter on the right" so that
+  "we can show more than one".
+- **Why lights were missed:** a call's light was dropped when the next call on the file
+  started. An edit's glow for its line count also took the place of the light crossing the
+  name, as soon as git had counted the edit. In 150 recorded sessions, 1,140 of 14,150
+  calls that followed another on the same file cut its light short. Among edits that
+  followed an edit, 70% cut the earlier light short.
+- **Won for the lights:** each call's light crosses the whole name. Lights on one row
+  start 0.45 seconds apart, and none waits more than 0.9 seconds. A light starts when its
+  row can first be seen. In Claude Code it starts while Claude still writes the call,
+  which takes a median of 6.8 seconds with its write tool.
+- **Won for the icons:** the type or folder icon stays and takes the light's colour, then
+  the badge's while the change is of this turn. Up to three signs stand at the right edge,
+  one for each kind of thing done, the newest at the edge and the older ones fainter.
+- **Why one for each kind and not for each call:** ten edits would push out the eye that
+  says the file was read first.
+- **Replaces:** the sign in the icon's place, from the 2026-12-23 overhaul, and the one
+  pencil that summed up a closed folder.
+- **Costs:** up to nine cells at the right end of a touched row. The older signs are the
+  first to go when the name needs the room.
+
 ## 2026-12-29: The companion draws every diff itself
 
 - **Asked:** "I don't think just dropping delta into the previewer is going to work for

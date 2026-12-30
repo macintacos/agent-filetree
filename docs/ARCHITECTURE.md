@@ -85,19 +85,22 @@ its turn's end cut off, leaves none; one a Gap or a switch cut off keeps the bad
 would have left. `Family::truncated` records that the feed is missing older calls: the
 family's history was loaded without them, or the feed dropped them past `FEED_LINES`.
 
-Each row keeps one touch per call, in `Family::touches`: one touch at its newest start
-(the earliest held), and every older call's still running when the newest started, so a
-row two calls touch at once stays live until the last ends. A touch holds the call's id,
-the badge the call leaves there by the rule the badges fold with, its start, and its end.
-While the call runs its touch carries the badge it would leave, and a failed or denied
-call leaves none. A replayed start of a call that already finished adds no touch. A
-succeeded, failed or denied record ends every touch of its call at the record's time, and
-a Gap or a switch ends a running touch at its start. A touch whose call has not ended
-reads as ended `RUN_CAP`, 2 minutes, after its start. A turn end ends a Claude Code
-family's calls still running at its time, at that time and with no badge, and their feed
-lines read unknown. A Claude Code start folded after its turn's end is ended the same way,
-at that turn end. A turn end leaves an OpenCode family's running, because OpenCode ends
-every call itself and a root's turn can end before its background subagents do.
+Each row keeps one touch per call, in `Family::touches`, at the earliest start held. When
+a newer call starts on the row, `drop_dark` keeps every touch still running then, so a row
+two calls touch at once stays live until the last ends. Of the ended ones, it drops those
+that ended more than `LIT_FOR` (12 s) before the newest start, and all but the last
+`ENDED_TOUCHES` (8) of the rest. So a quick next call never cuts their light short. A
+touch holds the call's id, the badge the call leaves there by the rule the badges fold
+with, its start, and its end. While the call runs its touch carries the badge it would
+leave, and a failed or denied call leaves none. A replayed start of a call that already
+finished adds no touch. A succeeded, failed or denied record ends every touch of its call
+at the record's time, and a Gap or a switch ends a running touch at its start. A touch
+whose call has not ended reads as ended `RUN_CAP`, 2 minutes, after its start. A turn end
+ends a Claude Code family's calls still running at its time, at that time and with no
+badge, and their feed lines read unknown. A Claude Code start folded after its turn's end
+is ended the same way, at that turn end. A turn end leaves an OpenCode family's running,
+because OpenCode ends every call itself and a root's turn can end before its background
+subagents do.
 
 `Family::turn_start` says when the turn of the root session's newest call began: at the
 last turn end before that call, so the last turn's work still counts while the agent is
@@ -277,7 +280,25 @@ Each command hook runs `"${CLAUDE_PLUGIN_OPTION_COMMAND:-agent-filetree}" hook`,
 option to hooks under that name, and refuses a shell-form hook that holds
 `${user_config.*}`. `hooks.test.ts` runs each hook's command through `sh`.
 
-All five, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` and
+The mod's `turn.step` hook reports a call before Claude Code does, while the model is
+still writing its input, which takes seconds for a long write. It passes every chunk of
+the response on unchanged. `stream.ts`'s `callReader` reads the file's path out of the
+partial JSON of `Read`, `Edit`, `Write` and `NotebookEdit` calls, and as soon as a path is
+whole, the hook gives `agent-filetree hook` a `PreToolUse` payload with that path and
+nothing else of the input. A path the model writes as an invalid string is not reported
+early. The command hook's own start record follows with the same call id, and
+`Store::apply` folds the two into one call that started at the first. The other tools name
+their files in commands or patterns that mean nothing until they are whole, so they start
+at their own hook.
+
+The mod's `turn.complete` hook reports the end of a main-loop turn that was interrupted,
+refused or failed, as a `Stop` payload, because Claude Code's own `Stop` hook runs only
+when a turn ends with an answer. So every call still running ends then, one the response
+stopped inside included, and its light fades as any ended call's does. Where the mod
+doesn't run, the next prompt ends the calls. The mod's reports run one after another, so
+an end never overtakes its start, and one that fails only logs to the debug log.
+
+All five command hooks, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` and
 `UserPromptSubmit`, end in `|| exit 1` and run with `async`, so they never hold up a tool
 call or a turn, and any failure is a non-blocking hook error.
 
@@ -312,10 +333,10 @@ A mod has no Node APIs and imports only files inside its plugin, so `channel.ts`
 Rust's `channel_paths` rather than importing the reporter's: `TextEncoder` for byte
 length, `crypto.subtle` for the hash, `/` joins.
 `tests/fixtures/contracts/pane-channels.jsonl` pins the port, as it pins the reporter's.
-`focus.ts`, `channel.ts`, `companion.ts` and `context.ts` are pure and carry `bun test`
-files; `register.ts` is the shell. `tsconfig.json` includes only the root `*.ts` files,
-because the `claude-code` module `register.ts` imports types from exists only inside the
-engine; `claude plugin validate` checks `hooks/` instead. An interactive
+`focus.ts`, `channel.ts`, `companion.ts`, `context.ts` and `stream.ts` are pure and carry
+`bun test` files; `register.ts` is the shell. `tsconfig.json` includes only the root
+`*.ts` files, because the `claude-code` module `register.ts` imports types from exists
+only inside the engine; `claude plugin validate` checks `hooks/` instead. An interactive
 `claude --plugin-dir plugins/claude` lays the engine's types into `.claude-plugin/types/`,
 which is gitignored.
 
@@ -339,15 +360,15 @@ The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel, a frame tick that runs only while something
-animates, and a faster one that runs only while the tree or a page glides or a changed
-file's row moves. Wheel turns that have already arrived share one frame. While Rex says
-the pane is off screen (`App::is_shown`), events still update `App` and reach the workers,
-but the loop draws nothing and arms no tick or timed wake. The terminal holds its picture
-while a frame is drawn, because a new size wipes the screen before the frame is laid out.
-SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal input
-comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read spins
-once the terminal hangs up and would starve that channel. crossterm reads a colour reply
-as key presses, so that thread also passes every event through
+animates, and a faster one that runs only while the tree or a page glides, a folder opens
+or a changed file's row moves. Wheel turns that have already arrived share one frame.
+While Rex says the pane is off screen (`App::is_shown`), events still update `App` and
+reach the workers, but the loop draws nothing and arms no tick or timed wake. The terminal
+holds its picture while a frame is drawn, because a new size wipes the screen before the
+frame is laid out. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel.
+Terminal input comes from a thread of its own (`event_loop::spawn_input`), because
+crossterm's read spins once the terminal hangs up and would starve that channel. crossterm
+reads a colour reply as key presses, so that thread also passes every event through
 `terminal_colours::ReplyFilter`, which takes those keys out of the input and gives the
 colours they carry, sent on as `AppEvent::TerminalColours` (see Terminal colours below).
 `opencode::follow_session`, following `--service-file` or the default service file,
@@ -432,7 +453,7 @@ scan reads every file below its folder.
 the exact names in `[tree] ignore`. `Tree` holds it and applies it where it flattens the
 rows, ghost rows included. Hidden nodes stay loaded, so changing the filter lists no
 folder and keeps folds, and a hidden file on disk is never taken for a deleted one. Folder
-totals, git statuses and folder badges still count what is hidden. `Tree::reveal` returns
+totals, git statuses and folder signs still count what is hidden. `Tree::reveal` returns
 no row for a hidden path and opens no folder on the way to it. `App::new` sets the filter
 from the config, and `App::re_root` copies it to the new tree, as it does the sort order.
 `src/app/hidden.rs` binds `H`, which shows or hides dotfiles and runs the active name
@@ -485,28 +506,31 @@ smaller on a light background. The picked item is a `Rounded` too, inside the me
 tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls
 at the same cost as a small one.
 
-The tree view gives a name or a badge a hue only for what the agent did, and an icon the
-colour of what the row is. For each row on screen it gathers a `Subject`, the row with its
-badge and whether the user points at it, and decides from that the icon, the name's style
-and the facts at the right end. Two pure modules share the width out:
-`ui/tree_view/right_end.rs` keeps the most important facts that fit beside a whole name,
-and `ui/tree_view/name.rs` cuts the middle out of a name too long for the row and maps a
-search match through the cut.
+The tree view gives a name or a sign a hue only for what the agent did, and an icon the
+colour of what the row is until the agent's work recolours it. For each row on screen it
+gathers a `Subject`, the row with its badges and whether the user points at it, and
+decides from that the icon, the name's style and the facts at the right end. Among those
+are up to three signs, from `FileBadge::done`, which keeps each kind of thing done to a
+file with its time, and from the calls whose light is on the row. Two pure modules share
+the width out: `ui/tree_view/right_end.rs` keeps the most important facts that fit beside
+a whole name, and `ui/tree_view/name.rs` cuts the middle out of a name too long for the
+row and maps a search match through the cut.
 
-`ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
-(`App::shown_badges`), with `Family::turn_start`, which tells this turn's changes, lit in
-their badge's colour, from earlier ones. A closed folder takes its badge from the files
-below it. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which adds a
-ghost row, a file node outside its folder's children, for each file the shown family
-deleted that its shown folder no longer lists, unless `[activity] kinds` hides its badge;
-the ghost keeps the file's badge through the agent's commit and push. Ghost rows trail
-their folder's listed rows, by name; the tree view strikes their names through. A moved
-file's old row is a ghost too. `FileBadge::moved_to` says where it went, and the tree view
-draws the row dim and without a badge when that is under the root, and as a deleted file's
-when not. The store sets it as it folds the badges, and clears it when a later call badges
-the old path. `Touch::moved_to` says the same of one call, for the light and the flight.
-Focus switches and folded Activity refresh the rows, so badges and ghosts swap with the
-shown family and come back with it until the store evicts the family.
+`ui::draw` hands the tree view all of the shown family's badges and the `ActivitySection`
+that says which of them show, with `Family::turn_start`, which tells this turn's changes,
+lit in their badge's colour, from earlier ones. A closed folder takes its signs from
+everything inside it (`TreeView::done_to`). `App::refresh_rows` builds its rows with
+`Tree::rows_with_ghosts`, which adds a ghost row, a file node outside its folder's
+children, for each file the shown family deleted that its shown folder no longer lists,
+unless `[activity] kinds` hides its badge; the ghost keeps the file's badge through the
+agent's commit and push. Ghost rows trail their folder's listed rows, by name; the tree
+view strikes their names through. A moved file's old row is a ghost too.
+`FileBadge::moved_to` says where it went, and the tree view draws the row dim and without
+signs when that is under the root, and as a deleted file's when not. The store sets it as
+it folds the badges, and clears it when a later call badges the old path.
+`Touch::moved_to` says the same of one call, for the light and the flight. Focus switches
+and folded Activity refresh the rows, so badges and ghosts swap with the shown family and
+come back with it until the store evicts the family.
 
 `src/app/hands.rs` holds whose the tree is, the agent's or the user's, which decides
 whether the agent may take it to another directory. The cursor is always the user's.
@@ -544,6 +568,19 @@ what a view draws and what the pointer is tested against, and `App::offset` and
 `App::cursor` are where the tree rests. `App::drawn_page_offset` and `App::page_offset`
 are the same two for a page.
 
+`src/app/unfold.rs` brings the rows of a folder that opens out from under it.
+`App::unfold`, called right after `App::glide`, compares the keys of the rows with those
+of the last frame and starts a `Run` for each stretch of new ones that is on screen, over
+`theme::UNFOLDS`. When there are more than `FOLDS` (6, in `src/app/row_lines.rs`) such
+stretches, their rows come up where they stand instead. `App::drawn_lines` is what the
+views draw and the pointer is tested against, less the rows that have yet to come out,
+while `App::tree_lines` is where the tree rests. Three kinds of row don't count as new: a
+row that several folders shared and that has split, a deleted file's row, and the row of a
+file in flight. A run stops moving rows once the view or the cursor has gone on, and then
+only brings up their text. `Unfold::opening` says how strongly the folder above a run is
+lit, which `TreeView::draw_opening` draws in the colour of the newest call at work inside
+it.
+
 A jump runs on a clock, over `theme::GLIDES`. These start no glide: a finger's swipe, a
 single step, a row held in place as others come or go, a change of the tree's height, and
 anything without `App::is_shimmer_on`.
@@ -578,20 +615,26 @@ jump to a file, `f`'s and those of the modules below, ends with `App::show_folde
 scrolls the folder's row onto the screen when both fit. `src/app/on_disk.rs` gives the
 files the watcher sees change while a command runs to that command's call, through
 `Store::files_changed`, which leaves no badge and reveals each. It lists the folders they
-changed in, or none when there are more than `FOUND_LIMIT` (200). `advance` then closes
-the folders activity opened once `[auto_collapse] delay_seconds` passes after the last
-call below them ends, by `Touch::ended_at`; a user fold change claims a folder for the
-user, and so does the cursor in it. The frame tick runs only while
+changed in, or none when there are more than `FOUND_LIMIT` (200). `Store::changed_below`
+lights the row of a file that git ignores, or of the first closed folder on the way down
+to it from the topmost ignored one (`Tree::ignored_front`), and opens nothing. Once a
+command would light more than `FOUND_LIMIT` such rows, `App::fronts` in
+`src/app/on_disk.rs` gives it the topmost ignored folder above each file instead, or
+nothing where there is none or when those folders are more than `FOUND_LIMIT` too.
+`advance` then closes the folders activity opened once `[auto_collapse] delay_seconds`
+passes after the last call below them ends, by `Touch::ended_at`; a user fold change
+claims a folder for the user, and so does the cursor in it. The frame tick runs only while
 `App::is_animating(drawn_at)` finds a touch under the root, other than on the root itself,
-that shimmers (`Cascades::shimmer`, which the tree view shares), a file in flight or line
-counts running up, or a menu, a new root's tree or a change in the corner still on its way
-in the frame on screen, so the frame that clears them is always drawn. A name that only
-glows after its call draws every `COOLING_FRAME` (250 ms) instead. One sleep wakes the
-loop at `App::next_wake(now)`, the soonest of the next auto-collapse, the next second a
-row counts for a running call while the shimmer is off, a due move to the agent's
-directory, a folder waiting to open and the end of a tap's wait for a second. A faster
-tick runs in its place only while `App::is_gliding()` or `App::is_stroking(drawn_at)`, so
-nothing runs while nothing is lit, moving, opening, gliding or waiting.
+that shimmers (`Cascades::shimmer`, which the tree view shares), a file in flight, line
+counts running up or a folder's rows coming out, or a menu, a new root's tree or a change
+in the corner still on its way in the frame on screen, so the frame that clears them is
+always drawn. A name that only glows after its call draws every `COOLING_FRAME` (250 ms)
+instead. One sleep wakes the loop at `App::next_wake(now)`, the soonest of the next
+auto-collapse, the next second a row counts for a running call while the shimmer is off, a
+due move to the agent's directory, a folder waiting to open and the end of a tap's wait
+for a second. A faster tick runs in its place only while `App::is_gliding()` or
+`App::is_stroking(drawn_at)`, so nothing runs while nothing is lit, moving, opening,
+gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
@@ -604,17 +647,23 @@ row knows of it. It draws every light on the row, the newest call's on top, from
 denied call's light. Where `Shades` knows no colours, which `NO_COLOR` also causes, the
 same lights draw as bold and an underline.
 
-`src/app/cascade.rs` runs a commit's light down the tree. The first `advance` that finds a
-commit's touches lit gives each row on screen that they light a delay, in row order and by
+`src/app/cascade.rs` says when each light starts. When a call runs, or ended less than
+`FOLLOW_FOR` ago, the first `advance` that finds its row on screen starts its light there.
+`theme::light_starts` puts that start a little after the light before it on the row. So no
+light depends on a call still running when a frame is drawn. `Store` keeps an ended call's
+touch so that a quick next call doesn't cut its light short; § Core model says for how
+long. Nothing starts while the pane is off screen or a page covers the tree.
+
+It also runs a commit's light down the tree. The first `advance` that finds a commit's
+touches lit gives each row on screen that they light a delay, in row order and by
 `theme::cascade_step`, and `Cascades` keeps those delays until the light is out. The tree
-view starts a row's shimmer once its delay has passed. A row that scrolls in later has no
-delay, so it joins the pass under way. A push names no files, so it lights none. A new
-file's light waits in the same table: `Cascades` notes each row that a call waits for, and
-the first `advance` that finds the row starts its light there, with `Motion::Write`. A
-call and its row can arrive in one batch, so `App::await_rows` notes the rows as soon as
-the store has the call, before any rescan. A deleted file's row starts its
-`Motion::Strike` once the row is a ghost. Rows that start in one frame take turns by
-`theme::stroke_step`.
+view starts a row's shimmer once its delay has passed. A row that scrolls in later is lit
+from when it shows. A push names no files, so it lights none. A new file's light waits in
+the same table: `Cascades` notes each row that a call waits for, and the first `advance`
+that finds the row starts its light there, with `Motion::Write`. A call and its row can
+arrive in one batch, so `App::await_rows` notes the rows as soon as the store has the
+call, before any rescan. A deleted file's row starts its `Motion::Strike` once the row is
+a ghost. Rows that start in one frame take turns by `theme::stroke_step`.
 
 `src/app/flight.rs` finds the one file that moved in a frame, and `src/theme/flight.rs`
 holds how far it has gone. `src/ui/tree_view/flight.rs` draws it over the finished rows.
@@ -626,9 +675,10 @@ before git's newest read. `RepoView::counted_root` is the root its counts are fo
 new root's first read is not taken for a change. `App::note_tallies` starts a `Tally` on
 each row on screen whose file a followed call edited or created, and on a closed folder
 above one, while the Git column shows. It runs after `note_cascades` in `advance`, because
-a new row's count waits for its name. It also has the light of an edit press on the name,
-as hard as `shimmer::weight` says. While any of these plays, `App::is_stroking` keeps the
-glide's faster tick running.
+a new row's count waits for its name. It also has the light of an edit press on the name
+once it has crossed it, as hard as `shimmer::weight` says, unless a later call's light has
+started there. While any of these plays, `App::is_stroking` keeps the glide's faster tick
+running.
 
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
 call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
@@ -1509,13 +1559,14 @@ after it under `crates/xtask/tests/it/`, so `mise run test` runs them.
 
 `agent-filetree hook` is how Claude Code reports tool calls, turn ends, and the files
 prompts and replies name, since it has no event stream like OpenCode's. Claude Code runs
-it once per hook event with the event's JSON payload on stdin. `main` branches to it
-before any of the companion's startup work: it loads no config, scans no tree, starts no
-tokio runtime, sets up no terminal and looks up no OpenCode service. It prints nothing on
-stdout. On any error, an argument it does not know included, it reports the error on
-stderr and still exits 0, because the plugin of 0.0.2 and earlier runs `PreToolUse` with
-`onFailure: "block"`, so there a non-zero exit blocks Claude Code's tool call, and that
-plugin stays installed until `setup` runs again.
+it once per hook event with the event's JSON payload on stdin, and the plugin's mod runs
+it with a payload of its own for a call the model is still writing and for a turn that
+ends without an answer. `main` branches to it before any of the companion's startup work:
+it loads no config, scans no tree, starts no tokio runtime, sets up no terminal and looks
+up no OpenCode service. It prints nothing on stdout. On any error, an argument it does not
+know included, it reports the error on stderr and still exits 0, because the plugin of
+0.0.2 and earlier runs `PreToolUse` with `onFailure: "block"`, so there a non-zero exit
+blocks Claude Code's tool call, and that plugin stays installed until `setup` runs again.
 
 `claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
 each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
@@ -1560,12 +1611,13 @@ interrupts ([hooks reference](https://code.claude.com/docs/en/hooks), as of Clau
 (`PostToolUseFailure`), and `PermissionDenied` "doesn't run when you deny a permission
 dialog". An interrupt fires nothing: "Cancelling a running tool does not fire this hook;
 the tool result carries the interruption message instead". And `Stop` "does not run if the
-stoppage occurred due to a user interrupt". So `claude::hook::turn` maps `Stop` and
-`UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written after
-any Activity of the same payload: `Stop` ends a turn that carried on past a refusal, and
-the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
-session file's lines are the core's `SessionLine`, an untagged Activity, `TurnEnded`,
-`Prompted` or `Replied`.
+stoppage occurred due to a user interrupt". So the plugin's mod sends a `Stop` payload of
+its own when a turn is interrupted, refused or fails, and `claude::hook::turn` maps `Stop`
+and `UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written
+after any Activity of the same payload. Claude Code's `Stop` ends a turn that carried on
+past a refusal, and the mod's ends one cut short. The next `UserPromptSubmit` ends that
+one where the mod doesn't run. Its `line` is pure; the session file's lines are the core's
+`SessionLine`, an untagged Activity, `TurnEnded`, `Prompted` or `Replied`.
 
 Every hook is async, so a call's start can be written after the end of its turn. When the
 call was refused no later record closes it, so `Store::apply` ends a start it folds after
@@ -1606,14 +1658,14 @@ stable-sorts each batch by `at`, and the store refolds a late succeeded record, 
 model says. Each batch then goes through `follow::forward`, which runs `commits::resolve`
 off the event loop before the store, as the OpenCode adapter does.
 
-The session file also holds the turn-end lines the `Stop` and `UserPromptSubmit` hooks
-append, `{"turnEndedAt":…}`. The follower parses each line as a `SessionLine` and splits
-the read into its Activity, turn ends, prompts and replies; the attach cap drops only
-calls. After the batch's Activity, and before any `Truncated`, it sends one
-`Followed::TurnEnds { root, ats }` holding every turn end the read found, in file order,
-when there is at least one. The App folds each `at` through `Store::turn_ended`, which
-ends the family's calls still running at `at`, and redraws once, since Claude Code sends
-no end record for a refused or interrupted call.
+The session file also holds the turn-end lines that `Stop` payloads, Claude Code's and the
+mod's, and `UserPromptSubmit` ones append, `{"turnEndedAt":…}`. The follower parses each
+line as a `SessionLine` and splits the read into its Activity, turn ends, prompts and
+replies; the attach cap drops only calls. After the batch's Activity, and before any
+`Truncated`, it sends one `Followed::TurnEnds { root, ats }` holding every turn end the
+read found, in file order, when there is at least one. The App folds each `at` through
+`Store::turn_ended`, which ends the family's calls still running at `at`, and redraws
+once, since Claude Code sends no end record for a refused or interrupted call.
 
 The `{"promptedAt":…}` lines go the same way: after any `TurnEnds`, the follower sends one
 `Followed::Prompts { root, prompts }` holding every prompt's files the read found, in file

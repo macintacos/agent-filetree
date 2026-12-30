@@ -82,30 +82,39 @@ no session is open or its file doesn't exist yet. _Avoid_: Status, online
 ### Display
 
 **Badge**: The persistent per-file mark that records what the session family did to that
-file, such as read, edited, created, deleted, committed or pushed, drawn in the place of
-the file's icon. A closed folder ends its row with the badge that sums up those below it.
-_Avoid_: Tag, status icon
+file: read, edited, created, deleted, committed or pushed. A file keeps one for each of
+these that was done to it. _Avoid_: Tag, status icon
+
+**Sign**: The icon that stands for a call or a badge at the right end of a row, in the
+feed and in the corner: the tool's while its call's light or glow is on the row, then the
+badge's. A row shows up to three, the newest at the edge, and a closed folder shows those
+of everything inside it. _Avoid_: Action icon, gutter icon
 
 **Ghost row**: A row whose name is struck through, standing in for a file or folder the
-session family deleted, with its badge, or a file it moved elsewhere in the tree, with its
-type's icon, until something is back at that path. _Avoid_: Tombstone, phantom row
+session family deleted, with its signs, or for a file it moved elsewhere in the tree, with
+none, until something is back at that path. _Avoid_: Tombstone, phantom row
 
 **This turn**: Everything since the agent's latest turn began, until its next one does.
 Only a file changed this turn keeps its badge's colour in its name. _Avoid_: Current turn,
 recent
 
-**Resting colour**: The colour a row's icon and name keep while no shimmer lights them: a
-badge's, a file type's for an icon, the terminal's text colour, or a grey for what
-recedes: the icon and name of what git ignores or of a moved file's old row, or the name
-of a file deleted in an earlier turn. The row's counts and age rest in that grey too.
-_Avoid_: Idle colour, base colour
+**Resting colour**: The colour a row's icon and name keep while no shimmer lights them:
+the badge's when the file was changed this turn, else a file type's for an icon, the
+terminal's text colour, or a grey for what recedes: the icon and name of what git ignores,
+of a moved file's old row, or of a file deleted in an earlier turn. The row's counts and
+age rest in that grey too. _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 the badge its call leaves, else by its tool's own colour, else cyan: a light that crosses
-the row's icon and name, pass after pass, and lifts the ground under them. Once a call has
-changed the file, the same light writes the name in, strikes it out, carries it to its new
-row or presses on it, once. It stops at once when the call is denied. _Avoid_: Ripple,
-highlight, glow (the glow is what stays for eight seconds after it)
+the row's icon and name, pass after pass, and lifts the ground under them. Each call has
+its own, and calls on one row in quick succession have theirs one after another. Once a
+call has changed the file, the same light writes the name in, strikes it out, carries it
+to its new row or presses on it, once. It stops at once when the call is denied. _Avoid_:
+Ripple, highlight, glow (the glow is what stays for eight seconds after it)
+
+**Unfolding**: The rows of a folder that opens coming out from under it, one after
+another, while the rows below, or those above, make way. _Avoid_: Expanding (that is the
+fold itself), reveal
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
