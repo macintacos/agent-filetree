@@ -60,11 +60,11 @@ const MEDIUM: u16 = 16;
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
-/// - The header (the project and its branch, or the toggles under the pointer), the tree (with its
-///   git columns only in a repo and its badge column while a family shows, and each row a little
-///   after the one above on a new root), the activity feed while it is open, and the footer (the help
-///   key and the counts, a notice or the name search, then the corner). A pane of `TALL` rows sets
-///   the header and the feed apart with a blank row each.
+/// - The header (the project and its branch, or the toggles under the pointer), the tree (with what
+///   git says only in a repo and the signs of what the agent did while a family shows, and each row a
+///   little after the one above on a new root), the activity feed while it is open, and the footer
+///   (the help key and the counts, a notice or the name search, then the corner). A pane of `TALL`
+///   rows sets the header and the feed apart with a blank row each.
 /// - The root's path in its project, and on to the cursor's folder once that folder's row has
 ///   scrolled away, then the switch between every file and the touched ones, on the row under the
 ///   header, which a shorter pane has only while either shows.
@@ -161,7 +161,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let (row, below) = if app.is_page_covering() {
         (pane.y, under_header)
     } else {
-        let line = app.tree_lines().line_of(app.cursor());
+        let line = app.drawn_lines().line_of(app.cursor());
         let columns = Rect {
             y: body.y,
             height: body.height,
@@ -296,7 +296,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             tree: app.tree(),
             rows: app.rows(),
             offset: app.drawn_offset(),
-            lines: app.tree_lines(),
+            lines: app.drawn_lines(),
             cursor,
             hovered: app.hovered_row(),
             menu_button: app.menu_button(),
@@ -316,6 +316,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             touches: app.shown_touches(),
             shimmers: app.is_shimmer_on(),
             cascades: app.cascades(),
+            unfold: app.unfolding(),
             shades: app.shades(),
             cursor_state: app.tree_cursor_state(),
         },
@@ -323,6 +324,14 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     );
     if let Some(age) = app.time_arrival(now) {
         raise(frame.buffer_mut(), &app.shades(), area, age);
+    }
+    if !app.unfolding().is_at_rest() {
+        let lines = app.drawn_lines();
+        for (line, cells) in (app.drawn_offset()..).zip(area.rows()) {
+            if let Some(percent) = app.row_unfolded(lines, line) {
+                raise_text(frame.buffer_mut(), &app.shades(), cells, percent);
+            }
+        }
     }
 
     peek::draw(frame, app, area, now);
@@ -1110,7 +1119,7 @@ pub(crate) mod tests {
             }]),
         );
         let row = readme_row(&mut app);
-        assert!(row.starts_with('E'), "{row:?}");
+        assert!(row.ends_with(" E"), "{row:?}");
 
         follow(&mut app, session(Some("ses_b")));
         follow(
@@ -1123,10 +1132,10 @@ pub(crate) mod tests {
                 ..test_fs::activity("call_2", Kind::Read, Phase::Succeeded)
             }]),
         );
-        assert!(readme_row(&mut app).starts_with('R'));
+        assert!(readme_row(&mut app).ends_with(" R"));
 
         follow(&mut app, session(Some("ses_a")));
-        assert!(readme_row(&mut app).starts_with('E'));
+        assert!(readme_row(&mut app).ends_with(" E"));
     }
 
     #[test]
@@ -1153,12 +1162,51 @@ pub(crate) mod tests {
             }
 
             let row = readme_row(&mut app);
-            assert_eq!(row.starts_with('E'), shown, "{config:?}: {row:?}");
+            assert_eq!(row.ends_with(" E"), shown, "{config:?}: {row:?}");
             let has_ghost = app
                 .rows()
                 .iter()
                 .any(|row| app.tree().path(row.id).ends_with("gone.rs"));
             assert_eq!(has_ghost, shown, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_read_and_then_edited_keeps_its_eye_where_only_reads_show() {
+        use ratatui::buffer::Cell;
+
+        let call = |id: &str, kind, write_kind| Activity {
+            paths: ["README.md", "docs/config.md"]
+                .map(|name| Path::new(test_fs::ROOT).join(name))
+                .into(),
+            write_kind,
+            at: AT,
+            ..test_fs::activity(id, kind, Phase::Succeeded)
+        };
+        let mut app = app_with_config(test_fs::fixture(), "[activity]\nkinds = [\"read\"]\n");
+        let edited = Some(agent_filetree_core::WriteKind::Modified);
+        let calls = vec![call("1", Kind::Read, None), call("2", Kind::Write, edited)];
+        for followed in [session(Some("ses_a")), Followed::Activity(calls)] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+
+        let terminal = render_sized(&mut app, 64, 30);
+        let buffer = terminal.backend().buffer();
+        let rows: Vec<&[Cell]> = buffer.content.chunks(64).collect();
+        let text_of = |row: &[Cell]| row.iter().map(Cell::symbol).collect::<String>();
+        for name in [" README.md ", " docs "] {
+            let row = rows
+                .iter()
+                .find(|row| text_of(row).contains(name) && !text_of(row).contains("->"))
+                .unwrap();
+            let text = text_of(row);
+
+            assert!(text.trim_end().ends_with(" R"), "{text:?}");
+            assert!(row.iter().all(|cell| cell.fg != Color::Yellow), "{text:?}");
         }
     }
 
@@ -1221,6 +1269,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_folder_the_agent_opens_lights_up_and_its_file_slides_out_of_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        app.set_shades(&van_helsing_shades());
+        render_sized(&mut app, 60, 24);
+        app.advance(test_fs::now(), &fs);
+        let read = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
+            at: test_fs::NOW_MS,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Started)
+        }]);
+        for followed in [session(Some("ses_a")), read] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+
+        // Where the file's name starts, and the colour of the folder's.
+        let mut look = |ms| {
+            let waited = Duration::from_millis(ms);
+            app.advance(test_fs::now() + waited, &fs);
+            let terminal = render_after(&mut app, (60, 24), waited);
+            let start = |name: &str| {
+                let rows = (0..24).map(|y| (y, row_text(&terminal, y)));
+                let mut found = rows.filter_map(|(y, row)| Some((row.find(name)?, y)));
+                found.next().unwrap()
+            };
+            let (x, y) = start("docs");
+            let buffer = terminal.backend().buffer();
+            (
+                start("config.md").0,
+                buffer[(u16::try_from(x).unwrap(), y)].fg,
+            )
+        };
+        let [(first, lit), (last, at_rest)] = [look(0), look(400)];
+
+        assert!(first < last, "{first} {last}");
+        assert_ne!(lit, at_rest);
+    }
+
+    #[test]
     fn a_row_counts_a_running_call_with_the_shimmer_off() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with_config(test_fs::fixture(), "[shimmer]\nenabled = false\n");
@@ -1242,7 +1329,7 @@ pub(crate) mod tests {
         assert!(readme.is_some_and(|row| row.contains(" 14s")), "{rows:?}");
     }
 
-    /// How the icon and name of `file` look `ms` after a commit of AGENTS.md and README.md.
+    /// How the name of `file` looks `ms` after a commit of AGENTS.md and README.md.
     fn look_after_commit(file: &str, ms: u64) -> Vec<(Color, Modifier)> {
         let fs = test_fs::fixture_fs();
         let mut app = app(test_fs::fixture());
@@ -1260,11 +1347,10 @@ pub(crate) mod tests {
         app.advance(test_fs::now(), &fs);
 
         let terminal = render_sized(&mut app, 40, 24);
-        let row = (0..24).find(|&y| row_text(&terminal, y).starts_with(&format!("C {file}")));
+        let row = (0..24).find(|&y| row_text(&terminal, y)[2..].starts_with(file));
         let buffer = terminal.backend().buffer();
-        let width = u16::try_from(file.len() + 2).unwrap();
-        (0..width)
-            .map(|x| &buffer[(x, row.unwrap())])
+        let name = 2..u16::try_from(file.len() + 2).unwrap();
+        name.map(|x| &buffer[(x, row.unwrap())])
             .map(|cell| (cell.fg, cell.modifier))
             .collect()
     }
@@ -1274,7 +1360,7 @@ pub(crate) mod tests {
         let resting = look_after_commit("README.md", 10_000);
 
         assert_eq!(look_after_commit("README.md", 300), resting);
-        for ms in [300, 600, 800] {
+        for ms in [400, 600, 800] {
             let above = look_after_commit("AGENTS.md", ms);
             assert_ne!(above, resting, "{ms} ms");
             assert_eq!(look_after_commit("README.md", ms + 120), above, "{ms} ms");

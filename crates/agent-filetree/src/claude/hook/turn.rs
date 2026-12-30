@@ -1,6 +1,7 @@
 //! Where a session's turn ends. Claude Code sends no end record for a call whose permission is
-//! refused or that the user interrupts, and `Stop` does not run after an interrupt, so `Stop`
-//! and the next `UserPromptSubmit` both mark the end of the turn before them.
+//! refused or that the user interrupts, so a turn's end ends its calls. Claude Code runs its own
+//! `Stop` hook on an answer only, and the plugin's mod sends a `Stop` for any other end. The next
+//! `UserPromptSubmit` marks the end too, for a turn that ended where the mod didn't run.
 
 use agent_filetree_core::{SessionLine, TurnEnded};
 

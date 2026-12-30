@@ -25,29 +25,37 @@ is two narrower, because the pane's first and last column hold no text.
 
 1. **Indent.** One cell a level in a pane under 44 columns, and two from 44.
 2. **Icon.** A folder's, open or closed, in blue, or a file's type icon in its type's
-   colour (`TreeView::type_icon`). A file the agent touched shows its badge there instead,
-   so the badge takes no cells of its own, and a folder the agent changed takes its
-   badge's colour. The icon of what git ignores is `Ink::Dim`.
+   colour (`TreeView::type_icon`). It never gives way to another. The agent's work
+   recolours it: the light's colour until the glow is gone, then the badge's while the
+   change is of this turn. At rest, the icon is `Ink::Dim` for what git ignores, a moved
+   file's old row, and a file deleted in an earlier turn.
 3. **Name**, in the text colour unless the agent changed the file this turn. A name git
    ignores is slanted and `Ink::Dim`. A deleted file's name is struck through, and
    `Ink::Dim` once the turn that deleted it is over. A moved file's old name is struck
    through and `Ink::Dim` from the start.
 4. **Right end.** Each row fills its own, with no columns. In order: the line counts
    (`+4 −9`), or a word in their place, such as `conflict` or the letter of git's status,
-   then on a closed folder the badge of what changed inside, then a mark's check. Beside a
-   name in `Ink::Dim` the counts, the age and the quiet words are `Ink::Dim` too, and they
-   come forward to `Ink::Quiet` with it.
+   then up to three signs of what the agent did (`TreeView::signs_of`), then a mark's
+   check. Beside a name in `Ink::Dim` the counts, the age and the quiet words are
+   `Ink::Dim` too, and they come forward to `Ink::Quiet` with it.
+
+The signs have the newest at the edge, so it stands in one column down the tree, and the
+older ones recede before it, as in the footer's corner. Each takes two cells, as an icon
+at the row's start does, because the next sign or the row's rounded end would cut off an
+icon drawn wider than its cell. There is one for each kind of thing done, so ten edits are
+one pencil. While a call's light or glow is on the row, its tool's sign stands for what it
+does. A closed folder's signs cover everything inside it.
 
 `TreeView::facts` ranks what the right end says, and `ui/tree_view/right_end.rs` fits it:
-a fact shows only while the name still fits beside it. The counts or the word give way
-first, then the badge and the check. When the name alone is too long, one glyph still
-shows, the last of them to give way. `ui/tree_view/name.rs` cuts a name that is still too
-long in its middle, so its end and extension stay. From 58 columns the right end stops
-moving out, so the facts stay near their names.
+a fact shows only while the name still fits beside it. The older signs give way first,
+then the counts or the word, then the newest sign and the check. When the name alone is
+too long, one glyph still shows, the last of them to give way. `ui/tree_view/name.rs` cuts
+a name that is still too long in its middle, so its end and extension stay. From 58
+columns the right end stops moving out, so the facts stay near their names.
 
-The row under the cursor or the pointer says one more thing when its right end is empty:
-`ignored`, `untracked` or its age. While a call runs on a row, or inside a closed folder,
-the call's seconds take the place of the age, in cyan.
+The row under the cursor or the pointer says one more thing when it shows no counts or
+word: `ignored`, `untracked` or its age. While a call runs on a row, or inside a closed
+folder, the call's seconds take the place of the age, in cyan.
 
 `I` shows size, lines and age as columns, for the pane widths that hold them. They start
 hidden. The count of a file over `[tree] long_file_lines` is bold, in `Ink::Quiet`.
@@ -60,13 +68,12 @@ name alone doesn't say which `mod.rs` it is.
 
 | State | Icon | Name | Ground |
 | --- | --- | --- | --- |
-| a call is running | the sign of the call's tool, or else its badge, or else the glyph of its kind | bold, shimmering | none |
-| a call ended in the last eight seconds | the same sign, in the colour of the badge | as its state | a glow that fades |
+| a call is running | its own, in the light's colour | bold, shimmering | none |
+| a call ended in the last eight seconds | its own, the light's colour fading out of it | as its state | a glow that fades |
 | counts what a folder opened for the agent leaves out | none | `Ink::Dim`, as `12 more` | none |
-| changed this turn | badge in its colour | the badge's colour | none |
-| read, or changed in an earlier turn | badge in its colour | the text colour, or `Ink::Dim` if deleted | none |
-| moved away | the file's own icon, `Ink::Dim` | struck, `Ink::Dim` | none |
-| committed or pushed | its glyph in the text colour | the text colour | none |
+| changed this turn | its own, in the badge's colour | the badge's colour | none |
+| read, committed or pushed, or changed in an earlier turn | its own, in its type's colour, or `Ink::Dim` if deleted | the text colour, or `Ink::Dim` if deleted | none |
+| moved away | its own, `Ink::Dim`, and no signs | struck, `Ink::Dim` | none |
 | cursor, while the tree has the keys | as its state | bold, in the text colour if it recedes | `Band` |
 | its menu is open | as its state | bold, in the text colour if it recedes | `Open` |
 | cursor, while a list, the feed or another pane has the keys | as its state | as its state | `Hover` |
@@ -114,13 +121,18 @@ row, for as long as it flies.
 
 - **The shimmer** is a soft light, six cells to each side of its middle, that crosses the
   icon and name at one speed whatever the name's length. The row's letters take the call's
-  colour, in bold, as it arrives. The first pass always finishes, unless a changed file's
-  own motion, below, takes its place, so a quick call is still seen. After the first pass
-  the light fades where it is when the call ends, and the name settles into the colour it
-  rests in.
+  colour, in bold, as it arrives. The first pass always finishes, unless the file is new,
+  deleted or moved and its own motion, below, takes its place, so a quick call is still
+  seen. After the first pass the light fades where it is when the call ends, and the name
+  settles into the colour it rests in.
+- **Every call has its own light.** On one row they start `NEXT_LIGHT` apart, so a read
+  and the edit right after it are two lights and not one. None waits longer than
+  `LIGHT_WAITS`: past that they run together, because a light that comes long after its
+  call says something false. A light starts when its row can first be seen, not when the
+  call was reported, so a folder that opens or a pane that comes back doesn't cost it.
 - **The glow** stays on the ground where a light has been and fades over eight seconds, so
-  the files of the last few calls are lit together. The row's last cell stays unlit, so a
-  round end keeps its ground.
+  the files of the last few calls are lit together. The icon keeps the light's colour as
+  long. The row's last cell stays unlit, so a round end keeps its ground.
 - **A new file** is written in: a narrower light goes along the row once, and the letters
   it has yet to reach aren't there. The glow stays for a moment and fades.
 - **A deleted file** is struck out by the same light, from the last letter back to the
@@ -128,12 +140,13 @@ row, for as long as it flies.
 - **A moved file** flies. `ui/tree_view/flight.rs` draws its type's icon and its name,
   whole and lit, over the row it passes, and lights the first two columns of the rows
   behind it as they cool. Its name waits in the new row, faint, and is lit whole as the
-  file lands. The old row is struck and dim at once, with the type's icon, because the
-  file isn't gone. The created colour carries it, because its new row rests in that
-  colour.
-- **An edited file** is pressed: the whole name glows at once when git's count arrives.
-  The glow is stronger for a bigger edit, never longer, so a run of edits keeps one
-  rhythm. An edit that leaves git's added and deleted counts as they were gets only the
+  file lands. The old row is struck and dim at once, with no signs, because the file isn't
+  gone. The created colour carries it, because its new row rests in that colour.
+- **An edited file** is pressed: once the light has crossed it and git's count is there,
+  the whole name glows at once. The press never takes the crossing's place, because the
+  crossing is what says that an edit happened. The glow is stronger for a bigger edit,
+  never longer, so a run of edits keeps one rhythm. An edit that leaves git's added and
+  deleted counts as they were, or whose light another call's has followed, gets only the
   shimmer. A closed folder is pressed in the same way when an edited or created file
   inside it changes the folder's count.
 - **A count** runs up in the call's colour, in bold for a big edit, and each digit keeps
@@ -141,7 +154,7 @@ row, for as long as it flies.
 - **Files that change together** take turns from the top down, so one light still runs
   down the tree. Moves don't fly together, because two names in flight can't both be
   followed.
-- **Two calls on one row** both draw, the newer on top.
+- **Two calls at once on one row** both draw, the newer on top.
 - **Cyan** marks a call that leaves no badge and whose tool has no colour of its own, or
   has the text colour: a search, a shell command that only runs the files it names, such
   as `sh check.sh`, a tool the companion doesn't know, or a call that failed. A shell
@@ -157,7 +170,10 @@ row, for as long as it flies.
   agent and naming in the prompt skip that row, because it stands for no file.
 - **A file that changes on disk** while a command runs is lit as that command's
   (`app/on_disk.rs`), opens its folder, and takes no badge.
-- **A gitignored file** gets no light and no badge, unless the user asks for them.
+- **A gitignored file** opens nothing. Its call lights the nearest row that already shows,
+  its own or a folder's above it, at `QUIET` of a light's strength, because the row itself
+  recedes. Its signs recede too, and its name keeps no hue. `zg` gives such files the same
+  light as any other.
 - **A commit of several files** starts each row a little after the row above
   (`app/cascade.rs`), so one light runs down the tree.
 - **A denied call** loses its light at once, first pass included, so a refusal never looks
@@ -166,6 +182,31 @@ row, for as long as it flies.
   underline three letters wide moves along it, for the call's usual pass. A changed file's
   row gets the same and no more: its name is whole and its count final from the first
   frame. With `[shimmer] enabled = false`, not even the bold and the underline show.
+
+## A folder that opens
+
+`app/unfold.rs` brings the rows of a folder that opens out from under it over 280 ms, fast
+and then slower, whoever opened it. The rows below make way, and the first new row shows
+in the first frame, so the user sees at once that the key worked. Each row starts faint in
+its folder's icon column and slides to its indent, so it reads as coming out of that
+folder.
+
+- **When the agent's call opens it**, the folder's icon and name light whole in the call's
+  colour, as strongly as the light on a file, and fade as the last row settles
+  (`draw_opening` in `ui/tree_view/light.rs`). The file's own light starts as its row
+  comes, so the eye goes from the folder to the file. A folder the user opens gets no
+  light unless a call is at work inside it.
+- **Several folders at once** each open in their own place. More than `FOLDS` runs of new
+  rows, as when a filter ends, come up where they stand, because so much moving at once
+  says nothing.
+- **The row the view holds in place** stays, and the rows above it make way instead.
+- **The user comes first.** A scroll, or the cursor on a row that has yet to come out,
+  ends the moving at once.
+- **A folder that closes** goes at once, because what it hid is no longer of interest.
+- **A deleted file's row and a file in flight** are left out, because each has a motion of
+  its own.
+- **Without the terminal's colours, or with `NO_COLOR`,** the rows come out one by one at
+  full strength. With `[shimmer] enabled = false`, they are all there at once.
 
 ## A tree on a new root
 
@@ -216,10 +257,10 @@ turn, fast and then slower.
 - **The feed, a list and a finger's swipe** show each row at once.
 - **With `[shimmer] enabled = false`,** every scroll shows each row at once.
 
-The light on a row the agent touches, what it does to a changed file's row, a menu
-opening, a tree on a new root, a jump's glide, a fast scroll's slowing and a change in the
-corner are the only animations. Nothing else moves unless the user moves it, apart from
-counts of seconds.
+The light on a row the agent touches, what it does to a changed file's row, a folder or a
+menu opening, a tree on a new root, a jump's glide, a fast scroll's slowing and a change
+in the corner are the only animations. Nothing else moves unless the user moves it, apart
+from counts of seconds.
 
 ## Header
 

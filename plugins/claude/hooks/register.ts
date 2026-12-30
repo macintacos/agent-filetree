@@ -13,6 +13,7 @@ import {
 } from "../companion.ts";
 import { contextFile, contextSection, type Section } from "../context.ts";
 import { type Change, endsFocus, focusOf, loadSource } from "../focus.ts";
+import { endOfTurn, type Report, reportCalls } from "../stream.ts";
 
 // keep in sync with PluginState in ../types/index.d.ts
 const COMPANION = { plugin: "agent-filetree", key: "companion" } as const;
@@ -58,6 +59,21 @@ export const register: Register = (on, options) => {
     return section ? { ...result, sections: [...result.sections, section] } : result;
   });
 
+  // One after another, so that a turn's end never comes before the start of a call in it.
+  let reportsSent = Promise.resolve();
+
+  on("turn.step", async function* ($, e, next) {
+    return yield* reportCalls(next(e), e.agentId, (call) => {
+      reportsSent = reportsSent.then(() => tellOf($, companionOptions.command, call));
+    });
+  });
+
+  on("turn.complete", async ($, e, next) => {
+    const end = endOfTurn(e);
+    if (end) reportsSent = reportsSent.then(() => tellOf($, companionOptions.command, end));
+    return next(e);
+  });
+
   on("command.run", { command: "filetree" }, async ($) => {
     const { state, answer } = await toggle(
       await companionSplit($, companionOptions),
@@ -67,6 +83,25 @@ export const register: Register = (on, options) => {
     return answer === undefined ? {} : { text: answer, isTextDisplayOnly: true };
   });
 };
+
+/**
+ * Runs the companion's hook with what Claude Code's own hooks tell late or never: a call still
+ * being written, seconds before it is whole for a long file, or a turn that ends without an
+ * answer. Never throws.
+ */
+async function tellOf($: EngineInterface, command: string, report: Report): Promise<void> {
+  try {
+    const place = { session_id: await $.session.id(), cwd: await $.session.cwd() };
+    await runOrThrow($, [command, "hook"], {
+      env: await $.process.hookEnv(),
+      stdin: JSON.stringify({ ...place, ...report }),
+    });
+  } catch (error) {
+    $.ui.log(`agent-filetree: reporting ${report.hook_event_name} failed: ${String(error)}`, {
+      to: "debug",
+    });
+  }
+}
 
 /** Registers /filetree; never throws. */
 async function registerFiletree($: EngineInterface): Promise<void> {
@@ -182,7 +217,11 @@ async function readContext($: EngineInterface): Promise<Section | undefined> {
 }
 
 /** Runs `argv`, throwing when it exits non-zero. */
-async function runOrThrow($: EngineInterface, argv: readonly string[]): Promise<void> {
-  const { exitCode, stderr } = await $.process.run(argv);
+async function runOrThrow(
+  $: EngineInterface,
+  argv: readonly string[],
+  init?: { readonly env: Record<string, string>; readonly stdin: string },
+): Promise<void> {
+  const { exitCode, stderr } = await $.process.run(argv, init);
   if (exitCode !== 0) throw new Error(`${argv.join(" ")} exited ${exitCode}: ${stderr.trim()}`);
 }

@@ -25,7 +25,8 @@ the same line of the screen while folders open around it.
   above it, even when the call fails. So does a file that
   [changes on disk while a command runs](#shimmer). Any other call that names or finds
   files, such as a search, opens them for its first ten files. A shell command counts by
-  what it does: `cat` reads, and `sed -i` edits.
+  what it does: `cat` reads, and `sed -i` edits. [How a folder opens](#how-a-folder-opens)
+  says what you see.
 - **What an opened folder shows:** only the files the agent touched there, then a dim row
   that counts the rest, as in `12 more`. Click that row, or press `l` on it, to show them
   all. A folder you open yourself always shows everything.
@@ -158,26 +159,31 @@ The tree stays where it is when:
 ### What a tree row shows
 
 At rest, a coloured name means the agent changed the file in its latest turn. While a call
-runs on a file, the file's name takes [the call's colour](#shimmer). Red also marks a
-merge conflict and a broken link.
+runs on a file, the file's icon and name take [the call's colour](#shimmer). Red also
+marks a merge conflict and a broken link.
 
-- **The icon** shows the file's type, most in [a colour](config.md#palette-overrides) and
-  the rest in your text colour, until the agent touches the file. Then it is the badge of
-  what the agent did. A folder's icon is blue, and takes the badge's colour once the agent
-  changes the folder itself. With [`theme.glyphs`](config.md#config-keys) set to `plain`
-  or `text`, every file shares one mark in your text colour, except symlinks and
-  instruction files, and a folder shows `▸` or `▾`, or `+` or `-`.
-- **The name** takes the badge's colour when the agent edited, created or deleted the file
-  in its latest turn. A deleted file keeps a row, struck through, which dims once that
-  turn is over. A file the agent moved keeps its old row too, struck through and dim from
-  the start, with its type's icon in place of a badge. A file git ignores has a slanted
-  name, dimmer than the rest, and a dimmer icon.
-- **The right end** shows the first of these that applies: the lines added and deleted,
-  `conflict`, or git's letter. A mark's check and a closed folder's badge show beside it.
-  Beside a dimmed name, the line counts, the age and git's letter are as dim as the name,
-  until you point at the row.
-- **The row you point at**, with the cursor or the mouse, says one more thing when its
-  right end is empty: `ignored`, `untracked` or an age.
+- **The icon** always shows what the row is: a folder, or the file's type. The agent's
+  work changes only its colour. At rest, a folder is blue, and a file has
+  [its type's colour](config.md#palette-overrides) or your text colour. When the agent
+  edited, created or deleted one in its latest turn, it takes the colour of its badge, the
+  mark of what was done: yellow, green or red. With
+  [`theme.glyphs`](config.md#config-keys) set to `plain` or `text`, every file shares one
+  mark in your text colour, except symlinks and instruction files, and a folder shows `▸`
+  or `▾`, or `+` or `-`.
+- **The name** takes the badge's colour when the icon does. A deleted file keeps a row,
+  struck through, which dims once that turn is over. A file the agent moved keeps its old
+  row too, struck through and dim from the start, with no signs. A file git ignores has a
+  slanted name, dimmer than the rest, and a dimmer icon.
+- **The signs** at the right end say what the agent did to the file this session, one for
+  each kind of thing, such as an eye and a pencil for a file it read and then edited. The
+  newest stands at the edge. Up to two older ones stand before it, and the older a sign
+  is, the fainter it is. A closed folder's signs cover everything inside it.
+- **The rest of the right end** shows the first of these that applies: the lines added and
+  deleted, `conflict`, or git's letter. On a marked row, a check takes the edge, and the
+  signs stand just before it. Beside a dimmed name, the line counts, the age and git's
+  letter are as dim as the name, until you point at the row.
+- **The row you point at**, with the cursor or the mouse, says one more thing when it
+  shows none of those: `ignored`, `untracked` or an age.
 
 [Signs and colours](reference.md#signs-and-colours) says what each of these means.
 
@@ -185,7 +191,8 @@ merge conflict and a broken link.
 press it again or quit. [`tree.columns`](config.md#config-keys) picks which it may add.
 While a call runs on a file, or inside a closed folder, the row that would show an age
 shows how long the call has run instead, as in `14s`, in cyan. A name too long for the
-pane loses its middle, and what doesn't fit beside a whole name goes, counts first.
+pane loses its middle. What doesn't fit beside a whole name goes: the older signs first,
+then the counts, then the newest sign.
 
 `H` shows or hides the files and folders whose names start with a dot, until you quit, and
 the footer says which. [`tree.show_dotfiles`](config.md#config-keys) sets how they start.
@@ -199,10 +206,26 @@ commits, each row it touches shimmers: a soft light crosses the icon and name, l
 ground under them, and starts again until the call ends. It moves at one speed, so it
 crosses a three-letter name in just under a second and a ten-letter one in 1.3 seconds.
 The first crossing always finishes, however quick the call, unless
-[what a changed file's row does](#how-a-changed-files-row-moves) takes its place. After
-the first crossing, the light fades where it is within 0.3 seconds of the call's end, and
-the name settles into its resting colour. While the call runs, the name is bold and in the
-colour of the light.
+[a new, deleted or moved file's row](#how-a-changed-files-row-moves) does something else
+in its place. After the first crossing, the light fades where it is within 0.3 seconds of
+the call's end, and the name settles into its resting colour. While the call runs, the
+name is bold, and the icon and name are in the colour of the light.
+
+Each call has a light of its own:
+
+- **Calls on one file in quick succession** light it one after another, 0.45 seconds
+  apart, so a read and the edit right after it show as a blue light and then a yellow one.
+  A light waits 0.9 seconds at most. When calls come faster than that, their lights run
+  into each other.
+- **Two calls at once** both light the row, the newer one's light on top.
+- **A row that shows later** is lit from when it shows, such as when its folder opens or
+  the pane comes back on screen, up to three seconds after the call ends.
+
+In Claude Code, the light starts while Claude is still writing a call that reads, edits or
+writes a file, as soon as it has named the file. So a long edit lights its file for the
+seconds Claude takes to write it. A shell command, a search or any other tool lights its
+files once the call is written and starts. OpenCode reports a call only then, whatever the
+tool.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A call that leaves no badge,
@@ -210,14 +233,16 @@ such as a search, or one that failed, shimmers in
 [its tool's own colour](reference.md#the-tools), or in cyan when the tool has none or has
 your text colour. When OpenCode's permission rules deny a call, its light goes out at
 once, even during its first crossing. Claude Code doesn't report a call it refused, so
-that light runs until the turn ends or two minutes pass.
+that light runs until the turn ends or two minutes pass. The end of a turn that you
+interrupt, or that fails, puts out its lights too.
 
 A search lights the folder it searches while it runs, then the files it found. A search of
 the root, or of a folder above it, lights nothing until then. The feed line of the agent's
 own search tool names the folder, or the tool when it searches the root.
 
-A file's row also shows [the sign of its tool](reference.md#the-tools) until the light and
-the glow after it are gone.
+Until the light and the glow after it are gone,
+[the sign of the tool](reference.md#the-tools) stands at the row's right end in place of
+the call's badge.
 
 Shell commands and tools the companion doesn't know light the files they name too, when
 those exist. Some badges below need the exit status to prove the step that earns them,
@@ -384,18 +409,24 @@ lights instead.
 
 A call on something inside a folder that stays closed lights the folder's row.
 
-Files that git ignores light nothing, open no folder and get no badge, so a build doesn't
-fill the tree. `zg` shows their activity until you quit, and
+A file that git ignores opens no folder, so a build doesn't fill the tree. A call on one
+lights the file's own row when that already shows, or else the closest folder above it
+that does. When one command's changes would light more than 200 such rows, they light the
+topmost ignored folder above each file instead. They light nothing more where no folder
+above is ignored, or when there are more than 200 such folders. The light of a call on an
+ignored file is half as strong as others, whichever row it falls on, and so is its glow.
+The signs on an ignored row are fainter too, and its name keeps no colour. `zg` treats
+these files like any other until you quit: they open folders and light at full strength.
 [`activity.gitignored`](config.md#config-keys) sets how it starts. The feed lists their
 calls either way.
 
 Once its light has gone, a touched name keeps a soft glow in the call's colour that fades
-over eight seconds. So the files of the agent's last few calls stay lit together.
+over eight seconds, and the icon's colour fades with it. So the files of the agent's last
+few calls stay lit together.
 
 The files of one commit light from the top of the tree down, each 120 ms after the one
-above, or sooner when that would take the last past 1.2 s. A row two calls touch at once
-shimmers until the last ends, the newer call's light on top. A call whose end never
-arrives stops after two minutes. A subagent's touches shimmer too.
+above, or sooner when that would take the last past 1.2 s. A call whose end never arrives
+stops after two minutes. A subagent's touches shimmer too.
 
 When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can glow. The
 name turns bold instead, and an underline three letters wide moves along it.
@@ -403,15 +434,17 @@ name turns bold instead, and an underline three letters wide moves along it.
 How often the companion draws depends on what is lit or moving:
 
 - **About 60 a second** while
-  [a changed file's row moves](#how-a-changed-files-row-moves), the tree or a page
+  [a changed file's row moves](#how-a-changed-files-row-moves),
+  [a folder opens](#how-a-folder-opens), the tree or a page
   [glides or slows to a stop](#moving-and-folding), or [the corner](#the-corner) changes.
 - **About 30** while a row is lit, [a row's menu](#the-menu-for-a-row) opens, or the
   tree's rows fade in [in another folder](#following-the-agents-directory).
 - **Four** while names only glow.
 - **None** otherwise, until something changes.
 
-`[shimmer] enabled = false` stops all of these, and shows a menu and a new folder's rows
-whole at once. A row's running seconds still count.
+`[shimmer] enabled = false` stops all of these, and shows a menu and a folder's rows whole
+at once. A touched row then gets its signs and its resting colour at once, with no light,
+glow or tool's sign. A row's running seconds still count.
 
 ### How a changed file's row moves
 
@@ -426,11 +459,12 @@ A call that changes a file does more to its row than light it:
   rows it has passed keep a trail that fades, and its name waits faintly in the new row
   until it lands. When several files move at once, each name is written in at its new row
   instead. A file that moved out of the tree is struck out as a deleted one is.
-- **An edited file's name glows** as the edit's line count arrives, stronger the more
-  lines changed and always for the same time. An edit that leaves git's added and deleted
-  counts as they were, such as a second change to the same line, gets only
-  [the usual light](#shimmer). A closed folder's name glows in the same way when an edited
-  or created file inside it changes the folder's count.
+- **An edited file's name glows** once the light has crossed it and the edit's line count
+  has arrived, stronger the more lines changed and always for the same time. Two kinds of
+  edit get only [the usual light](#shimmer): one that leaves git's added and deleted
+  counts as they were, such as a second change to the same line, and one that another
+  call's light has already followed. A closed folder's name glows in the same way when an
+  edited or created file inside it changes the folder's count.
 - **The line counts** of a created or edited file, or of the closed folder it is in, run
   up to their new numbers in 0.28 seconds, in the call's colour. They do so only on a row
   on screen, while the Git column shows. A count that goes down is right at once. After
@@ -444,6 +478,25 @@ None of this plays with `NO_COLOR`, or when your terminal doesn't report its col
 row then gets what any touched row gets there, the bold and the moving underline for the
 call's usual pass. Its name is whole and its count final from the first frame. With
 `[shimmer] enabled = false`, not even the bold and the underline show.
+
+### How a folder opens
+
+When a folder opens, its rows come out from under it, the first at once and the last
+within 0.28 seconds. The rows below make way, or the rows above when the folder opens
+above your cursor. Each row comes up faint in line with the folder's icon and slides to
+its place. This happens whether you open the folder or the agent's work does.
+
+- **When the agent's call opens the folder**, the folder's icon and name light up in the
+  call's colour as its files come out. The file's own light starts as its row appears.
+- **Several folders that open together** each do this at the same time. When rows appear
+  in more than six places at once, as when you end a filter, they come up where they stand
+  and nothing moves.
+- **Your keys don't wait for it.** When you scroll, or move the cursor to a row that has
+  yet to come out, the rows below stop moving and stand where they end up.
+
+A folder closes at once. With `[shimmer] enabled = false`, it opens at once too. With
+`NO_COLOR`, or when your terminal doesn't report its colours, the rows still come out one
+by one, but none of them is faint.
 
 ### Auto-collapse
 

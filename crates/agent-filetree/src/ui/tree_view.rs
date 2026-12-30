@@ -1,5 +1,6 @@
 //! The file tree: one row per visible node, with its icon, its name, and what there is to say
-//! about it at the right end. A name or a badge takes a hue only for what the agent did.
+//! about it at the right end, the signs of what the agent did to it at the very edge. A name or a
+//! sign takes a hue only for what the agent did.
 
 mod flight;
 mod light;
@@ -7,7 +8,8 @@ mod name;
 mod right_end;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::ops::{Bound, Range};
 use std::path::{Path, PathBuf};
@@ -19,7 +21,7 @@ use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades, signs::Signs};
 use agent_filetree::tree::{
     GitStatus, Kind, Node, NodeId, Row, RowKind, ScanState, SymlinkTarget, Totals, Tree,
 };
-use agent_filetree_core::{Badge, FileBadge, Touch};
+use agent_filetree_core::{Badge, Done, FileBadge, Touch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -27,13 +29,14 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    ActivitySection, Cascades, ColumnChoice, CursorState, LineAt, Marks, MenuButton, RepoView,
-    RowLines, ShownTouches, Tallied, epoch_millis, is_searched,
+    ActivitySection, Cascades, ColumnChoice, Coming, CursorState, LineAt, Marks, MenuButton,
+    RepoView, RowLines, ShownTouches, Tallied, Unfold, epoch_millis, is_searched,
 };
 use crate::ui::feed::elapsed;
+use crate::ui::tree_view::light::Lights;
 pub(super) use crate::ui::tree_view::name::ShownName;
 use crate::ui::tree_view::name::width;
-use crate::ui::tree_view::right_end::{Fact, RightEnd};
+use crate::ui::tree_view::right_end::{Fact, Place, RightEnd};
 use crate::ui::{ground, printable, saturate};
 
 /// The cell past which a wide pane draws nothing but a row's ground, so a row's right end stays
@@ -44,6 +47,9 @@ pub use agent_filetree::theme::ICON_WIDTH;
 
 /// The button for a row's menu, and the blank before it.
 const MENU_BUTTON: u16 = 2;
+
+/// The most signs of what was done to it that a row shows.
+const SIGNS: usize = 3;
 
 /// The least room, in cells, a symlink's arrow and link text are worth drawing in.
 const LINK_MIN: u16 = 5;
@@ -96,6 +102,8 @@ pub struct TreeView<'a> {
     pub shimmers: bool,
     /// When each light starts and what it does, the file in flight, and the counts that run.
     pub cascades: &'a Cascades,
+    /// The rows coming out of a folder that opens.
+    pub unfold: &'a Unfold,
     pub shades: Shades,
     pub cursor_state: CursorState,
 }
@@ -209,6 +217,10 @@ struct Subject<'a> {
     file: Option<&'a FileBadge>,
     /// Whether it is where a file was before a call moved it within the tree.
     has_moved: bool,
+    /// How far it is on its way out of the folder that holds it.
+    coming: Option<Coming>,
+    /// How strongly it is lit, from 0 to 1, for being a folder that has just opened.
+    opening: Option<f32>,
 }
 
 /// Whether the user is on a row, and how.
@@ -228,6 +240,18 @@ impl Subject<'_> {
             .map(|file| file.badge)
             .or(self.row.is_ghost().then_some(Badge::Deleted))
             .filter(|_| !self.has_moved)
+    }
+
+    /// The column its icon starts in. A new row slides there from its folder's.
+    fn icon_x(&self, columns: &Columns) -> u16 {
+        let of_depth = |depth: usize| columns.indent.saturating_mul(saturate(depth));
+        let rests = of_depth(self.row.depth);
+
+        self.coming.map_or(rests, |Coming { way, from_depth }| {
+            let from = of_depth(from_depth);
+            let gone = u64::from(rests.saturating_sub(from)) * way;
+            from + u16::try_from((gone + 500) / 1000).unwrap_or(0)
+        })
     }
 
     fn is_folder(&self) -> bool {
@@ -300,8 +324,7 @@ impl<'a> TreeView<'a> {
         let file = self
             .badges
             .filter(|_| !row.is_rest())
-            .and_then(|badges| badges.get(&path))
-            .filter(|file| self.activity.shows_file(self.tree, &path, file));
+            .and_then(|badges| badges.get(&path));
         let moved_to = file.and_then(|file| file.moved_to.as_deref());
 
         Subject {
@@ -319,6 +342,8 @@ impl<'a> TreeView<'a> {
             file,
             has_moved: row.is_ghost()
                 && moved_to.is_some_and(|to| to.starts_with(self.tree.root())),
+            coming: self.unfold.coming(self.rows, index),
+            opening: self.unfold.opening(index),
             path,
         }
     }
@@ -331,14 +356,15 @@ impl<'a> TreeView<'a> {
         }
     }
 
-    fn layout(&self, subject: &Subject<'_>, name: &str, columns: &Columns) -> RowLayout {
+    fn layout(&self, subject: &Subject<'_>, lights: &Lights<'_>, columns: &Columns) -> RowLayout {
+        let name = subject.name.as_str();
         let button = subject.menu_button.map_or(0, |_| MENU_BUTTON);
         let columns = columns.stepped_aside(button);
-        let icon_x = columns.indent.saturating_mul(saturate(subject.row.depth));
+        let icon_x = subject.icon_x(&columns);
         let name_x = icon_x.saturating_add(ICON_WIDTH);
         let room = columns.facts_end.saturating_sub(name_x);
 
-        let mut end = RightEnd::fit(self.facts(subject), width(name), room);
+        let mut end = RightEnd::fit(self.facts(subject, lights), width(name), room);
         // The button takes a fact's cells before the name's.
         if button > 0 && width(name).saturating_add(end.width) > room {
             end = RightEnd::default();
@@ -355,13 +381,14 @@ impl<'a> TreeView<'a> {
 
     fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
         let name = subject.name.as_str();
+        let lights = self.lights(subject, ICON_WIDTH + width(name));
         let RowLayout {
             icon_x,
             name_x,
             name_room,
             columns,
             end,
-        } = self.layout(subject, name, columns);
+        } = self.layout(subject, &lights, columns);
         let mut put = |x: u16, text: &str, style: Style| {
             if x < area.width {
                 buf.set_stringn(area.x + x, area.y, text, usize::from(area.width - x), style);
@@ -369,9 +396,10 @@ impl<'a> TreeView<'a> {
         };
 
         let shown = ShownName::new(name, name_room, self.glyphs.ellipsis);
-        let lights = self.lights(subject, ICON_WIDTH + shown.width());
-        let name_style = self.name_style(subject, lights.hue(self.hue(subject)));
-        let (icon, icon_color) = self.icon(subject, lights.on_icon());
+        let lights = lights.cut_to(ICON_WIDTH + shown.width());
+        let hue = lights.hue(self.hue(subject));
+        let name_style = self.name_style(subject, hue);
+        let (icon, icon_color) = self.type_icon(subject, hue);
         if icon_x < columns.facts_end {
             put(icon_x, icon, Style::new().fg(icon_color));
         }
@@ -423,6 +451,7 @@ impl<'a> TreeView<'a> {
         }
 
         self.draw_lights(&lights, subject, &columns, area, buf);
+        self.draw_opening(subject, clamped(area, icon_x..name_end), buf);
         if subject.menu_button == Some(MenuButton::Lit) {
             ground::light_button(buf, button, &self.shades);
         }
@@ -485,14 +514,22 @@ impl<'a> TreeView<'a> {
             .map(|(_, touch)| touch)
     }
 
-    /// The colour a change of this turn gives the name.
+    /// The colour a change of this turn gives the icon and the name. What git ignores has none,
+    /// because it recedes.
     fn hue(&self, subject: &Subject<'_>) -> Option<Color> {
         let changed_at = subject.file.and_then(|file| file.changed_at);
         subject
             .badge()
             .filter(|badge| matches!(badge, Badge::Edited | Badge::Created | Badge::Deleted))
+            .filter(|&badge| self.activity.shows_badge(badge))
             .filter(|_| changed_at.is_some_and(|at| self.is_this_turn(at)))
+            .filter(|_| !self.is_quiet(subject))
             .map(theme::badge_color)
+    }
+
+    /// Whether the agent's activity on the row recedes with it, because git ignores it.
+    fn is_quiet(&self, subject: &Subject<'_>) -> bool {
+        subject.is_ignored() && !self.activity.gitignored
     }
 
     /// The name in `hue`, else in the terminal's text colour, or dim where it recedes.
@@ -511,23 +548,6 @@ impl<'a> TreeView<'a> {
         } else {
             style
         }
-    }
-
-    /// A folder's icon; on a file, the sign of the call behind `lit`, whose light is on it, else its
-    /// own badge, else its type.
-    fn icon(&self, subject: &Subject<'_>, lit: Option<&Touch>) -> (&str, Color) {
-        if subject.is_folder() {
-            let (icon, resting) = self.type_icon(subject);
-            return (icon, subject.badge().map_or(resting, theme::badge_color));
-        }
-        if let Some(sign) = lit.and_then(|touch| self.sign(subject, touch)) {
-            return sign;
-        }
-
-        subject.badge().map_or_else(
-            || self.type_icon(subject),
-            |badge| (self.glyphs.badge(badge), theme::badge_color(badge)),
-        )
     }
 
     /// What stands for the call behind `touch` on the row: the tool it runs, else the badge it
@@ -552,9 +572,9 @@ impl<'a> TreeView<'a> {
         Some((icon, colour))
     }
 
-    /// The icon of what the row is, in its type's colour, or dim where git ignores it or its file
-    /// moved away.
-    fn type_icon(&self, subject: &Subject<'_>) -> (&'static str, Color) {
+    /// The icon of what the row is, in `hue`, else in its type's colour, or dim where git ignores it
+    /// or its file is gone.
+    fn type_icon(&self, subject: &Subject<'_>, hue: Option<Color>) -> (&'static str, Color) {
         let (icon, colour) = match subject.node.kind() {
             _ if subject.row.is_rest() => (" ", Color::Reset),
             Kind::Dir if subject.node.is_expanded() => (self.glyphs.folder_open, theme::FOLDER),
@@ -566,40 +586,138 @@ impl<'a> TreeView<'a> {
             Kind::File => self.glyphs.file_icon(&printable(subject.node.name())),
         };
 
-        if subject.is_ignored() || subject.has_moved {
-            (icon, self.shades.ink(Ink::Dim))
+        let resting = if subject.is_ignored() || subject.row.is_ghost() {
+            self.shades.ink(Ink::Dim)
         } else {
-            (icon, colour)
-        }
+            colour
+        };
+
+        (icon, hue.unwrap_or(resting))
     }
 
-    /// What the row's right end has to say, most important first. A row pointed at that has
-    /// nothing says one quiet fact.
-    fn facts(&self, subject: &Subject<'_>) -> Vec<Fact> {
+    /// What was done to the row, newest first: the sign of each call whose light is on it or keeps
+    /// it warm, and of each kind of thing done to it before. On a closed folder, to all inside it.
+    fn signs_of(&self, subject: &Subject<'_>, lights: &Lights<'_>) -> Vec<(&str, Color)> {
+        struct RowSign<'a> {
+            badge: Option<Badge>,
+            at: u64,
+            icon: &'a str,
+            colour: Color,
+        }
+
+        let mut signs: Vec<RowSign<'_>> = self
+            .done_to(subject)
+            .iter()
+            .rev()
+            .map(|(badge, at)| RowSign {
+                badge: Some(badge),
+                at,
+                icon: self.glyphs.badge(badge),
+                colour: theme::badge_color(badge),
+            })
+            .collect();
+        for touch in lights.touches() {
+            let Some((icon, colour)) = self.sign(subject, touch) else {
+                continue;
+            };
+            let is_same = |sign: &RowSign<'_>| match touch.badge {
+                Some(badge) => sign.badge == Some(badge),
+                None => sign.icon == icon,
+            };
+            let last = signs.iter().find(|sign| is_same(sign));
+            let at = last.map_or(touch.at, |sign| sign.at.max(touch.at));
+            signs.retain(|sign| !is_same(sign));
+            signs.push(RowSign {
+                badge: touch.badge,
+                at,
+                icon,
+                colour,
+            });
+        }
+        signs.sort_by_key(|sign| Reverse(sign.at));
+
+        signs
+            .into_iter()
+            .take(SIGNS)
+            .map(|sign| (sign.icon, sign.colour))
+            .collect()
+    }
+
+    /// Each kind of thing calls did to the row and when they last did it: to the file or folder it
+    /// names, and while it is a closed folder, to everything inside it. A file that moved away says
+    /// nothing, because its new row does.
+    fn done_to(&self, subject: &Subject<'_>) -> Done {
+        let mut done = Done::default();
+        if subject.has_moved {
+            return done;
+        }
+
+        let inside = self
+            .badges
+            .filter(|_| subject.is_closed_folder())
+            .into_iter()
+            // A folder's descendants sort straight after it.
+            .flat_map(|badges| {
+                badges.range::<Path, _>((Bound::Excluded(subject.path.as_path()), Bound::Unbounded))
+            })
+            .take_while(|(path, _)| path.starts_with(&subject.path))
+            .filter(|(path, _)| subject.is_ignored() || !self.activity.leaves_out(self.tree, path))
+            .map(|(_, file)| file);
+        let shown = subject
+            .file
+            .into_iter()
+            .chain(inside)
+            .flat_map(|file| file.done.iter())
+            .filter(|&(badge, _)| self.activity.shows_badge(badge));
+        for (badge, at) in shown {
+            done.note(badge, at);
+        }
+
+        done
+    }
+
+    /// What the row's right end has to say, most important first. A row pointed at that says nothing
+    /// but what was done to it says one quiet fact too.
+    fn facts(&self, subject: &Subject<'_>, lights: &Lights<'_>) -> Vec<Fact> {
         if subject.row.is_rest() {
             return Vec::new();
         }
 
-        let mut facts: Vec<Fact> = [
-            subject
-                .is_marked
-                .then(|| Span::styled(self.glyphs.check, Color::Reset)),
-            self.folder_badge(subject)
-                .map(|badge| Span::styled(self.glyphs.badge(badge), theme::badge_color(badge))),
-        ]
-        .into_iter()
-        .flatten()
-        .map(Fact::from)
-        .collect();
-        facts.extend(self.word(subject));
+        let mark = subject
+            .is_marked
+            .then(|| Span::styled(self.glyphs.check, Color::Reset))
+            .map(|check| Fact::new(Place::Mark, check));
+        let recedes_by = if self.is_quiet(subject) { SIGNS - 1 } else { 0 };
+        let mut signs =
+            self.signs_of(subject, lights)
+                .into_iter()
+                .enumerate()
+                .map(|(age, (icon, colour))| {
+                    let colour = self.shades.receded(colour, age + recedes_by);
+                    // An icon can be drawn wider than its cell, and the next sign or the row's
+                    // rounded end would cover the rest of it.
+                    Fact::new(Place::Sign(age), Span::styled(format!("{icon} "), colour))
+                });
+        let newest = signs.next();
+        let is_blank = mark.is_none() && newest.is_none();
+        let word = self.word_or_quiet_fact(subject, is_blank);
 
-        if facts.is_empty() && subject.pointed != Pointed::No {
-            facts.extend(self.quiet_fact(subject));
-        }
-        if facts.is_empty() && self.is_ignored(subject) && !self.glyphs.ignored.is_empty() {
-            facts.push(self.fact_span(subject, self.glyphs.ignored).into());
-        }
-        facts
+        mark.into_iter()
+            .chain(newest)
+            .chain(word)
+            .chain(signs)
+            .collect()
+    }
+
+    /// What git says of the row, else its quiet fact while it is pointed at, else, on a row that
+    /// `is_blank` but for this, that git ignores it.
+    fn word_or_quiet_fact(&self, subject: &Subject<'_>, is_blank: bool) -> Option<Fact> {
+        let is_asked = subject.pointed != Pointed::No && !subject.is_marked;
+        let is_told = is_blank && self.is_ignored(subject) && !self.glyphs.ignored.is_empty();
+
+        self.word(subject)
+            .or_else(|| is_asked.then(|| self.quiet_fact(subject)).flatten())
+            .or_else(|| is_told.then(|| Fact::word(self.fact_span(subject, self.glyphs.ignored))))
     }
 
     fn fact_span(
@@ -621,25 +739,6 @@ impl<'a> TreeView<'a> {
         Style::new().fg(self.shades.ink(ink))
     }
 
-    /// A folder's own badge, else what the agent did inside it while it is closed.
-    fn folder_badge(&self, subject: &Subject<'_>) -> Option<Badge> {
-        if !subject.is_folder() {
-            return None;
-        }
-
-        subject.badge().or_else(|| {
-            let badges = self.badges.filter(|_| subject.is_closed_folder())?;
-            // A folder's descendants sort straight after it.
-            let inside = badges
-                .range::<Path, _>((Bound::Excluded(subject.path.as_path()), Bound::Unbounded))
-                .take_while(|(path, _)| path.starts_with(&subject.path))
-                .filter(|(path, file)| self.activity.shows_file(self.tree, path, file))
-                .map(|(_, file)| file.badge);
-
-            summary(&inside.collect())
-        })
-    }
-
     /// What a merge left, or how many lines changed; on a file git counts no lines of, its status
     /// letter. An open folder leaves all of it to its rows.
     fn word(&self, subject: &Subject<'_>) -> Option<Fact> {
@@ -650,7 +749,7 @@ impl<'a> TreeView<'a> {
         let status = subject.node.git_status();
         if status == Some(GitStatus::Conflicted) {
             let letter = theme::git_status_glyph(GitStatus::Conflicted).0;
-            let conflict = Fact::from(Span::styled("conflict", Color::Red));
+            let conflict = Fact::word(Span::styled("conflict", Color::Red));
             return Some(conflict.or(Span::styled(letter, Color::Red)));
         }
 
@@ -663,30 +762,30 @@ impl<'a> TreeView<'a> {
         if text.is_some()
             && let Some(tallied) = self.cascades.tally(&subject.path, counts, self.now)
         {
-            return Some(tally_span(tallied, counts, self.glyphs).into());
+            return Some(Fact::word(tally_span(tallied, counts, self.glyphs)));
         }
         let letter = status
             .filter(|&status| status != GitStatus::Ignored && !subject.is_folder())
             .map(|status| theme::git_status_glyph(status).0.to_owned());
 
         text.or(letter)
-            .map(|text| self.fact_span(subject, text).into())
+            .map(|text| Fact::word(self.fact_span(subject, text)))
     }
 
     /// Why git leaves the row out, else how old it is.
     fn quiet_fact(&self, subject: &Subject<'_>) -> Option<Fact> {
         if self.is_ignored(subject) {
-            return Some(self.fact_span(subject, "ignored").into());
+            return Some(Fact::word(self.fact_span(subject, "ignored")));
         }
         if self.shows_git() && self.is_untracked(subject) {
-            return Some(self.fact_span(subject, "untracked").into());
+            return Some(Fact::word(self.fact_span(subject, "untracked")));
         }
 
         let has_ages = self.columns.contains(&ColumnChoice::Modified);
         (self.says_age && !has_ages)
             .then(|| self.age(subject))
             .flatten()
-            .map(|(age, style)| Span::styled(age, style).into())
+            .map(|(age, style)| Fact::word(Span::styled(age, style)))
     }
 
     fn shows_git(&self) -> bool {
@@ -788,22 +887,6 @@ impl<'a> TreeView<'a> {
             (Some(limit), Kind::File, ScanState::Done(totals)) => totals.lines > limit.get(),
             _ => false,
         }
-    }
-}
-
-/// The badge of a closed folder with the badges `inside` it: the one way every changed file there
-/// changed, an edit when they changed in several, else a commit, a push or a read.
-fn summary(inside: &HashSet<Badge>) -> Option<Badge> {
-    let mut changes = [Badge::Edited, Badge::Created, Badge::Deleted]
-        .into_iter()
-        .filter(|badge| inside.contains(badge));
-
-    match (changes.next(), changes.next()) {
-        (Some(only), None) => Some(only),
-        (Some(_), Some(_)) => Some(Badge::Edited),
-        (None, _) => [Badge::Committed, Badge::Pushed, Badge::Read]
-            .into_iter()
-            .find(|badge| inside.contains(badge)),
     }
 }
 
@@ -929,7 +1012,7 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, VecDeque};
+    use std::collections::{HashMap, HashSet, VecDeque};
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::git_status::{Branch, Head};
@@ -964,6 +1047,12 @@ mod tests {
 
     fn at(path: &str) -> PathBuf {
         Path::new(ROOT).join(path)
+    }
+
+    fn done_once(badge: Badge, at: u64) -> Done {
+        let mut done = Done::default();
+        done.note(badge, at);
+        done
     }
 
     fn counts(added: u64, deleted: u64) -> LineCounts {
@@ -1016,6 +1105,7 @@ mod tests {
         marks: Marks,
         activity: ActivitySection,
         cascades: Cascades,
+        unfold: Unfold,
         tools: ToolSigns,
     }
 
@@ -1051,6 +1141,7 @@ mod tests {
                 marks: Marks::default(),
                 activity: ActivitySection::default(),
                 cascades: Cascades::default(),
+                unfold: Unfold::default(),
                 tools: ToolSigns::default(),
                 tree,
             }
@@ -1082,6 +1173,7 @@ mod tests {
                 at: changed_at,
                 changed_at: Some(changed_at),
                 moved_to: None,
+                done: done_once(badge, changed_at),
             };
             self.badges.insert(at(path), file);
             self.refresh();
@@ -1101,6 +1193,7 @@ mod tests {
                 at: read_at,
                 changed_at: None,
                 moved_to: None,
+                done: done_once(Badge::Read, read_at),
             };
             self.badges.insert(at(path), file);
             self
@@ -1163,6 +1256,7 @@ mod tests {
                 }),
                 shimmers: true,
                 cascades: &self.cascades,
+                unfold: &self.unfold,
                 shades: Shades::default(),
                 cursor_state: CursorState::Keys,
             }
@@ -1272,6 +1366,20 @@ mod tests {
         }
     }
 
+    /// The sum of the colour's three parts, or nothing for the terminal's own.
+    fn brightness(colour: Color) -> u32 {
+        match colour {
+            Color::Rgb(red, green, blue) => [red, green, blue].map(u32::from).iter().sum(),
+            _ => 0,
+        }
+    }
+
+    /// The text of a row `width` cells wide that starts with `row` and ends with `sign`, whose icon
+    /// has two cells.
+    fn ends_in(row: &str, sign: &str, width: usize) -> String {
+        format!("{row}{sign:>room$}", room = width - row.len() - 1)
+    }
+
     fn started(path: &str, kind: ActivityKind) -> Activity {
         call(path, path, NOW_MS, Phase::Started, kind)
     }
@@ -1353,8 +1461,8 @@ mod tests {
     #[test]
     fn a_file_moved_within_the_tree_leaves_a_dim_row_and_one_moved_out_a_deleted_one() {
         let dim = van_helsing_shades().ink(Ink::Dim);
-        for (to, icon, colour) in [
-            (at("src/new.rs"), ".", dim),
+        for (to, sign, colour) in [
+            (at("src/new.rs"), "", dim),
             (
                 "/elsewhere/old.rs".into(),
                 "D",
@@ -1365,11 +1473,8 @@ mod tests {
 
             let drawn = scene.in_colour("LICENSE");
 
-            assert_eq!(
-                drawn.text("src/old.rs"),
-                format!(" {icon} old.rs"),
-                "{to:?}"
-            );
+            let text = ends_in(" . old.rs", sign, 34);
+            assert_eq!(drawn.text("src/old.rs"), text.trim_end(), "{to:?}");
             let look = (colour, Modifier::CROSSED_OUT);
             assert_eq!(drawn.look("src/old.rs", "old.rs"), look, "{to:?}");
         }
@@ -1424,9 +1529,11 @@ mod tests {
         ] {
             let drawn = scene.draw(34, |view| view);
 
-            assert_eq!(drawn.text("LICENSE"), format!("{badge} LICENSE"), "{case}");
+            let text = ends_in(". LICENSE", badge, 34);
+            assert_eq!(drawn.text("LICENSE"), text, "{case}");
+            let sign = drawn.cells("LICENSE")[32];
             assert_eq!(
-                drawn.look("LICENSE", badge),
+                (sign.fg, sign.modifier),
                 (icon, Modifier::empty()),
                 "{case}"
             );
@@ -1468,8 +1575,9 @@ mod tests {
 
             let drawn = scene.draw(34, |view| view);
 
-            assert_eq!(drawn.text("src/gone.rs"), " D gone.rs");
+            assert_eq!(drawn.text("src/gone.rs"), ends_in(" . gone.rs", "D", 34));
             assert_eq!(drawn.colour("src/gone.rs", "D"), Color::Red);
+            assert_eq!(drawn.colour("src/gone.rs", "."), name);
             assert_eq!(
                 drawn.look("src/gone.rs", "gone.rs"),
                 (name, Modifier::CROSSED_OUT)
@@ -1528,55 +1636,50 @@ mod tests {
 
         let drawn = scene.draw(20, |view| view);
 
-        assert_eq!(drawn.text("docs"), "+ docs             N");
+        assert_eq!(drawn.text("docs"), "+ docs            N");
         for part in ["+", "docs", "N"] {
             assert_eq!(drawn.colour("docs", part), Color::Green, "{part}");
         }
     }
 
     #[test]
-    fn a_closed_folder_ends_with_what_the_agent_did_inside() {
-        let cases = [
+    fn a_closed_folder_ends_with_all_that_the_agent_did_inside_newest_last() {
+        let [yellow, green, blue] = [Color::Yellow, Color::Green, Color::Blue];
+        for (inside, signs) in [
             (
-                vec![(Badge::Edited, "a"), (Badge::Edited, "b")],
-                "E",
-                Color::Yellow,
+                &[(Badge::Edited, "a"), (Badge::Edited, "b")][..],
+                &[("E", yellow)][..],
             ),
             (
-                vec![(Badge::Created, "a"), (Badge::Read, "b")],
-                "N",
-                Color::Green,
+                &[(Badge::Created, "a"), (Badge::Read, "b")],
+                &[("N", green), ("R", blue)],
             ),
             (
-                vec![(Badge::Created, "a"), (Badge::Deleted, "b")],
-                "E",
-                Color::Yellow,
+                &[
+                    (Badge::Deleted, "a"),
+                    (Badge::Read, "b"),
+                    (Badge::Edited, "c"),
+                    (Badge::Created, "d"),
+                    (Badge::Read, "e"),
+                ],
+                &[("E", yellow), ("N", green), ("R", blue)],
             ),
-            (
-                vec![(Badge::Read, "a"), (Badge::Read, "b")],
-                "R",
-                Color::Blue,
-            ),
-            (
-                vec![(Badge::Committed, "a"), (Badge::Read, "b")],
-                "C",
-                Color::Reset,
-            ),
-            (vec![(Badge::Pushed, "a")], "P", Color::Reset),
-        ];
-        for (inside, badge, colour) in cases {
-            let scene = inside.iter().fold(Scene::new(), |scene, &(badge, name)| {
-                scene.changed(&format!("docs/deep/{name}"), badge, THIS_TURN)
-            });
+            (&[(Badge::Pushed, "a")], &[("P", Color::Reset)]),
+        ] {
+            let scene = (0..)
+                .zip(inside)
+                .fold(Scene::new(), |scene, (at, &(badge, name))| {
+                    scene.changed(&format!("docs/deep/{name}"), badge, THIS_TURN + at)
+                });
 
             let drawn = scene.draw(20, |view| view);
 
-            assert_eq!(
-                drawn.text("docs"),
-                format!("+ docs             {badge}"),
-                "{inside:?}"
-            );
-            assert_eq!(drawn.colour("docs", badge), colour, "{inside:?}");
+            let letters: Vec<&str> = signs.iter().map(|&(letter, _)| letter).collect();
+            let letters = letters.join("  ");
+            assert_eq!(drawn.text("docs"), format!("+ docs{letters:>13}"));
+            for &(letter, colour) in signs {
+                assert_eq!(drawn.colour("docs", letter), colour, "{inside:?}");
+            }
             assert_eq!(drawn.colour("docs", "docs"), Color::Reset, "{inside:?}");
         }
     }
@@ -1603,7 +1706,7 @@ mod tests {
             ("LICENSE", "+1.5k"),
             ("src/auth/token.rs", "-96"),
         ] {
-            assert!(drawn.text(path).ends_with(text) || path == "docs", "{path}");
+            assert!(drawn.text(path).contains(&format!(" {text}")), "{path}");
             assert_eq!(drawn.colour(path, text), quiet, "{path}");
         }
         assert_eq!(drawn.text("src"), "- src");
@@ -1680,8 +1783,8 @@ mod tests {
             (".env", ". .env         ignored"),
             ("src/auth/mod.rs", "  . mod.rs   untracked"),
             ("LICENSE", ". LICENSE           6d"),
-            ("AGENTS.md", "R AGENTS.md         4m"),
-            ("src/main.rs", " E main.rs       +6 -1"),
+            ("AGENTS.md", "* AGENTS.md      4m R"),
+            ("src/main.rs", " . main.rs    +6 -1 E"),
         ] {
             let row = scene.index(path);
             let hovered = scene.draw(22, |view| TreeView {
@@ -1716,6 +1819,52 @@ mod tests {
     }
 
     #[test]
+    fn a_file_shows_each_kind_of_thing_done_to_it_and_keeps_its_own_icon() {
+        let step = |id: &str, after, kind, write_kind| Activity {
+            write_kind,
+            ..call(id, "LICENSE", THIS_TURN + after, Phase::Succeeded, kind)
+        };
+        let mut store = Store::default();
+        for record in [
+            step("1", 1, ActivityKind::Write, Some(WriteKind::Created)),
+            step("2", 2, ActivityKind::Read, None),
+            step("3", 3, ActivityKind::Write, Some(WriteKind::Modified)),
+            step("4", 4, ActivityKind::Read, None),
+            Activity {
+                git_action: Some(GitAction::Commit),
+                ..step("5", 5, ActivityKind::Git, None)
+            },
+        ] {
+            store.apply(&record);
+        }
+        let mut scene = Scene::new().counted("LICENSE", counts(6, 1));
+        scene.badges = store.family("ses_a").unwrap().badges.clone();
+
+        let drawn = scene.in_colour("Cargo.lock");
+
+        // The oldest of the four gives way, and those that stay recede by age.
+        assert_eq!(
+            drawn.text("LICENSE"),
+            ends_in(". LICENSE", "+6 -1 E  R  C", 34)
+        );
+        let [edited, read] = [27, 30].map(|x| brightness(drawn.cells("LICENSE")[x].fg));
+        let full = |badge| {
+            let scene = Scene::new().changed("LICENSE", badge, THIS_TURN);
+            brightness(scene.in_colour("Cargo.lock").cells("LICENSE")[32].fg)
+        };
+        assert!(edited * 5 < full(Badge::Edited) * 4);
+        assert!(read < full(Badge::Read));
+        for (width, text) in [
+            (22, ". LICENSE  +6 -1 R  C"),
+            (19, ". LICENSE  +6 -1 C"),
+            (18, ". LICENSE +6 -1 C"),
+            (13, ". LICENSE  C"),
+        ] {
+            assert_eq!(scene.draw(width, |view| view).text("LICENSE"), text);
+        }
+    }
+
+    #[test]
     fn a_rows_facts_step_aside_for_its_menus_button() {
         let scene = Scene::new()
             .changed("src/main.rs", Badge::Edited, THIS_TURN)
@@ -1723,7 +1872,7 @@ mod tests {
 
         for (path, text) in [
             ("docs", "+ docs            6d :"),
-            ("src/main.rs", " E main.rs     +6 -1 :"),
+            ("src/main.rs", " . main.rs  +6 -1 E  :"),
             (".env", ". .env       ignored :"),
         ] {
             assert_eq!(with_button(&scene, path, 22, MenuButton::Resting), text);
@@ -2181,10 +2330,7 @@ mod tests {
             ..view
         });
 
-        assert_eq!(
-            drawn.text("src/session-refresh.test.ts"),
-            " D sessio~est.ts"
-        );
+        assert_eq!(drawn.text("src/session-refresh.test.ts"), " . sessi~t.ts D");
         let underlined: String = drawn
             .cells("src/session-refresh.test.ts")
             .iter()
@@ -2249,17 +2395,17 @@ mod tests {
         for (width, session, main) in [
             (
                 34,
-                format!("{:24}+4 -9   4m", "  E session.rs"),
+                format!("{:21}+4 -9 E    4m", "  . session.rs"),
                 format!("{:24}+6 -1   6d", " . main.rs"),
             ),
             (
                 44,
-                format!("{:28}+4 -9   100   4m", "    E session.rs"),
+                format!("{:25}+4 -9 E    100   4m", "    . session.rs"),
                 format!("{:28}+6 -1  1.2k   6d", "  . main.rs"),
             ),
             (
                 52,
-                format!("{:30}+4 -9  4.8K   100   4m", "    E session.rs"),
+                format!("{:27}+4 -9 E   4.8K   100   4m", "    . session.rs"),
                 format!("{:30}+6 -1  700B  1.2k   6d", "  . main.rs"),
             ),
         ] {
@@ -2310,10 +2456,8 @@ mod tests {
             });
 
             for drawn in [pointed_at, in_its_column, without_shimmers] {
-                assert!(
-                    drawn.text(path).ends_with(&format!(" {said}")),
-                    "{path} at {ms} ms"
-                );
+                let text = drawn.text(path);
+                assert!(text.contains(&format!(" {said}")), "{text:?} at {ms} ms");
                 assert_eq!(drawn.colour(path, said), colour, "{path} at {ms} ms");
             }
         }
@@ -2348,7 +2492,7 @@ mod tests {
             ..view
         });
 
-        assert_eq!(drawn.text("docs").len(), 56);
+        assert_eq!(drawn.text("docs").len(), 55);
         assert_eq!(drawn.ground("docs"), Color::Rgb(0x23, 0x24, 0x26));
     }
 
@@ -2395,7 +2539,7 @@ mod tests {
 
             let drawn = draw_after(&scene, 2_990);
 
-            assert_eq!(drawn.text("LICENSE"), format!("{icon} LICENSE"));
+            assert_eq!(drawn.text("LICENSE"), ends_in(". LICENSE", icon, 34));
             for cell in drawn.part("LICENSE", "LICENSE") {
                 assert_eq!(cell.fg, colour, "{icon}");
                 assert!(cell.modifier.contains(Modifier::BOLD), "{icon}");
@@ -2408,7 +2552,7 @@ mod tests {
         let scene = Scene::new().after(&[started("LICENSE", ActivityKind::Write)]);
         let underlined = |ms| {
             let drawn = draw_after(&scene, ms);
-            let cells = drawn.part("LICENSE", "E LICENSE");
+            let cells = drawn.part("LICENSE", ". LICENSE");
             let marks = cells
                 .iter()
                 .map(|cell| cell.modifier.contains(Modifier::UNDERLINED));
@@ -2546,11 +2690,8 @@ mod tests {
             let (lit, resting) = (lit_after(&lit, ms), lit_after(&resting, ms));
             for (path, name_end) in [("src/main.rs", 10), ("docs", 6), ("LICENSE", 9)] {
                 let (lit, resting) = (lit.cells(path), resting.cells(path));
-                assert_eq!(
-                    lit[name_end + 2..],
-                    resting[name_end + 2..],
-                    "{path} at {ms}"
-                );
+                let signs = name_end + 2..20;
+                assert_eq!(lit[signs.clone()], resting[signs], "{path} at {ms}");
                 has_glowed |= lit[name_end - 1].bg != resting[name_end - 1].bg;
             }
         }
@@ -2803,15 +2944,17 @@ mod tests {
 
         let drawn = draw_after(&scene, 2_990);
 
-        for (path, sign, colour) in [
-            ("src/main.rs", "S main", Color::Yellow),
-            ("src/auth/mod.rs", "S mod", Color::Blue),
-            ("AGENTS.md", "W AGENTS", Color::Magenta),
-            ("LICENSE", "? LICENSE", theme::WORKING),
-            ("Cargo.lock", "E Cargo", Color::Yellow),
-            ("docs", "+ docs", theme::WORKING),
+        for (path, name, sign, colour) in [
+            ("src/main.rs", ". main", "S", Color::Yellow),
+            ("src/auth/mod.rs", ". mod", "S", Color::Blue),
+            ("AGENTS.md", "* AGENTS", "W", Color::Magenta),
+            ("LICENSE", ". LICENSE", "?", theme::WORKING),
+            ("Cargo.lock", ". Cargo", "E", Color::Yellow),
+            ("docs", "+ docs", "?", theme::WORKING),
         ] {
-            for cell in drawn.part(path, sign) {
+            assert!(drawn.text(path).ends_with(&format!(" {sign}")), "{path}");
+            let sign = drawn.cells(path)[32];
+            for cell in drawn.part(path, name).into_iter().chain([sign]) {
                 assert_eq!(cell.fg, colour, "{path}");
             }
         }
@@ -2948,20 +3091,42 @@ mod tests {
     }
 
     #[test]
-    fn a_gitignored_files_badge_shows_only_while_the_activity_on_such_files_does() {
+    fn what_the_agent_does_to_a_gitignored_file_shows_but_recedes_with_its_row() {
         for gitignored in [false, true] {
             let mut scene = Scene::new()
                 .changed(".env", Badge::Edited, THIS_TURN)
-                .changed("target/out.o", Badge::Edited, THIS_TURN);
+                .changed("target/out.o", Badge::Edited, THIS_TURN)
+                .changed("docs/guide.md", Badge::Edited, THIS_TURN);
             scene.activity.gitignored = gitignored;
 
-            let text = screen(&scene.draw(34, |view| view));
+            let drawn = scene.in_colour("LICENSE");
 
+            let full = drawn.colour("docs", "E");
             for path in [".env", "target"] {
-                let line = text.lines().nth(scene.index(path)).unwrap();
-                assert_eq!(line.contains('E'), gitignored, "{path}: {line:?}");
+                assert_eq!(drawn.colour(path, "E") == full, gitignored, "{path}");
             }
+            let dim = van_helsing_shades().ink(Ink::Dim);
+            assert_eq!(drawn.colour(".env", ".env") != dim, gitignored);
         }
+    }
+
+    #[test]
+    fn a_light_on_what_git_ignores_is_weaker_and_reaches_the_folder_that_hides_it() {
+        let glow = |path: &str, row: &str, gitignored| {
+            let mut scene = Scene::new().after(&[started(path, ActivityKind::Write)]);
+            scene.activity.gitignored = gitignored;
+            let grounds = (0..1_500)
+                .step_by(33)
+                .map(|ms| brightness(lit_after(&scene, ms).cells(row)[4].bg));
+            grounds.max().unwrap()
+        };
+
+        for (path, row) in [("target/debug/out.o", "target"), (".env", ".env")] {
+            let (quiet, full) = (glow(path, row, false), glow(path, row, true));
+            assert!(quiet > 0, "{row} is lit");
+            assert!(quiet + 40 < full, "{row}: {quiet} of {full}");
+        }
+        assert!(glow("LICENSE", "LICENSE", false) > glow(".env", ".env", false) + 40);
     }
 
     #[test]
@@ -3029,7 +3194,7 @@ mod tests {
             .map(|y| row_text(&terminal, y))
             .find(|row| row.contains("modified.rs"))
             .unwrap();
-        assert!(row.trim_end().ends_with(" M"), "{row:?}");
+        assert!(row.trim_end().ends_with(" M E"), "{row:?}");
     }
 
     #[test]

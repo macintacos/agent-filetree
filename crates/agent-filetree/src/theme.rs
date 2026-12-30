@@ -6,7 +6,7 @@ pub mod signs;
 pub use shimmer::Light;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree_core::{Badge, Kind};
 use ratatui::style::{Color, Modifier, Style};
@@ -1249,8 +1249,40 @@ pub fn come_up(age: Duration) -> u16 {
     risen_to(glided(age))
 }
 
+/// How long the rows of a folder that opens take to unfold from under it.
+pub const UNFOLDS: Duration = Duration::from_millis(280);
+
+/// How many rows at the edge of those that have unfolded are still on their way up out of the
+/// background.
+const UNFOLDING: u64 = 4;
+
+/// How far down `rows` new rows the edge is `age` after they began to unfold, in thousandths of a
+/// row. It ends far enough past the last that all of them are up.
+#[must_use]
+pub fn unfolded(age: Duration, rows: usize) -> u64 {
+    ease_out(age, UNFOLDS) * (rows as u64 + UNFOLDING)
+}
+
+/// How much of its way out the new row `index` has gone while the edge is at `edge`, in thousandths.
+#[must_use]
+pub fn row_unfolded(edge: u64, index: usize) -> u64 {
+    let past = edge.saturating_sub(index as u64 * 1000);
+
+    (past / UNFOLDING).min(1000)
+}
+
+/// How strongly a folder that the agent's call opened is lit `age` after it began to unfold, from 0
+/// to 1: whole at first, and gone as its last row settles.
+#[must_use]
+pub fn folder_opening(age: Duration) -> f32 {
+    let way = age.div_duration_f32(UNFOLDS).min(1.0);
+
+    1.0 - way * way
+}
+
 /// How strong text is, in percent, once it has come `way` thousandths of its way up.
-fn risen_to(way: u64) -> u16 {
+#[must_use]
+pub fn risen_to(way: u64) -> u16 {
     let way_in_percent = u16::try_from(way / 10).unwrap_or(100);
 
     ROW_ARRIVES_FROM + (100 - ROW_ARRIVES_FROM) * way_in_percent / 100
@@ -1277,6 +1309,23 @@ fn step_down(rows: usize, step: Duration, spread: Duration) -> Duration {
     let gaps = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
 
     step.min(spread / gaps.max(1))
+}
+
+/// How long after a light starts on a row the next call's starts there: about the time the first
+/// takes to be clear of a letter, so that each call's light reads as one of its own.
+const NEXT_LIGHT: Duration = Duration::from_millis(450);
+
+/// The longest a call's light waits for those before it on its row, so that none falls behind what
+/// the agent does. Calls that come quicker still have their lights run together.
+pub const LIGHT_WAITS: Duration = Duration::from_millis(900);
+
+/// When the light of a call that can show from `now` starts on a row whose last light started at
+/// `last`.
+#[must_use]
+pub fn light_starts(last: Option<SystemTime>, now: SystemTime) -> SystemTime {
+    last.map_or(now, |last| {
+        (last + NEXT_LIGHT).clamp(now, now + LIGHT_WAITS)
+    })
 }
 
 /// How long after the row above it a row starts to be written or struck, at most.

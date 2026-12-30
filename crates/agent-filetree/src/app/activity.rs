@@ -1,5 +1,5 @@
-//! Which of the agent's calls the feed and the tree show, by their kind, and whether the tree shows
-//! those on gitignored files.
+//! Which of the agent's calls the feed and the tree show, by their kind, and whether those on
+//! gitignored files open folders and light at full strength.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -17,13 +17,13 @@ use super::{App, Cause, Flow, Notice};
 const TOGGLE_GITIGNORED: Action = Action {
     name: "toggle_gitignored",
     default_keys: &["zg"],
-    description: "show or hide activity on gitignored files",
+    description: "light gitignored files fully or quietly",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_GITIGNORED];
 
-/// Performs `action` when it is this module's: shows the activity on gitignored files in the tree,
-/// or hides it, and says which in the footer.
+/// Performs `action` when it is this module's: gives the activity on gitignored files the same
+/// light as any other, or keeps it quiet, and says which in the footer.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &TOGGLE_GITIGNORED {
         return None;
@@ -39,7 +39,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 }
 
 /// `[activity]`: which kinds of call the feed and the tree show, and whether those on gitignored
-/// files open folders and light rows.
+/// files open folders and light at full strength.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ActivitySection {
@@ -73,7 +73,7 @@ impl ActivitySection {
 
     /// Whether the tree shows `badge`. A committed file was usually written first, so `write`
     /// keeps its badge too.
-    pub(super) fn shows_badge(&self, badge: Badge) -> bool {
+    pub(crate) fn shows_badge(&self, badge: Badge) -> bool {
         match badge {
             Badge::Read => self.lists(Kind::Read),
             Badge::Edited | Badge::Created | Badge::Deleted => self.lists(Kind::Write),
@@ -81,12 +81,14 @@ impl ActivitySection {
         }
     }
 
-    /// Whether `path` is gitignored in `tree` while activity on such files is hidden.
-    fn leaves_out(&self, tree: &Tree, path: &Path) -> bool {
+    /// Whether `path` is gitignored in `tree` while activity on such files opens no folder and stays
+    /// quiet.
+    pub(crate) fn leaves_out(&self, tree: &Tree, path: &Path) -> bool {
         !self.gitignored && tree.is_ignored(path)
     }
 
-    /// Whether `tree` shows the badge of `file`, at `path`.
+    /// Whether the badge of `file`, at `path` in `tree`, counts beyond its own row: in the folders
+    /// above, in the list of touched files and among the deleted files that keep a row.
     pub(crate) fn shows_file(&self, tree: &Tree, path: &Path, file: &FileBadge) -> bool {
         self.shows_badge(file.badge) && !self.leaves_out(tree, path)
     }
@@ -145,11 +147,11 @@ impl ShownTouches<'_> {
             .is_some_and(|name| self.tree.leaves_out(id, name.as_os_str()))
     }
 
-    /// The touches shown on `folder` and on every path below it.
-    pub fn within(&self, folder: &Path) -> impl Iterator<Item = &Touch> {
+    /// The touches shown on `folder` and on every path below it, each with the path it touched.
+    pub fn within(&self, folder: &Path) -> impl Iterator<Item = (&Path, &Touch)> {
         in_root(self.rows, folder)
-            .flat_map(|(_, row)| row)
-            .filter(|touch| self.shows(touch))
+            .flat_map(|(path, row)| row.iter().map(|touch| (path.as_path(), touch)))
+            .filter(|(_, touch)| self.shows(touch))
     }
 
     pub(super) fn shows(&self, touch: &Touch) -> bool {
@@ -164,15 +166,14 @@ impl ShownTouches<'_> {
         ) && self.shows(touch)
     }
 
-    /// Whether the call behind `touch`, on `path`, lights the rows it touches: not once it was
-    /// denied, not on a gitignored file whose activity is hidden, and not where a file it moved had
-    /// been, since the light goes along with the file.
-    pub fn is_lighting(&self, path: &Path, touch: &Touch) -> bool {
-        !self.is_denied(touch) && self.destination(touch).is_none() && !self.leaves_out(path)
+    /// Whether the call behind `touch` lights the rows it touches: not once it was denied, and not
+    /// where a file it moved had been, since the light goes along with the file.
+    pub fn is_lighting(&self, touch: &Touch) -> bool {
+        !self.is_denied(touch) && self.destination(touch).is_none()
     }
 
-    /// Whether `path` is gitignored while activity on such files is hidden.
-    pub(super) fn leaves_out(&self, path: &Path) -> bool {
+    /// Whether `path` is gitignored while activity on such files opens no folder and stays quiet.
+    pub(crate) fn leaves_out(&self, path: &Path) -> bool {
         self.activity.leaves_out(self.tree, path)
     }
 
@@ -194,11 +195,12 @@ impl ShownTouches<'_> {
         self.feed.iter().rfind(|line| line.call_id == touch.call_id)
     }
 
-    /// Whether a call other than `touch`'s changed the file at `path` after `since`.
-    pub fn is_changed_by_another(&self, path: &Path, touch: &Touch, since: Option<u64>) -> bool {
+    /// Whether a call that started before `touch`'s changed the file at `path` after `since`.
+    pub fn is_changed_before(&self, path: &Path, touch: &Touch, since: Option<u64>) -> bool {
         self.feed
             .iter()
             .filter(|line| line.call_id != touch.call_id && line.outcome == Outcome::Succeeded)
+            .filter(|line| line.started_at < touch.at)
             .filter(|line| since.is_none_or(|since| line.at > since))
             .filter(|line| {
                 matches!(
@@ -211,7 +213,7 @@ impl ShownTouches<'_> {
 }
 
 impl App {
-    /// Whether `path` is gitignored while activity on such files is hidden.
+    /// Whether `path` is gitignored while activity on such files opens no folder and stays quiet.
     pub(super) fn leaves_out(&self, path: &Path) -> bool {
         self.sections.activity.leaves_out(&self.tree, path)
     }
@@ -222,7 +224,7 @@ impl App {
     }
 
     /// The shown family's badges that `[activity]` shows, by absolute path; borrowed while it hides
-    /// none. A frame asks [`ActivitySection::shows_file`] for each row it draws instead.
+    /// none. A frame asks [`ActivitySection::shows_badge`] for each row it draws instead.
     pub(super) fn shown_badges(&self) -> Option<Cow<'_, BTreeMap<PathBuf, FileBadge>>> {
         let badges = &self.shown_family()?.badges;
         let is_shown = |(path, file): (&PathBuf, &FileBadge)| {
@@ -241,9 +243,6 @@ impl App {
         Some(Cow::Owned(shown))
     }
 
-    // ponytail: the store drops a row's ended touch when a newer one starts, so an unlisted read
-    // straight after a listed write can cut the write's shimmer short; put a kind on `Touch` if
-    // that shows.
     /// The shown family's touches, less those of calls the feed holds and `[activity] kinds`
     /// hides.
     pub fn shown_touches(&self) -> Option<ShownTouches<'_>> {
@@ -395,7 +394,7 @@ mod tests {
         app.shown_touches()
             .unwrap()
             .within(&Path::new(ROOT).join("a.rs"))
-            .map(|touch| touch.call_id.clone())
+            .map(|(_, touch)| touch.call_id.clone())
             .collect()
     }
 

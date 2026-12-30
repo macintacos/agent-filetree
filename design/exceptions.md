@@ -37,6 +37,12 @@ reviewer read the departure as intended.
   the rest is the delay from the first row to the last, which is what makes the change run
   down the tree. A row's text starts at `ROW_ARRIVES_FROM` of its strength, under the
   floor, and ends at its resting colours.
+- **Contrast: the rows of a folder that opens come up from under the floor.** The default
+  gives text a floor of 4.5:1. Each row starts at `ROW_ARRIVES_FROM` of its strength and
+  reaches its resting colours within 280 ms, while it slides out of its folder.
+- **Motion: a call's light can wait up to 0.9 seconds once its row shows.** The default
+  has state show at once. The call's sign does. Its light waits for the one before it on
+  the row, because two lights that cross as one say that one thing happened.
 - **Motion and contrast: a new file's name is missing until the light writes it.** The
   default gives text a floor of 4.5:1. The light writes a name in 220 ms, and the last of
   many new rows waits up to 600 ms more. A moved file's name waits below the floor in its

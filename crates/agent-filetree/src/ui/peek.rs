@@ -46,7 +46,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
             _ => (row, Indent::default()),
         })
         .collect();
-    let lines = app.tree_lines();
+    let lines = app.drawn_lines();
     for (line, area) in (app.drawn_offset()..lines.len()).zip(tree.rows()) {
         if let Some(LineAt::Block(index)) = lines.at(line)
             && let Some(&(row, indent)) = rows.get(index)
@@ -81,7 +81,7 @@ pub(super) fn draw_keys(frame: &mut Frame, app: &mut App, tree: Rect) {
     else {
         return;
     };
-    let line = app.tree_lines().line_of(row + 1) - 1;
+    let line = app.drawn_lines().line_of(row + 1) - 1;
     let area = line
         .checked_sub(app.drawn_offset())
         .and_then(|line| tree.rows().nth(line));
@@ -323,7 +323,7 @@ mod tests {
     fn peek_rows(app: &mut App, terminal: &Terminal<TestBackend>) -> Vec<(u16, String)> {
         let height = app.peek().expect("an open peek").height();
         let file = (0..terminal.backend().buffer().area.height)
-            .find(|&y| row_text(terminal, y).starts_with("E README.md"))
+            .find(|&y| row_text(terminal, y).starts_with(". README.md"))
             .expect("the file's row");
 
         (file + 1..)

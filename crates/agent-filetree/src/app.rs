@@ -53,6 +53,7 @@ mod tally;
 mod toggles;
 pub(crate) mod touch;
 mod touched;
+mod unfold;
 mod view;
 pub(crate) mod watcher_health;
 pub(crate) mod wrap;
@@ -91,6 +92,7 @@ pub use tally::Tallied;
 pub use toggles::Toggle;
 pub use touch::TAP_SPAN;
 pub use touched::TOGGLE_TOUCHED;
+pub use unfold::{Coming, Unfold};
 pub use view::Direction;
 
 use std::collections::{BTreeSet, HashMap};
@@ -230,6 +232,7 @@ pub struct App {
     /// Times the tree coming up on a new root; `None` until the first re-root.
     arrival: Option<frame_clock::FrameClock>,
     glide: glide::Glide,
+    unfold: Unfold,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
@@ -445,6 +448,7 @@ impl App {
             main_checkout: None,
             arrival: None,
             glide: glide::Glide::default(),
+            unfold: Unfold::default(),
             context_job: None,
             paste: None,
             attached_by_session: HashMap::new(),
@@ -771,9 +775,10 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers or its counts run up, a moved file flies, a menu opens, the corner
-    /// changes or a tree comes up on a new root at `now`, which is what arms the frame tick. A
-    /// faster one is armed by `App::is_gliding` and `App::is_stroking`. Never off screen.
+    /// Whether a row shimmers or its counts run up, a moved file flies, a folder unfolds, a menu
+    /// opens, the corner changes or a tree comes up on a new root at `now`, which is what arms the
+    /// frame tick. A faster one is armed by `App::is_gliding` and `App::is_stroking`. Never off
+    /// screen.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.is_shown()
             && (self.any_moving(now)
@@ -783,20 +788,22 @@ impl App {
                 || self.is_arriving(now))
     }
 
-    /// Whether a name is written or struck, a moved file flies, counts run up or the corner changes
-    /// at `now`, all of them so quick that the glide's faster frames show them. Never off screen.
+    /// Whether a name is written or struck, a moved file flies, counts run up, a folder unfolds or
+    /// the corner changes at `now`, all of them so quick that the glide's faster frames show them.
+    /// Never off screen.
     pub fn is_stroking(&self, now: SystemTime) -> bool {
         self.is_shown()
             && (self.is_row_moving(now)
                 || self.is_corner_moving(now)
-                || self.any_light(now, |light, _| {
-                    light.is_some_and(|light| light.is_stroking())
+                || self.any_light(now, |light, width| {
+                    light.is_some_and(|light| light.is_stroking(width))
                 }))
     }
 
-    /// Whether a moved file flies or counts run up at `now` where no page covers them.
+    /// Whether a moved file flies, counts run up or a folder's rows unfold at `now` where no page
+    /// covers them.
     fn is_row_moving(&self, now: SystemTime) -> bool {
-        !self.is_page_covering() && self.cascades.is_running(now)
+        !self.is_page_covering() && (self.cascades.is_running(now) || self.unfold.is_running(now))
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
@@ -961,7 +968,7 @@ impl App {
             Cause::User(_) | Cause::Agent => (self.selection.row, None),
         };
         let has_jumped = self.has_jumped();
-        let lines = self.tree_lines();
+        let lines = self.drawn_lines();
         let place_on_screen = |row: usize| {
             let line = lines.line_of(row).checked_sub(self.drawn_offset())?;
             let is_shown = line < self.view.height().get();
@@ -1114,7 +1121,7 @@ pub enum Notice {
     FollowAgent(bool),
     /// Dotfiles were shown (`true`) or hidden.
     Dotfiles(bool),
-    /// Whether the tree now shows activity on gitignored files.
+    /// Whether activity on gitignored files now opens folders and lights at full strength.
     Gitignored(bool),
     /// A key asked for a path the tree hides by its name.
     HiddenName,

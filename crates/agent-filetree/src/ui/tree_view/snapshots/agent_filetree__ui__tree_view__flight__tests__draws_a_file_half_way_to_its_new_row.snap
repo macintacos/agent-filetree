@@ -11,7 +11,7 @@ expression: terminal.backend()
 "  * CLAUDE.md                     "
 "  . lib.rs                        "
 " . Cargo.toml                     "
-" N moved.md                       "
+" . moved.md                     N "
 "+ docs                            "
 ". a-file-name-long~hirty-cells.txt"
 "* AGENTS.md                       "

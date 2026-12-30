@@ -73,7 +73,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `I` | show or hide details: size, lines, age | `toggle_details` |
 | `T` | all files, or only those the agent touched | `toggle_touched` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
-| `zg` | show or hide activity on gitignored files | `toggle_gitignored` |
+| `zg` | light gitignored files fully or quietly | `toggle_gitignored` |
 | `ga` | go to the agent's pane | `go_to_agent` |
 
 More: [Moving and folding](behaviour.md#moving-and-folding),
@@ -291,9 +291,11 @@ you point with. From left to right:
 
 ### What the agent did
 
-These replace a file's icon, and mark its lines in the feed. Until then the icon shows
-[the file's type](config.md#palette-overrides). The last two columns are what
-[`theme.glyphs`](config.md#config-keys) draws without a Nerd Font.
+These stand at the right end of a file's row, and mark its lines in the feed. A row shows
+up to three, the newest at the edge and the older ones fainter. The icon before the name
+always shows [the file's type](config.md#palette-overrides) or a folder. What the agent
+does changes only [its colour](behaviour.md#what-a-tree-row-shows). The last two columns
+are what [`theme.glyphs`](config.md#config-keys) draws without a Nerd Font.
 
 | Sign | Colour | Means | `plain` | `text` |
 | --- | --- | --- | --- | --- |
@@ -304,10 +306,11 @@ These replace a file's icon, and mark its lines in the feed. Until then the icon
 | commit | your text colour | committed | `●` | `C` |
 | arrow up | your text colour | pushed | `↑` | `P` |
 
-A row whose file a call is working on shows [the sign of its tool](#the-tools) in place of
-these, until the call's [light and glow](behaviour.md#shimmer) are gone, about eight
-seconds after it ends. When the tool has no sign, the row shows the badge the call leaves,
-or else the sign for its kind of call from the table below.
+While a call works on a file, the row shows [the sign of its tool](#the-tools) instead of
+the sign from this table. It does so until the call's
+[light and glow](behaviour.md#shimmer) are gone, about eight seconds after it ends. When
+the tool has no sign, the row shows the one the call leaves, or else the sign for its kind
+of call from the table below.
 
 The feed marks a call that failed, was denied, committed or pushed with the sign for that.
 Any other call takes the sign of its tool, and where its tool has none, the badge for the
@@ -363,12 +366,12 @@ file's row, it takes the sign of the command that names the file.
 | a letter | git's letter for a changed file whose lines aren't counted |
 | a red `conflict` | a merge is stopped here |
 | a check | the row is marked |
-| a badge, on a closed folder | what the agent did inside: a pencil when it changed files in more than one way |
+| up to three signs, the newest at the edge | [what the agent did](#what-the-agent-did) to the file, or inside a closed folder |
 | seconds in cyan, `14s` | how long the call on this row has run |
 
-The row you point at, with the cursor or the mouse, can end with one more:
+The row you point at, with the cursor or the mouse, can say one more thing:
 
-| The row ends with | Means |
+| The row says | Means |
 | --- | --- |
 | the word `ignored` | git ignores the file |
 | the word `untracked` | git doesn't track the file yet |

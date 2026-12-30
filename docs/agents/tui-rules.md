@@ -11,15 +11,16 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   draws the rows on screen and nothing more.
 - **Animate only while something is lit, moving, opening, gliding or fading in.** A row is
   lit while it shows live activity, and the shimmer redraws only then. A changed file's
-  row redraws only until its name, its flight and its line counts are at rest. A name that
-  only glows after its call redraws every `COOLING_FRAME`. The corner redraws only until
-  its signs and words are at rest, and never for a count of seconds. A menu redraws only
-  until it is open. After a jump or a fast scroll, the tree or the page redraws only until
-  it rests. On a new root, the tree redraws only until its rows are at full strength. When
-  none of these holds, the companion stops redrawing. Off screen it never redraws, so gate
-  each new tick or timed wake on `App::is_shown`. Never glide what a finger's swipe moves,
-  because the user's finger is already moving it. Never glide a single step, because it is
-  pressed over and over, or a row held in place as others come or go.
+  row redraws only until its name, its flight and its line counts are at rest. A folder
+  that opens redraws only until its last row is in place. A name that only glows after its
+  call redraws every `COOLING_FRAME`. The corner redraws only until its signs and words
+  are at rest, and never for a count of seconds. A menu redraws only until it is open.
+  After a jump or a fast scroll, the tree or the page redraws only until it rests. On a
+  new root, the tree redraws only until its rows are at full strength. When none of these
+  holds, the companion stops redrawing. Off screen it never redraws, so gate each new tick
+  or timed wake on `App::is_shown`. Never glide what a finger's swipe moves, because the
+  user's finger is already moving it. Never glide a single step, because it is pressed
+  over and over, or a row held in place as others come or go.
 - **Strip or escape control characters before rendering.** Any text that comes from the
   repo or the agent can carry C0 and C1 control characters, OSC sequences or CSI
   sequences, which would let it move the cursor or rewrite the terminal. That covers file
@@ -63,13 +64,16 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   when the terminal's colours are unknown. Take the cursor's ground from
   `App::cursor_ground`, which dims it while the pane is out of focus. Call `lay` after the
   row's own styles, because it recolours what is already drawn.
-- **In the tree, a coloured name or badge means the agent did it.** Draw what git, the
-  disk or the user did in the text colour or an `Ink`, except a conflict and a broken
-  link, which are red. The one other hue is an icon's, which says what the row is and is
-  never red: `Glyphs::file_icon`, `theme::FOLDER`, `theme::SYMLINK` or
-  `theme::INSTRUCTION`. On a file the agent touched, the badge takes the icon's place. A
-  folder keeps its icon, in the badge's colour. Give every colour a glyph, a word or a
-  weight that says the same, because `NO_COLOR` takes every colour out of the frame.
+- **In the tree, a coloured name or sign means the agent did it.** Draw what git, the disk
+  or the user did in the text colour or an `Ink`, except a conflict and a broken link,
+  which are red. The one other hue is an icon's, which says what the row is and is never
+  red: `Glyphs::file_icon`, `theme::FOLDER`, `theme::SYMLINK` or `theme::INSTRUCTION`.
+  Never draw another icon in its place. What the agent does recolours it, and its sign
+  goes at the row's right end. Give every colour a glyph, a word or a weight that says the
+  same, because `NO_COLOR` takes every colour out of the frame.
+- **Map between rows and screen lines with `App::drawn_lines` and `App::drawn_offset`.**
+  While a folder opens, they leave out the rows that have yet to come out, and
+  `App::tree_lines` and `App::offset` don't.
 - **Take greys from `Shades::ink`, never `DarkGray`.** Each `Ink` keeps its contrast in
   every theme and on every ground, while slot 8 is a violet or a blue in some themes. In a
   view, give slot 8 only to a comment in code, because terminal themes name it for that.

@@ -8,13 +8,23 @@ Each release has a section here, which becomes its GitHub release notes.
 
 - **Names the most useful keys on screen**: above the bottom row, in a peek, and under a file that fills the window. They change with what the cursor is on, and a click on one runs it. To hide the first two, set `key_hint = false` under `[footer]`.
 - **Shows only the files the agent touched** when you press `T`, or click `touched` under the project's name. `T` again shows every file, with your folders as they were.
+- **Lights a file while Claude Code is still writing the call.** A read, an edit or a new file lights up as soon as Claude has named it, not when the call runs. For a long file, that is several seconds sooner. This needs the plugin of this release, so run `agent-filetree setup` again.
+- **Shows more than one sign on a file**, at the right end of its row: an eye and a pencil for a file the agent read and then edited. The newest is at the edge, and a closed folder shows what was done inside it.
+- **Opens folders with a short animation.** The files slide out from under the folder, whether you or the agent opens it. When the agent does, the folder lights up too. To turn off this and every other animation, set `enabled = false` under `[shimmer]`.
 
 ### Changed
 
 - **Draws every diff itself.** A page of 60 columns or more used to show a diff as the pager in your git config drew it, such as delta. It now looks as it does in a narrow pane, with line numbers. `]c` steps through its changes one by one, and `42G` goes to line 42.
+- **Keeps the icon of a file's type and of a folder.** What the agent does now changes the icon's colour, and its sign stands at the right end of the row. The sign used to take the icon's place.
+- Lights files that git ignores, more faintly than others, when their row or a folder above them already shows. These files used to stay dark. The agent's work on them still opens no folder.
 - Draws a peek on your terminal's own background, beside a thin line, in place of a grey block.
 - Gives code the colours your terminal's theme picks for it, such as strings in yellow, functions in green and comments in its comment colour, so a peek and a page look closer to your editor.
 - Works with a mouse or a trackpad on an iPad as on a computer. In Rex's iPad app, a click acts on the row under the pointer, a right-click opens that row's menu, a drag marks rows or resizes the feed, and scrolling moves the rows and not the highlight. It used to treat a mouse there as a finger. Rex's app doesn't report where the pointer goes until you click or scroll, so nothing lights as you point at it, and scrolling moves the highlight until your first click. Taps and swipes work as before.
+
+### Fixed
+
+- Shows a light for every call on a file. When the agent read a file and then edited it, or edited it twice in quick succession, the second call used to cut the first one's light short, and a quick edit often showed no light at all.
+- Puts out a file's light as soon as you interrupt Claude Code or its turn fails. It used to stay lit until your next prompt, or for two minutes. This needs the plugin of this release.
 
 ## 0.2.0
 

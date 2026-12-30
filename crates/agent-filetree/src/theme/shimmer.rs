@@ -57,6 +57,10 @@ pub const AFTERGLOW: Duration = Duration::from_secs(8);
 /// How strongly that ground glows before it cools, next to the light itself.
 const WARM: f32 = 0.4;
 
+/// How strong the light on what git ignores is, next to any other: such a row recedes, so its light
+/// does too.
+pub const QUIET: f32 = 0.5;
+
 /// How long each frame shows while names only cool, too slowly for one to look like a step.
 pub const COOLING_FRAME: Duration = Duration::from_millis(250);
 
@@ -75,8 +79,8 @@ pub enum Motion {
     Strike,
     /// Comes to rest on a moved file's name once the file has flown to its row.
     Land,
-    /// Crosses the name until the size of the edit is known, then lights all of it, as strongly
-    /// as this [`weight`].
+    /// Crosses the name once, then lights all of it as the crossing gets to its end, as strongly as
+    /// this [`weight`] of the edit.
     Press(f32),
 }
 
@@ -90,7 +94,7 @@ pub struct Shimmer {
     /// How long the call ran before it ended.
     pub ran: Duration,
     pub motion: Motion,
-    /// How long into `age` a motion other than [`Motion::Cross`] starts.
+    /// How long into `age` a motion other than [`Motion::Cross`] starts, at the soonest.
     pub waits: Duration,
 }
 
@@ -140,20 +144,21 @@ impl Shimmer {
     /// Whether the light itself still changes an icon and name `width` cells wide.
     #[must_use]
     pub fn is_moving(&self, width: u16) -> bool {
-        if let Some(crossing) = self.crossing_after() {
+        if let Some(crossing) = self.crossing_after(width) {
             return crossing.is_moving(width);
         }
 
         self.stroke_length().map_or_else(
             || self.age.as_secs_f32() < self.out_at(width) + SETTLE,
-            |length| self.since_start() < length,
+            |length| self.since_start(width) < length,
         )
     }
 
-    /// Whether its stroke is under way: the quick part, before the light stays and cools.
+    /// Whether its stroke over an icon and name `width` cells wide is under way: the quick part,
+    /// before the light stays and cools.
     #[must_use]
-    pub fn is_stroking(&self) -> bool {
-        let since = self.since_start();
+    pub fn is_stroking(&self, width: u16) -> bool {
+        let since = self.since_start(width);
 
         match self.motion {
             Motion::Cross | Motion::Land => false,
@@ -166,19 +171,14 @@ impl Shimmer {
     /// Whether it is still on its first way over an icon and name `width` cells wide.
     #[must_use]
     pub fn is_arriving(&self, width: u16) -> bool {
-        let crosses = match self.motion {
-            Motion::Cross => true,
-            Motion::Press(_) => self.age < self.waits,
-            Motion::Write | Motion::Strike | Motion::Land => false,
-        };
-
-        crosses && self.age.as_secs_f32() < pass(width)
+        matches!(self.motion, Motion::Cross | Motion::Press(_))
+            && self.age.as_secs_f32() < pass(width)
     }
 
     /// How cell `cell` of an icon and name `width` cells wide looks.
     #[must_use]
     pub fn look(&self, cell: u16, width: u16) -> Lighting {
-        if let Some(crossing) = self.crossing_after() {
+        if let Some(crossing) = self.crossing_after(width) {
             return crossing.look(cell, width);
         }
 
@@ -186,7 +186,7 @@ impl Shimmer {
             Motion::Cross => self.crossing(cell, width),
             Motion::Write => self.writing(cell, width),
             Motion::Strike => self.striking(cell, width),
-            Motion::Land => self.landing(),
+            Motion::Land => self.landing(width),
             Motion::Press(weight) => self.pressing(weight, cell, width),
         };
 
@@ -200,11 +200,11 @@ impl Shimmer {
     /// 1, where it stays.
     #[must_use]
     pub fn reached(&self, cell: u16, width: u16) -> f32 {
-        if self.crossing_after().is_some() {
+        if self.crossing_after(width).is_some() {
             return 1.0;
         }
 
-        let since = self.since_start();
+        let since = self.since_start(width);
         match self.motion {
             Motion::Cross => self.arrived(cell, width),
             Motion::Write => 1.0 - self.writing(cell, width).hidden,
@@ -219,15 +219,22 @@ impl Shimmer {
     /// call runs, then less and less for [`AFTERGLOW`].
     #[must_use]
     pub fn warmth(&self, cell: u16, width: u16) -> f32 {
+        WARM * self.lingers(cell, width) * envelope(cell, width)
+    }
+
+    /// How much of the light's colour cell `cell` keeps where the light has been, from 1 while the
+    /// call runs down to 0 after [`AFTERGLOW`].
+    #[must_use]
+    pub fn lingers(&self, cell: u16, width: u16) -> f32 {
         let since_end = self.age.saturating_sub(self.ran);
         let left = 1.0 - since_end.div_duration_f32(AFTERGLOW).min(1.0);
 
-        WARM * left * self.reached(cell, width) * envelope(cell, width)
+        left * self.reached(cell, width)
     }
 
     /// The crossing that a call still running once its stroke is over goes on with.
-    fn crossing_after(&self) -> Option<Self> {
-        let stroke_ends = self.waits + Duration::from_secs_f32(self.stroke_length()?);
+    fn crossing_after(&self, width: u16) -> Option<Self> {
+        let stroke_ends = self.starts_at(width) + Duration::from_secs_f32(self.stroke_length()?);
         let crossing = self.after(stroke_ends).filter(|_| self.ran > stroke_ends)?;
 
         Some(Self {
@@ -247,13 +254,21 @@ impl Shimmer {
         }
     }
 
+    /// How long into `age` its stroke over an icon and name `width` cells wide starts.
+    fn starts_at(&self, width: u16) -> Duration {
+        match self.motion {
+            Motion::Press(_) => press_starts(self.waits, width),
+            Motion::Cross | Motion::Write | Motion::Strike | Motion::Land => self.waits,
+        }
+    }
+
     /// How long ago its stroke started, in seconds; negative while it waits.
-    fn since_start(&self) -> f32 {
-        self.age.as_secs_f32() - self.waits.as_secs_f32()
+    fn since_start(&self, width: u16) -> f32 {
+        self.age.as_secs_f32() - self.starts_at(width).as_secs_f32()
     }
 
     fn writing(&self, cell: u16, width: u16) -> Lighting {
-        let since = self.since_start();
+        let since = self.since_start(width);
         if since < 0.0 {
             return Lighting {
                 hidden: 1.0,
@@ -280,7 +295,7 @@ impl Shimmer {
     }
 
     fn striking(&self, cell: u16, width: u16) -> Lighting {
-        let since = self.since_start();
+        let since = self.since_start(width);
         if since < 0.0 {
             return Lighting {
                 is_unstruck: true,
@@ -307,8 +322,8 @@ impl Shimmer {
         }
     }
 
-    fn landing(&self) -> Lighting {
-        let since = self.since_start();
+    fn landing(&self, width: u16) -> Lighting {
+        let since = self.since_start(width);
         if since < 0.0 {
             return Lighting {
                 hidden: PLACEHOLDER,
@@ -326,7 +341,7 @@ impl Shimmer {
 
     fn pressing(&self, weight: f32, cell: u16, width: u16) -> Lighting {
         let crossing = self.crossing(cell, width);
-        let since = self.since_start();
+        let since = self.since_start(width);
         if since < 0.0 {
             return crossing;
         }
@@ -386,6 +401,15 @@ impl Shimmer {
         let (ran, pass) = (self.ran.as_secs_f32(), pass(width));
         if ran < pass { pass } else { ran + FADE }
     }
+}
+
+/// How long after a light starts it presses an icon and name `width` cells wide, when it `waits` at
+/// least so long: once it has almost crossed to the name's end.
+#[must_use]
+pub fn press_starts(waits: Duration, width: u16) -> Duration {
+    let crossed = (f32::from(width) + REACH) / SPEED - PRESS;
+
+    waits.max(Duration::from_secs_f32(crossed))
 }
 
 /// How long a shimmer takes to cross an icon and name `width` cells wide, in seconds.
@@ -680,7 +704,8 @@ mod tests {
     fn a_bigger_edit_glows_harder_in_the_same_time() {
         let (small, large) = (Motion::Press(weight(2)), Motion::Press(weight(400)));
         let strongest = |motion| {
-            let frames = (0..1_500).step_by(16);
+            // By then the light that crosses first is off the fourth cell.
+            let frames = (900..2_500).step_by(16);
             let glows = frames.map(|age| stroke_looks(motion, age, 12)[4].glow);
             glows.fold(0.0, f32::max)
         };
@@ -696,15 +721,25 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_is_crossed_until_its_size_is_known() {
-        let press = Shimmer {
-            waits: ms(600),
-            ..stroke(Motion::Press(1.0), ms(590), ms(50))
-        };
-        let crossing = shimmer(ms(590), ms(50));
+    fn an_edits_light_crosses_the_name_before_it_presses_it() {
+        // The light's middle is at the last of 12 cells 1 s after it starts.
+        for (waits, presses_from) in [(200, 900), (1_500, 1_500)] {
+            for age in (0..presses_from).step_by(33) {
+                let press = Shimmer {
+                    waits: ms(waits),
+                    ..stroke(Motion::Press(1.0), ms(age), ms(50))
+                };
+                let crossing = shimmer(ms(age), ms(50));
+                for cell in 0..12 {
+                    assert_eq!(press.look(cell, 12), crossing.look(cell, 12), "{age} ms");
+                }
+            }
 
-        for cell in 0..12 {
-            assert_eq!(press.look(cell, 12), crossing.look(cell, 12), "{cell}");
+            let pressed = Shimmer {
+                waits: ms(waits),
+                ..stroke(Motion::Press(1.0), ms(presses_from + 200), ms(50))
+            };
+            assert!((2..10).all(|cell| pressed.look(cell, 12).glow > 0.9));
         }
     }
 

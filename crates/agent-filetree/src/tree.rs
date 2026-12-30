@@ -123,13 +123,19 @@ impl Row {
 }
 
 /// One row, whatever else shows; see [`Row::key`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RowKey {
     id: NodeId,
     is_rest: bool,
 }
 
 impl RowKey {
+    /// The key of the row that names `id`.
+    #[must_use]
+    pub fn of(id: NodeId) -> Self {
+        Self { id, is_rest: false }
+    }
+
     /// The row's [`Row::id`].
     #[must_use]
     pub fn id(self) -> NodeId {
@@ -1102,11 +1108,34 @@ impl Tree {
     /// Whether git ignores the absolute `path`, or a folder above it, by the snapshot.
     #[must_use]
     pub fn is_ignored(&self, path: &Path) -> bool {
-        path.strip_prefix(&self.root).is_ok_and(|relative| {
-            relative
-                .ancestors()
-                .any(|path| self.statuses.get(path) == Some(&GitStatus::Ignored))
-        })
+        self.ignored_at(path).next().is_some()
+    }
+
+    /// What shows a change to the gitignored `path`: the first closed folder on the way there from
+    /// the topmost one git ignores, else `path` itself. `None` when git does not ignore it.
+    #[must_use]
+    pub fn ignored_front(&self, path: &Path) -> Option<PathBuf> {
+        let top = self.ignored_at(path).last()?;
+        let mut front = self.root.join(top);
+        for name in path.strip_prefix(&front).ok()? {
+            let is_open = |id| self.node(id).is_expanded();
+            if !self.find(&front).is_some_and(is_open) {
+                break;
+            }
+            front.push(name);
+        }
+
+        Some(front)
+    }
+
+    /// Each of the absolute `path` and the folders above it that git's snapshot says it ignores,
+    /// relative to the root, the lowest first.
+    fn ignored_at<'p>(&self, path: &'p Path) -> impl Iterator<Item = &'p Path> {
+        let relative = path.strip_prefix(&self.root).ok();
+        relative
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .filter(|path| self.statuses.get(*path) == Some(&GitStatus::Ignored))
     }
 
     /// Replaces the git status snapshot, keyed by root-relative path.

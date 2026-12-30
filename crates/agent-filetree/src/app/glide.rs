@@ -235,9 +235,11 @@ impl App {
         lines.line_of(row) == self.offset() + line
     }
 
-    /// The first line the frame being drawn shows.
+    /// The first of [`App::drawn_lines`] that the frame being drawn shows.
     pub fn drawn_offset(&self) -> usize {
-        self.offset().saturating_add_signed(self.glide.to_go.scroll)
+        self.offset()
+            .saturating_add_signed(self.glide.to_go.scroll)
+            .saturating_sub(self.lines_to_unfold_above())
     }
 
     /// The row the frame being drawn has the cursor on.

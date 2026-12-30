@@ -167,6 +167,10 @@ The Claude Code plugin records what the agent does in a file per session,
 
 - **Before a tool call** (`PreToolUse`), it records what the call is about to do: the
   tool, a shell command's text, and the files it names.
+- **While Claude is still writing a call** that reads, edits or writes a file, it records
+  the tool and the file as soon as Claude has named the file, so the tree lights the file
+  before the call runs. It never records what Claude is writing into the file. When the
+  reply stops before the call is whole, the end of the turn closes the call.
 - **After a tool call**, it records how the call ended, and the files its output names. It
   never records the output itself, apart from the SHA a commit printed. When a shell
   command or a tool the companion doesn't know fails, the hook records only the first line
@@ -178,8 +182,11 @@ The Claude Code plugin records what the agent does in a file per session,
   that names a file that exists, and nothing else of the message, so `gr` can
   [list it](behaviour.md#lines-named-in-replies).
 
-A new prompt and the end of a turn also close every call still open, so a call that Claude
-Code refused or you interrupted stops reading as running.
+The end of a turn also closes every call still open, so a call that Claude Code refused or
+you interrupted stops reading as running. That includes a turn that you interrupt or that
+fails, which the plugin reports itself, because Claude Code runs its `Stop` hook only when
+a turn ends with an answer. If that report doesn't come, your next prompt closes the
+calls.
 
 ## Troubleshooting
 

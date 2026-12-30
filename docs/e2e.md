@@ -102,10 +102,11 @@ one shows the deleted glyph. A patch that touches several files draws one feed l
 naming one of them.
 
 1. Ask the agent to change notes.txt and to create src/lib.rs, 60 lines long, with its
-   write tool. Look for: a feed line with a yellow pencil for each, the same pencil in
-   place of both files' icons, and both names resting yellow, with the lines added and
-   deleted at the right. Look for the name src/lib.rs being written in from its first
-   letter, and its count running up to 60.
+   write tool. Look for: a feed line with a yellow pencil for each, the same pencil at the
+   right edge of both files' rows after the lines added and deleted, and both names and
+   type icons resting yellow. Look for the name src/lib.rs being written in from its first
+   letter, and its count running up to 60. If the agent read notes.txt first, look for two
+   lights on it, blue and then yellow, and a faint eye before its pencil.
 2. In the companion, press `<C-w>j`, move to the line for src/lib.rs with `j` and `k`, and
    press `<Space>`. Look for: a page over the tree with the call's details, the feed still
    below it, no cursor on them, then `changes since the last commit` above the file's
@@ -116,13 +117,14 @@ naming one of them.
    feed again, its cursor where it was. Press `<Esc>` again to return to the tree.
 4. Ask: "Delete notes.txt with rm." Look for: a feed line with the deleted glyph, and
    notes.txt left as a ghost row, its name struck through from the last letter to the
-   first and then red, with the deleted badge. Look for the names from step 1 too: no
-   longer yellow, though their pencils still are.
+   first and then red, with the deleted sign at the right edge and its fainter pencil
+   before it. Look for src/lib.rs from step 1 too: its name and icon no longer yellow,
+   though its pencil still is.
 5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
-   Look for: a feed line with the created glyph, in green, and src/util.rs badged, with
-   the tree's cursor where you left it.
+   Look for: a feed line with the created glyph, in green, and the same sign on
+   src/util.rs, with the tree's cursor where you left it.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
-   naming one of them with `+1`, and both files badged.
+   naming one of them with `+1`, and a pencil on both files' rows.
 7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look
    for: a muted `4 files touched` line in the sidebar, or `2 files touched` if you skipped
    the patch steps.
@@ -387,20 +389,30 @@ Before each step:
   seconds.
 
 1. Ask: "Run `cat src/main.rs` with your shell tool, and use no other tool." Look for:
-   `src` opening to src/main.rs, which shimmers blue and then shows the read badge, the
-   cursor staying where it was, and a feed line reading `cat src/main.rs` after a terminal
-   sign, which is blue once the command ends.
+   `src` lighting up blue as src/main.rs slides out from under it, src/main.rs shimmering
+   blue with an eye at its right edge, the cursor staying where it was, and a feed line
+   reading `cat src/main.rs` after a terminal sign, which is blue once the command ends.
 2. Ask: "Run `grep -rn println src` with your shell tool, and use no other tool." Look
-   for: `src` opening to the files that match, which shimmer cyan with a magnifier on
-   their rows and get no badge, and a feed line naming the command.
+   for: `src` opening to the files that match, which shimmer cyan with a magnifier at
+   their right edge that goes with the glow, and a feed line naming the command.
 3. Ask: "Run `perl -pi -e 's/println/print/' src/main.rs` with your shell tool, and use no
-   other tool." Look for: `src` opening, src/main.rs shimmering yellow and then showing
-   the edited badge, and a yellow `.*` sign in the feed. In Claude Code, ask for
-   `s/print/println/` instead, because the first run already changed the file.
+   other tool." Look for: `src` opening, src/main.rs shimmering yellow with a yellow `.*`
+   at its right edge, which becomes a pencil once the glow has gone, and the same `.*` in
+   the feed. In Claude Code, ask for `s/print/println/` instead, because the first run
+   already changed the file.
 4. Skip this step if the agent has no MCP tool that takes a file's path. Ask it to call
    that tool on src/main.rs, and to use no other tool. Look for: `src` opening to
-   src/main.rs, which shimmers cyan and gets no badge, and a feed line naming the tool,
-   which in OpenCode is usually `execute`.
+   src/main.rs, which shimmers cyan and keeps no sign once the glow has gone, and a feed
+   line naming the tool, which in OpenCode is usually `execute`.
+5. Skip this step in OpenCode. Ask Claude Code: "Write a 200-line poem to src/poem.txt
+   with your write tool." Look for: `src` opening, and src/poem.txt's name being written
+   in once the file is there. Then ask it to rewrite the whole file with the same tool.
+   Look for: src/poem.txt shimmering yellow while Claude is still writing, before the
+   agent's pane shows the call's result.
+6. In a repository whose `.gitignore` names `build/`, with `build` closed in the tree,
+   ask: "Write the date to build/a/stamp.txt with your shell tool." Look for: `build`
+   staying closed and shimmering faintly, with a faint sign, and nothing else lighting.
+   Press `zg` and ask again. Look for: `build` opening to stamp.txt, at full strength.
 
 ## The installer
 
