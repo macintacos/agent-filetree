@@ -204,9 +204,9 @@ impl App {
     /// Times the light of each commit that landed since the last frame down the rows on screen,
     /// starts the light of each row that came or was deleted and of each other call on a row on
     /// screen, and forgets each call too old to be lit. Nothing starts where nobody can see it, so
-    /// a light still to come plays once the pane, or the tree under a page, shows again.
+    /// a light still to come plays once the pane, or the tree under a page or a review, shows again.
     pub(super) fn note_cascades(&mut self, now: SystemTime) {
-        if !self.is_shown() || self.is_page_covering() {
+        if !self.is_shown() || self.is_tree_covered() {
             return;
         }
         let Some(touches) = self.shown_touches().filter(|_| self.is_shimmer_on()) else {
@@ -1150,5 +1150,21 @@ mod tests {
 
         assert!(app.is_page_covering());
         assert!(!app.is_animating(at(0)));
+    }
+
+    #[test]
+    fn a_light_under_a_review_asks_for_no_frames_until_it_closes() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.set_viewport(20);
+
+        feed(&mut app, "r", &fs);
+        touch(&mut app, commit(vec![Path::new(ROOT).join("README.md")]));
+        app.advance(at(0), &fs);
+        assert!(!app.is_animating(at(0)));
+
+        feed(&mut app, "r", &fs);
+        app.advance(at(0), &fs);
+        assert!(app.is_animating(at(0)));
     }
 }

@@ -43,6 +43,7 @@ mod prompt;
 mod prompted;
 mod rebuild;
 mod references;
+pub(crate) mod review;
 mod row_lines;
 mod search;
 mod shimmer;
@@ -78,13 +79,18 @@ pub use look::{Expander, LookAreas};
 pub use marks::{MAX_MARKS, Marks};
 pub use menu::{MENU, MenuButton};
 pub use mouse::{Target, flow_for_mouse};
+pub use navigate::CLOSE_NODE;
 pub use outside::FeedFilter;
 pub use page::{Body, Gutter, PageRow, Part};
 pub use palette::PaletteSection;
 pub use pane::PaneSection;
 pub use peek::{PeekRow, Place};
-pub use preview::Region;
+pub use preview::{BESIDE_MIN_WIDTH, Region};
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
+pub use review::{
+    Card, CardPart, DocRow, DocRowKind, EditorKey, Group, REVIEW, Review, ReviewPart, ReviewRoom,
+    ReviewTarget, SideRow, Standing,
+};
 pub use row_lines::{LineAt, RowLines};
 pub use search::{Search, is_searched};
 pub use shimmer::{AutoCollapse, Shimmer};
@@ -105,12 +111,13 @@ use agent_filetree::corners::Rounded;
 use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
-use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
+use agent_filetree::keymap::{Action, Fired, Keymap, OnlyIn, Pending};
 use agent_filetree::launch::{Launch, Os};
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
-use agent_filetree::pane_paste::PasteError;
+use agent_filetree::pane_paste::{Paste, PasteError, PasteKind, Pasted};
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
+use agent_filetree::review::{ReviewNews, ReviewSection};
 use agent_filetree::rex::{self, Visibility};
 use agent_filetree::search::Found;
 use agent_filetree::theme::{
@@ -139,6 +146,12 @@ pub const HELP: Action = Action {
 /// The key actions this module performs.
 pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 
+/// The actions that have keys only in one place.
+pub const ONLY_IN: OnlyIn<'static> = OnlyIn {
+    feed: FEED_ONLY,
+    review: review::REVIEW_ONLY,
+};
+
 /// The config sections the companion reads.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sections {
@@ -155,6 +168,7 @@ pub struct Sections {
     pub branch_row: BranchRowSection,
     pub palette: PaletteSection,
     pub pane: PaneSection,
+    pub review: ReviewSection,
 }
 
 /// The state views read.
@@ -175,6 +189,8 @@ pub struct App {
     preview: preview::PreviewState,
     inspect: inspect::InspectState,
     look: look::LookState,
+    /// Boxed because `App` moves by value.
+    review: Box<Review>,
     /// What to ask of Rex next, oldest first.
     rex_requests: Vec<rex::Request>,
     feed: feed::FeedState,
@@ -234,8 +250,8 @@ pub struct App {
     glide: glide::Glide,
     unfold: Unfold,
     context_job: Option<ContextJob>,
-    /// The text to paste into the agent's prompt next.
-    paste: Option<String>,
+    /// What to paste into the agent's prompt next.
+    paste: Option<Paste>,
     // ponytail: the count is what this companion attached; an entry from an earlier run or
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
@@ -403,6 +419,7 @@ impl App {
             preview: preview::PreviewState::new(),
             inspect: inspect::InspectState::new(),
             look: look::LookState::default(),
+            review: Box::default(),
             rex_requests: Vec::new(),
             feed: feed::FeedState::new(&sections.feed),
             search: Search::default(),
@@ -800,10 +817,10 @@ impl App {
                 }))
     }
 
-    /// Whether a moved file flies, counts run up or a folder's rows unfold at `now` where no page
+    /// Whether a moved file flies, counts run up or a folder's rows unfold at `now` where nothing
     /// covers them.
     fn is_row_moving(&self, now: SystemTime) -> bool {
-        !self.is_page_covering() && (self.cascades.is_running(now) || self.unfold.is_running(now))
+        !self.is_tree_covered() && (self.cascades.is_running(now) || self.unfold.is_running(now))
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
@@ -854,11 +871,7 @@ impl App {
             return Flow::Quit;
         }
         if action == &HELP {
-            self.help = Some(Help::new(
-                &self.sections.keymap,
-                self.glyphs().enter,
-                self.version,
-            ));
+            self.help = Some(Help::of_tree(self));
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
@@ -884,6 +897,7 @@ impl App {
             .or_else(|| feed::perform(self, action, count))
             .or_else(|| context::perform(self, action))
             .or_else(|| insert_path::perform(self, action))
+            .or_else(|| review::perform(self, action))
             .or_else(|| rebuild::perform(self, action, fs))
             .unwrap_or(Flow::Continue)
     }
@@ -1141,6 +1155,24 @@ pub enum Notice {
     Rebuilding,
     /// The companion could not be built and installed.
     RebuildFailed,
+    /// This many comments were pasted into the agent's prompt.
+    Submitted(usize),
+    /// No comment is saved, so there is nothing to hand to the agent.
+    NothingToSubmit { has_drafts: bool },
+    /// The agent waits for an answer, so the comments stayed.
+    AgentIsAsking,
+    /// The comments did not reach the agent's prompt.
+    NotSubmitted(PasteError),
+    /// This many comments came back.
+    Restored(usize),
+    /// No comment was submitted or deleted that could come back.
+    NothingToRestore,
+    /// This many comments were copied.
+    CopiedComments(usize),
+    /// The review's comments could not be written to disk.
+    ReviewNotKept,
+    /// The changes could not be read again, so the review keeps those it has.
+    ReviewNotRead,
     /// The agent does not work in a checkout of agent-filetree.
     NotOwnCheckout,
 }
@@ -1170,8 +1202,10 @@ pub enum AppEvent {
     Ranked(Ranking),
     /// A context send or clear finished.
     Context(ContextDone),
-    /// A paste did not reach the agent's prompt.
-    PasteFailed(PasteError),
+    /// A paste reached the agent's prompt, or did not.
+    Pasted(Pasted),
+    /// The review worker read the branch's changes, coloured a file's, or failed.
+    Review(ReviewNews),
     /// The terminal reported its colours.
     TerminalColours(TerminalColours),
     /// Rex answered a request.
@@ -1243,12 +1277,15 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     flow
 }
 
-/// While the keys sheet is open, it takes the press; while the name search's prompt is open,
-/// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that
-/// takes it; otherwise it goes through the keymap to [`dispatch`].
+/// While the keys sheet is open, it takes the press; while a review is open, that does; while the
+/// name search's prompt is open, the press edits it; while the `g/` palette, the jump picker or a
+/// row's menu is open, that takes it; otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
         return help::type_key(app, key, fs);
+    }
+    if app.is_reviewing() {
+        return review::type_key(app, key, fs);
     }
     if app.search.prompt().is_open() {
         return search::type_key(app, key);
@@ -1274,8 +1311,9 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 
 /// The actions that leave the tree with whoever has it: giving it to the agent, and ways to look
 /// that move nothing.
-const KEEP_HOLDER: [&Action; 6] = [
+const KEEP_HOLDER: [&Action; 7] = [
     &HELP,
+    &REVIEW,
     &hands::GO_TO_AGENT_FILE,
     &preview::TOGGLE_PREVIEW,
     &TOGGLE_FEED,
@@ -1301,9 +1339,12 @@ fn shows_in_tree(action: &Action) -> bool {
     .any(|shown| *shown == action)
 }
 
-/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the page. Every
-/// action but `KEEP_HOLDER`'s makes the tree the user's.
+/// Performs `fired` as whatever holds the keys does: a review, the feed, else the tree and the page.
+/// Outside a review, every action but `KEEP_HOLDER`'s makes the tree the user's.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
+    if app.is_reviewing() {
+        return review::perform_open(app, fired);
+    }
     if !KEEP_HOLDER.contains(&fired.action) {
         app.give_to_user();
     }
@@ -1351,6 +1392,8 @@ pub fn actions() -> Vec<&'static Action> {
         feed::ACTIONS,
         context::ACTIONS,
         insert_path::ACTIONS,
+        review::ACTIONS,
+        review::REVIEW_ONLY,
         rebuild::ACTIONS,
         ACTIONS,
     ]
@@ -1363,7 +1406,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
-/// paste, updates the footer; the terminal's colours move the grounds and greys, redrawing only
+/// paste, updates the footer; a review that reached the agent ends; the review worker's news goes
+/// to `review::heard`; the terminal's colours move the grounds and greys, redrawing only
 /// when they changed; what Rex answered goes to `look::heard`.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
@@ -1380,7 +1424,15 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
         AppEvent::GitRead(read) => git::refreshed(app, read, fs),
         AppEvent::Context(done) => context::done(app, done),
-        AppEvent::PasteFailed(error) => insert_path::failed(app, error),
+        AppEvent::Pasted(Pasted {
+            kind: PasteKind::Review,
+            outcome,
+        }) => review::pasted(app, outcome),
+        AppEvent::Pasted(Pasted { outcome, .. }) => match outcome {
+            Ok(()) => Flow::Continue,
+            Err(error) => insert_path::failed(app, error),
+        },
+        AppEvent::Review(news) => review::heard(app, news),
         AppEvent::TerminalColours(colours) => app.recolour(&colours),
         AppEvent::Rex(news) => look::heard(app, news),
     }
@@ -1474,10 +1526,11 @@ mod tests {
         let kind = if is_diff { " diff" } else { "" };
         let keeps = if app.keeps_peek() { " keeps-peek" } else { "" };
         let look = if app.is_look_open() { " look" } else { "" };
+        let review = if app.is_reviewing() { " review" } else { "" };
         let search = search_summary(app);
         let launch = launch_summary(app);
         let mut out = format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{menu}{look}{place}{kind}{keeps}{search}{launch}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{menu}{look}{review}{place}{kind}{keeps}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
@@ -1486,7 +1539,7 @@ mod tests {
             write!(out, " marked={}", app.marks().len()).unwrap();
         }
         if let Some(paste) = &app.paste {
-            write!(out, " paste={paste:?}").unwrap();
+            write!(out, " paste={:?}", paste.text).unwrap();
         }
         if let Some(notice) = app.notice() {
             write!(out, " notice={notice:?}").unwrap();
@@ -2038,6 +2091,12 @@ mod tests {
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=edit crates/Cargo.toml",
         ),
         (
+            "review",
+            "",
+            "r",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 review rex=Locate",
+        ),
+        (
             "look",
             "5j",
             "<Space>",
@@ -2266,9 +2325,11 @@ mod tests {
         }
     }
 
+    /// The tests of `review` press the keys that only a review has.
     #[test]
     fn every_action_has_a_case() {
-        for action in actions() {
+        let is_of_review = |action: &&Action| review::REVIEW_ONLY.contains(action);
+        for action in actions().into_iter().filter(|action| !is_of_review(action)) {
             for &key in action.default_keys {
                 assert!(
                     CASES

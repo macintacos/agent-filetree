@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/ find a key             25 more v"
+"/ find a key             26 more v"
 "                                  "
 "version 0.1.0-4f2a91c             "
 "                                  "
@@ -20,6 +20,7 @@ expression: terminal.backend()
 "d       diff or whole file        "
 "P       keep a peek open          "
 "space   fullscreen                "
+"r       review the branch         "
 "gq      Quick Look                "
 "                                  "
 "Find                              "
@@ -40,6 +41,5 @@ expression: terminal.backend()
 "Activity                          "
 "A       show or hide              "
 "^wj     go in, come out           "
-"tab     tree or activity          "
 "                                  "
 "?           press one to run it  ^"

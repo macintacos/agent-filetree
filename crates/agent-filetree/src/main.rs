@@ -30,6 +30,7 @@ use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
 use agent_filetree::preview::{DiffConfig, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
+use agent_filetree::review::Reviewer;
 use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::{Glyphs, TerminalColours};
@@ -254,7 +255,10 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
             sessions_dir: claude::sessions_dir(&state_home),
             pane,
         },
-        sources,
+        Kept {
+            sources,
+            review_notes_dir: state_home.join("agent-filetree").join("reviews"),
+        },
     );
     match &result {
         Ok(()) => tracing::info!("exiting"),
@@ -277,6 +281,14 @@ struct Session {
     sessions_dir: PathBuf,
     /// `--pane`'s reporter channel; `None` follows the latest root session under `--root`.
     pane: Option<PaneChannel>,
+}
+
+/// What outlives a run of the companion.
+struct Kept {
+    /// Where the recent folders come from.
+    sources: Sources,
+    /// The folder of the reviews' notes.
+    review_notes_dir: PathBuf,
 }
 
 /// Follows the agent `session`'s pane Focus names, or the latest `OpenCode` root session
@@ -346,7 +358,7 @@ fn spawn_follower(
     context
 }
 
-fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyhow::Result<()> {
+fn run_tui(cli: &Cli, app: &mut App, session: Session, kept: Kept) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -384,7 +396,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         events_tx.clone(),
         AppEvent::Grepped,
     ));
-    let (recent, ranked) = Recent::spawn(sources);
+    let (recent, ranked) = Recent::spawn(kept.sources);
     producers.spawn_blocking(event_loop::forward(
         ranked,
         events_tx.clone(),
@@ -398,6 +410,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         AppEvent::Changed,
     ));
     let git = spawn_git_reader(&mut producers, events_tx.clone());
+    let reviewer = spawn_reviewer(&mut producers, kept.review_notes_dir, events_tx.clone());
     let own_block = OwnBlock::new(env::var_os("REX_BLOCK"));
     if let Some(own) = own_block.clone() {
         spawn_visibility_watch(&mut producers, own, events_tx.clone());
@@ -414,6 +427,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         watcher,
         launcher: Launcher::new(own_block.clone()),
         git,
+        reviewer,
         context,
         paster: spawn_paster(&mut producers, agent_pane, events_tx.clone()),
         rex: spawn_rex_link(
@@ -457,7 +471,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
     ));
 
     restore_terminal(terminal, corners);
-    hand_back_rex(app, &workers);
+    hand_over(app, &workers);
 
     // Dropping the runtime would wait for its blocking tasks, which end with the workers and the
     // events they send.
@@ -469,10 +483,13 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
     result
 }
 
-/// Puts back the layout an open look changed, then, after a quit the user asked for, gives the
-/// focus to the pane the companion was opened from. `workers` does both in that order once it
-/// is dropped, at the latest.
-fn hand_back_rex(app: &mut App, workers: &event_loop::Workers) {
+/// Has the review's notes written, and the layout an open look changed put back. Then, after a quit
+/// the user asked for, gives the focus to the pane the companion was opened from. `workers` does the
+/// last two in that order, and all of it once it is dropped, at the latest.
+fn hand_over(app: &mut App, workers: &event_loop::Workers) {
+    app.keep_review();
+    workers.submit_review(app);
+
     app.close_look();
     workers.submit_rex(app);
 
@@ -576,14 +593,27 @@ fn spawn_visibility_watch(
     });
 }
 
-/// Starts the paste worker and forwards its failures into the loop's events.
+/// Starts the review worker, which keeps its notes in the folder `notes_dir`, and forwards what it
+/// reads into the loop's events.
+fn spawn_reviewer(
+    producers: &mut JoinSet<()>,
+    notes_dir: PathBuf,
+    events: mpsc::Sender<AppEvent>,
+) -> Reviewer {
+    let (reviewer, news) = Reviewer::spawn(commits::run_git, notes_dir);
+    producers.spawn_blocking(event_loop::forward(news, events, AppEvent::Review));
+
+    reviewer
+}
+
+/// Starts the paste worker and forwards what became of each paste into the loop's events.
 fn spawn_paster(
     producers: &mut JoinSet<()>,
     pane: Result<AgentPane, PasteError>,
     events: mpsc::Sender<AppEvent>,
 ) -> Paster {
-    let (paster, failures) = Paster::spawn("rex".into(), pane);
-    producers.spawn_blocking(event_loop::forward(failures, events, AppEvent::PasteFailed));
+    let (paster, outcomes) = Paster::spawn("rex".into(), pane);
+    producers.spawn_blocking(event_loop::forward(outcomes, events, AppEvent::Pasted));
 
     paster
 }
@@ -679,7 +709,7 @@ fn load_config_file(path: Option<&Path>) -> anyhow::Result<Sections> {
 fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let mut config = Config::new(text);
     let sections = Sections {
-        keymap: Keymap::load(&mut config, &app::actions(), app::FEED_ONLY)?,
+        keymap: Keymap::load(&mut config, &app::actions(), app::ONLY_IN)?,
         theme: config.section()?,
         tree: config.section()?,
         activity: config.section()?,
@@ -692,6 +722,7 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         branch_row: config.section()?,
         palette: config.section()?,
         pane: config.section()?,
+        review: config.section()?,
     };
     config.finish()?;
 
@@ -766,6 +797,7 @@ mod tests {
             app::BranchRowSection::NAME,
             app::PaletteSection::NAME,
             app::PaneSection::NAME,
+            agent_filetree::review::ReviewSection::NAME,
             agent_filetree::preview::Preview::NAME,
             agent_filetree::launch::Editor::NAME,
         ];
@@ -782,6 +814,7 @@ mod tests {
         assert_default::<app::BranchRowSection>(defaults);
         assert_default::<app::PaletteSection>(defaults);
         assert_default::<app::PaneSection>(defaults);
+        assert_default::<agent_filetree::review::ReviewSection>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);
         assert_default::<agent_filetree::launch::Editor>(defaults);
     }
@@ -845,6 +878,11 @@ mod tests {
         ("d", "toggle_diff"),
         ("Space", "look"),
         ("Space", "inspect"),
+        ("r", "review"),
+        ("c", "comment"),
+        ("C", "comment_on_file"),
+        ("x", "viewed"),
+        ("S", "submit_review"),
         ("Ctrl-w j", "enter_feed"),
         ("@", "insert_path"),
         ("v", "mark"),

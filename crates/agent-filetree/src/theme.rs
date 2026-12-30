@@ -205,8 +205,12 @@ pub struct Glyphs {
     pub link_arrow: &'static str,
     /// Marks an instruction file the agent loads.
     pub instruction: &'static str,
-    /// A row the user marked.
+    /// A row the user marked, and a file they have reviewed.
     pub check: &'static str,
+    /// A review's comment that goes to the agent when the user submits.
+    pub comment: &'static str,
+    /// A review's comment that waits to be saved.
+    pub draft: &'static str,
     /// Leads a count of deleted lines.
     pub minus: &'static str,
     /// Ends a git-ignored row; empty where its slant sets the row apart.
@@ -392,6 +396,8 @@ static NERD: Glyphs = Glyphs {
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{f09d1}",  // nf-md-brain
     check: "\u{f00c}",         // nf-fa-check
+    comment: "\u{f0369}",      // nf-md-message_text
+    draft: "\u{f036a}",        // nf-md-message_text_outline
     minus: "\u{2212}",         // minus sign
     ignored: "",
     outside: "\u{f08e}",      // nf-fa-external_link
@@ -550,6 +556,8 @@ static PLAIN: Glyphs = Glyphs {
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{2726}",   // black four pointed star
     check: "\u{2713}",         // check mark
+    comment: "\u{25a0}",       // black square
+    draft: "\u{25a1}",         // white square
     minus: "\u{2212}",         // minus sign
     ignored: "",
     outside: "\u{2197}",      // north east arrow
@@ -630,6 +638,8 @@ static TEXT: Glyphs = Glyphs {
     link_arrow: "->",
     instruction: "*",
     check: "*",
+    comment: "#",
+    draft: "~",
     minus: "-",
     ignored: "!",
     outside: "!",

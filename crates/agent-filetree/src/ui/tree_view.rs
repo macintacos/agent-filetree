@@ -486,16 +486,7 @@ impl<'a> TreeView<'a> {
             ground::lay(buf, clamped(area, from..area.width), &self.shades, ground);
         }
 
-        for (position, colour) in under_matches {
-            let cell = &mut buf[position];
-            if let Some(style) = self.shades.matched(subject.ground(), colour) {
-                cell.set_style(style);
-            } else {
-                // Toggled, so a match on the reversed cursor row reads as a gap in the bar.
-                cell.modifier ^= Modifier::REVERSED;
-                cell.modifier |= Modifier::UNDERLINED;
-            }
-        }
+        ground::mark_matches(buf, &self.shades, subject.ground(), &under_matches);
     }
 
     fn knows_colours(&self) -> bool {

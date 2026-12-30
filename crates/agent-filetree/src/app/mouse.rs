@@ -16,8 +16,12 @@ use super::launch::EDIT;
 use super::menu::Opener;
 use super::navigate::CLOSE_NODE;
 use super::preview::Region;
+use super::review::Reach;
 use super::view::Direction;
-use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
+use super::{
+    App, Flow, LineAt, ReviewPart, ReviewTarget, TOGGLE_FEED, Toggle, clearing_notice, dispatch,
+    prompt,
+};
 use crate::ui::{ICON_WIDTH, MARGIN, expander_target, indent, row_end};
 
 /// Something on screen that the pointer can rest on and a click can press.
@@ -58,6 +62,8 @@ pub enum Target {
     PageRow(usize),
     /// The control that shows the open file across the window, or puts the panes back.
     Expander,
+    /// Something of a review.
+    Review(ReviewTarget),
 }
 
 impl Target {
@@ -79,6 +85,7 @@ impl Target {
             | Target::PageHeader
             | Target::PageRow(_)
             | Target::Expander
+            | Target::Review(_)
             | Target::CornerCall(_) => None,
         }
     }
@@ -383,7 +390,10 @@ impl App {
                 | Target::Fold(_)
                 | Target::Peek
                 | Target::Feed
-                | Target::Page,
+                | Target::Page
+                | Target::Review(
+                    ReviewTarget::Part(_) | ReviewTarget::Row(_) | ReviewTarget::ListRow(_),
+                ),
             ) => false,
             Some(_) => return None,
         };
@@ -394,9 +404,11 @@ impl App {
             .iter()
             .filter(|(_, target)| match target {
                 Target::Expander => true,
-                Target::Key(_) | Target::Corner | Target::CornerCall(_) | Target::PageHeader => {
-                    !is_on_header
-                }
+                Target::Key(_)
+                | Target::Corner
+                | Target::CornerCall(_)
+                | Target::PageHeader
+                | Target::Review(ReviewTarget::Editor(_)) => !is_on_header,
                 _ => false,
             });
         controls
@@ -917,6 +929,16 @@ impl App {
                 return self.click_key(&CLOSE_NODE, fs);
             }
             Target::PageRow(row) => return self.click_page_row(row, now, fs),
+            Target::Review(target) => {
+                let reach = if modifiers.contains(KeyModifiers::SHIFT) {
+                    Reach::OnToHere
+                } else if self.is_by_finger() {
+                    Reach::OnIfSelecting
+                } else {
+                    Reach::Here
+                };
+                self.review.click(target, reach, now);
+            }
             Target::Expander => {
                 self.give_to_user();
                 if self.is_look_open() {
@@ -1092,10 +1114,32 @@ impl App {
         click
     }
 
+    /// Selects the lines of a review from the pressed one to the one under the pointer.
+    fn drag_in_review(&mut self) -> Flow {
+        let hovered = self.hovered_target();
+        let Some(press) = &mut self.mouse.press else {
+            return Flow::Continue;
+        };
+        let (Target::Review(ReviewTarget::Row(from)), Some(Target::Review(ReviewTarget::Row(to)))) =
+            (press.target, hovered)
+        else {
+            return Flow::Continue;
+        };
+        if (from == to && !press.has_marked) || !self.review.select_rows(from, to) {
+            return Flow::Continue;
+        }
+        press.has_marked = true;
+
+        Flow::Redraw
+    }
+
     /// Moves the hover to `at`, and the feed's rule when the pointer holds it, or marks the rows
-    /// from the pressed one to the one there.
+    /// from the pressed one to the one there, or in a review selects its lines.
     fn drag(&mut self, at: Position) -> Flow {
         let pointer_flow = self.move_pointer(Some(at));
+        if self.is_reviewing() {
+            return pointer_flow.max(self.drag_in_review());
+        }
         if let Some(flow) = self.drag_feed_rule(at.y) {
             return flow;
         }
@@ -1158,6 +1202,18 @@ impl App {
         if self.is_list_shown() {
             return Some(Scrolled::List);
         }
+        if self.is_reviewing() {
+            return self
+                .mouse
+                .targets
+                .iter()
+                .find_map(|(area, target)| match target {
+                    Target::Review(ReviewTarget::Part(part)) if area.contains(at) => {
+                        Some(Scrolled::Review(*part))
+                    }
+                    _ => None,
+                });
+        }
         if let Some((Target::Feed | Target::FeedRule | Target::FeedLine(_), _)) =
             self.mouse.target_at(at)
         {
@@ -1172,6 +1228,10 @@ impl App {
         let region = match scrolled {
             Scrolled::List => return self.wheel_list(direction, WHEEL_ROWS),
             Scrolled::Feed => return self.wheel_feed(direction),
+            Scrolled::Review(part) => {
+                self.review.wheel(part, direction, WHEEL_ROWS);
+                return Flow::Redraw;
+            }
             Scrolled::Region(region) => region,
         };
         self.give_to_user();
@@ -1230,6 +1290,8 @@ pub(super) enum Scrolled {
     /// The open palette's list, wherever the turn comes.
     List,
     Feed,
+    /// A part of a review.
+    Review(ReviewPart),
     Region(Region),
 }
 

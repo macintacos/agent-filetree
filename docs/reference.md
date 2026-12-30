@@ -115,6 +115,56 @@ More: [Moving and folding](behaviour.md#moving-and-folding) and
 More: [A file's peek and page](behaviour.md#a-files-peek-and-page) and
 [The look](behaviour.md#the-look).
 
+### Review
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `r` | review the branch's changes, or go back | `review` |
+| `c` | in a review: comment on the line or the selection | `comment` |
+| `C` | in a review: comment on the whole file | `comment_on_file` |
+| `d` | in a review: delete the comment | `delete_comment` |
+| `]r` | in a review: next comment | `next_comment` |
+| `[r` | in a review: previous comment | `prev_comment` |
+| `x` | in a review: mark the file viewed and go to the next, or unmark it | `viewed` |
+| `S` | in a review: hand the saved comments to the agent | `submit_review` |
+| `u` | in a review: bring back the comments submitted or deleted last | `restore_comments` |
+| `Y` | in a review: copy the saved comments | `copy_comments` |
+
+The keys below are the tree's own, and do this in a review. Any other key of the tree does
+nothing there.
+
+| In a review, to | Press |
+| --- | --- |
+| move by a line, half a page or to an end, or scroll | the [Move](#move) keys |
+| go to the next or previous change | `]c` and `[c`, or `}` and `{` |
+| go to the next or previous file | `w` and `b` |
+| select lines, starting at the cursor | `v` or `V`, then move; or `J` and `K` |
+| end the selection, or else the search | `<Esc>` |
+| go between the list and the diff | `<Tab>`, or `h` to the list and `l` to the diff |
+| open or close a file, or a group of the list | `zo`, `zc` and `za`; `zR` and `zM` for all; `<CR>` on a file's name in the diff, or a group's in the list |
+| edit a comment | `<CR>` or `c` on it |
+| find text, and go through the matches | `/`, then `n` and `N` |
+| edit the file at the line | `e` |
+| copy the file's path and the line numbers | `y` |
+| give the window back, or take it again | `<Space>` |
+| go to the agent's pane | `ga` |
+| list the review's keys | `?` |
+| go back to the tree | `q` |
+
+While you type a comment:
+
+| To | Press |
+| --- | --- |
+| save it | `<C-s>` |
+| keep it as a draft | `<Esc>` or `<C-c>` |
+| start a new line | `<CR>` |
+| go to the line's start or end | `<C-a>` or `<C-e>`, or `<Home>` or `<End>` |
+| go a word back or on | `<A-b>` or `<A-f>` |
+| delete the word before the caret | `<C-w>` |
+| delete to the line's start or end | `<C-u>` or `<C-k>` |
+
+More: [The review](behaviour.md#the-review).
+
 ### Search
 
 | Keys | Does | Action |
@@ -185,6 +235,8 @@ them and does nothing else.
 | first and last: `gg`, `G` | goes to that row, or on [a page](behaviour.md#the-page) to that line of the file |
 | siblings, matches and changed files: `}`, `{`, `n`, `N`, `w`, `b` | goes that many on |
 | feed size: `<C-w>+`, `<C-w>-` | changes it by that many rows |
+| in a review, changes, files, comments and matches: `]c`, `[c`, `w`, `b`, `]r`, `[r`, `n`, `N` | goes that many on |
+| in a review's diff, first and last: `gg`, `G` | goes to that line of the file the cursor is in |
 
 Every other action ignores a count.
 
@@ -219,6 +271,14 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | a feed line | click | move the feed's cursor there and give the feed the keys |
 | a feed line | click twice | open [the call's page](behaviour.md#a-calls-page) |
 | the line above the feed | drag | resize the feed |
+| a file or a comment in [a review](behaviour.md#the-review)'s list | click | go to it in the diff |
+| a group's name in that list | click | open or close the group |
+| a line of a review's diff | click | move the cursor there |
+| a line or a comment of a review's diff | click twice | type a comment, or edit the one there |
+| a file's name in a review's diff | click twice | open or close the file |
+| the lines of a review's diff | drag, or Shift-click the last one | select them |
+| the box you type a comment in | click `save`, or `keep as a draft` | do what it says |
+| the top row of a review's diff, in a narrow pane | click | go back to the list |
 | a row in the keys sheet, the `g/` hits or the jump picker | click | do what `<CR>` does there |
 | the version at the top of the keys sheet | click | open [its commit](behaviour.md#the-keys-sheet) on GitHub |
 | the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
@@ -257,6 +317,8 @@ there you can tap anywhere. A single tap on the tree or in an open menu
 | anywhere, while a row's menu is open | tap | do what the highlighted item says |
 | anywhere, while a row's menu is open | tap twice, within 250 ms | close the menu |
 | a page, the feed or a list | swipe up or down | scroll it, a row for each row you cross |
+| [a review](behaviour.md#the-review)'s diff | tap a line | move the cursor there, or while you select lines, take the selection on to it |
+| a review's list or its diff | swipe up or down | scroll it, a row for each row you cross |
 
 With no menu open, a swipe moves only [what it started on](behaviour.md#a-finger),
 wherever your finger goes.
@@ -446,5 +508,6 @@ Two commands do something else:
 | logs, one file a day for seven days | `<state>/agent-filetree/logs/` |
 | [recent folders](behaviour.md#the-jump-picker), when zoxide has none | `<state>/agent-filetree/roots` |
 | what each Claude Code session did, and the files you gave it with `a` | `<state>/agent-filetree/claude/` |
+| the comments of [your reviews](behaviour.md#the-review), and the files you marked viewed | `<state>/agent-filetree/reviews/`, one file for each branch in each folder it is checked out in |
 | which session each Rex pane shows | `<state>/agent-filetree/block_<uuid>.json`, and in OpenCode a `.sock` beside it |
 | how to reach OpenCode's service, which OpenCode writes | `<state>/opencode/service.json` |

@@ -8,10 +8,12 @@ use super::changed::{NEXT_CHANGE, NEXT_CHANGED};
 use super::feed::INSPECT;
 use super::launch::EDIT;
 use super::look::{GO_TO_AGENT, LOOK};
+use super::marks::{CLEAR_MARKS, MARK};
 use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{Region, SWITCH_REGION, TOGGLE_DIFF};
+use super::review::{COMMENT, DELETE_COMMENT, ReviewPart, SUBMIT, VIEWED};
 use super::search::SEARCH;
-use super::{App, TOGGLE_FEED};
+use super::{App, QUIT, TOGGLE_FEED};
 
 /// A key action and what it does where the keys go now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,9 @@ impl App {
     /// What the keys do for whatever has them, the most useful first; nothing while a palette, a
     /// menu or a search being typed has them.
     pub fn key_hints(&self) -> Vec<Hint> {
+        if self.is_reviewing() {
+            return self.review_hints();
+        }
         if self.is_typing_shown_elsewhere() {
             return Vec::new();
         }
@@ -106,6 +111,66 @@ impl App {
         .into_iter()
         .flatten()
         .collect()
+    }
+
+    /// What the keys do in a review, the most useful first, and last the one that leaves it; nothing
+    /// while something is typed, which names its own.
+    pub fn review_hints(&self) -> Vec<Hint> {
+        let review = &self.review;
+        let is_typing = review.editor().is_some() || review.search_prompt().is_open();
+        if is_typing || self.is_palette_shown() {
+            return Vec::new();
+        }
+
+        let is_in_diff = review.part() == ReviewPart::Diff;
+        let submit = (review.saved_count() > 0).then_some(hint(&SUBMIT, "submit", "submit"));
+        let viewed = review
+            .current_file()
+            .filter(|&file| review.is_changed(file))
+            .map(|file| {
+                if review.is_viewed(file) {
+                    hint(&VIEWED, "not viewed", "unmark")
+                } else {
+                    hint(&VIEWED, "viewed", "viewed")
+                }
+            });
+        let next_change = review.has_change_below().then_some(TO_NEXT_CHANGE);
+        let next_file = review.has_file_below().then_some(NEXT_FILE);
+        let back = Some(hint(&QUIT, "back", "back"));
+
+        let hints = if review.current_file().is_none() {
+            vec![back]
+        } else if !is_in_diff {
+            let open = Some(hint(&OPEN, "go in", "go in"));
+            vec![open, submit, viewed, Some(FIND), back]
+        } else if review.is_selecting() {
+            vec![
+                Some(hint(&COMMENT, "comment", "comment")),
+                Some(hint(&CLEAR_MARKS, "stop selecting", "stop")),
+                back,
+            ]
+        } else if review.is_on_comment() {
+            vec![
+                Some(hint(&COMMENT, "edit", "edit")),
+                Some(hint(&DELETE_COMMENT, "delete", "delete")),
+                submit,
+                next_change,
+                next_file,
+                back,
+            ]
+        } else {
+            vec![
+                Some(hint(&COMMENT, "comment", "comment")),
+                submit,
+                next_change,
+                next_file,
+                viewed,
+                Some(hint(&MARK, "select", "select")),
+                back,
+            ]
+        };
+
+        hints.into_iter().flatten().collect()
     }
 
     /// Whether a palette, a menu or a search being typed has the keys and is on screen, so that the

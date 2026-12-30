@@ -49,17 +49,17 @@ pub(super) const HALF_PAGE_UP: Action = Action {
     default_keys: &["<C-u>"],
     description: "half a page up",
 };
-const SCROLL_DOWN: Action = Action {
+pub(super) const SCROLL_DOWN: Action = Action {
     name: "scroll_down",
     default_keys: &["<C-e>"],
     description: "scroll down",
 };
-const SCROLL_UP: Action = Action {
+pub(super) const SCROLL_UP: Action = Action {
     name: "scroll_up",
     default_keys: &["<C-y>"],
     description: "scroll up",
 };
-pub(super) const CLOSE_NODE: Action = Action {
+pub const CLOSE_NODE: Action = Action {
     name: "close_node",
     default_keys: &["h"],
     description: "go back, collapse, or go to parent",
@@ -79,12 +79,12 @@ pub(super) const NAVIGATE_UP: Action = Action {
     default_keys: &["-"],
     description: "root one folder up",
 };
-const NEXT_SIBLING: Action = Action {
+pub(super) const NEXT_SIBLING: Action = Action {
     name: "next_sibling",
     default_keys: &["}"],
     description: "next row at this level",
 };
-const PREV_SIBLING: Action = Action {
+pub(super) const PREV_SIBLING: Action = Action {
     name: "prev_sibling",
     default_keys: &["{"],
     description: "previous row at this level",

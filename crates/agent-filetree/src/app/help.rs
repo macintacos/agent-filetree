@@ -1,7 +1,7 @@
-//! The keys sheet `?` opens: every key action, grouped and paired as `SHEET` words them. Pressing
-//! a key on it runs it, and `/` filters it to one action a row. Also the `[footer]` section, which
-//! says whether the footer hints its key. The companion's version tops the sheet, and opens its
-//! commit's page.
+//! The keys sheet `?` opens: every key action, grouped and paired as `SHEET` words them, or in a
+//! review those of `REVIEW_SHEET`. Pressing a key on it runs it, and `/` filters it to one action a
+//! row. Also the `[footer]` section, which says whether the footer hints its key. The companion's
+//! version tops the sheet, and opens its commit's page.
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
@@ -66,7 +66,8 @@ impl Row {
     }
 }
 
-/// The sheet's groups in order. A new action needs a row here, which fits the narrowest pane.
+/// The tree's sheet: its groups in order. A new action needs a row here, or in `REVIEW_SHEET` when
+/// it works only in a review, which fits the narrowest pane.
 const SHEET: &[Group] = &[
     Group {
         name: "",
@@ -102,6 +103,7 @@ const SHEET: &[Group] = &[
             One("toggle_diff", "diff or whole file"),
             One("toggle_preview", "keep a peek open"),
             One("look", "fullscreen"),
+            One("review", "review the branch"),
             One("quick_look", "Quick Look"),
         ],
     },
@@ -265,6 +267,142 @@ const SHEET: &[Group] = &[
     },
 ];
 
+/// The sheet of a review: every action that does something there.
+const REVIEW_SHEET: &[Group] = &[
+    Group {
+        name: "",
+        rows: &[
+            Many("line down, up", &[("down", "line down"), ("up", "line up")]),
+            Many(
+                "between changes",
+                &[
+                    ("next_change", "next change"),
+                    ("prev_change", "previous change"),
+                    ("next_sibling", "next change"),
+                    ("prev_sibling", "previous change"),
+                ],
+            ),
+            Many(
+                "between files",
+                &[
+                    ("next_changed", "next file"),
+                    ("prev_changed", "previous file"),
+                ],
+            ),
+            Many(
+                "to diff, to list",
+                &[("open", "open, or to diff"), ("close_node", "to the list")],
+            ),
+            One("switch_region", "list or diff"),
+        ],
+    },
+    Group {
+        name: "Comment",
+        rows: &[
+            One("comment", "on line, selection"),
+            Many(
+                "select lines",
+                &[("mark", "select lines"), ("mark_range", "select lines")],
+            ),
+            Many(
+                "grow the selection",
+                &[("extend_down", "select down"), ("extend_up", "select up")],
+            ),
+            One("comment_on_file", "on the whole file"),
+            Many(
+                "between comments",
+                &[
+                    ("next_comment", "next comment"),
+                    ("prev_comment", "previous comment"),
+                ],
+            ),
+            One("open_page", "edit, open, close"),
+            Many(
+                "delete, undo that",
+                &[
+                    ("delete_comment", "delete a comment"),
+                    ("restore_comments", "bring back last"),
+                ],
+            ),
+            One("submit_review", "submit to agent"),
+            One("copy_comments", "copy saved ones"),
+        ],
+    },
+    Group {
+        name: "File",
+        rows: &[
+            One("viewed", "viewed, go to next"),
+            Many(
+                "open, close, flip",
+                &[
+                    ("fold_open", "open file"),
+                    ("fold_close", "close file"),
+                    ("fold_toggle", "flip file"),
+                ],
+            ),
+            Many(
+                "open, close all",
+                &[
+                    ("expand_all", "open all files"),
+                    ("collapse_all", "close all files"),
+                ],
+            ),
+            One("edit", "edit over window"),
+            One("yank_relative", "copy path and line"),
+        ],
+    },
+    Group {
+        name: "Find",
+        rows: &[
+            One("search", "find in the diff"),
+            Many(
+                "between matches",
+                &[
+                    ("search_next", "next match"),
+                    ("search_prev", "previous match"),
+                ],
+            ),
+            One("search_regex", "regex in a search"),
+        ],
+    },
+    Group {
+        name: "Move",
+        rows: &[
+            Many("top, bottom", &[("top", "top"), ("bottom", "bottom")]),
+            Many(
+                "half a page",
+                &[
+                    ("half_page_down", "half a page down"),
+                    ("half_page_up", "half a page up"),
+                ],
+            ),
+            Many(
+                "scroll",
+                &[("scroll_down", "scroll down"), ("scroll_up", "scroll up")],
+            ),
+        ],
+    },
+    Group {
+        name: "",
+        rows: &[
+            One("look", "fullscreen"),
+            One("go_to_agent", "go to the agent"),
+            One("clear_marks", "unselect, end find"),
+            One("help", "these keys"),
+            Many(
+                "leave the review",
+                &[("quit", "leave the review"), ("review", "leave the review")],
+            ),
+        ],
+    },
+];
+
+/// The names of the actions on `sheet`, in order.
+fn names(sheet: &'static [Group]) -> impl Iterator<Item = &'static str> {
+    let rows = sheet.iter().flat_map(|group| group.rows);
+    rows.flat_map(Row::actions).map(|(name, _)| name)
+}
+
 /// The open sheet: its filter, which has focus while the prompt is open, and the view over the
 /// lines that match it.
 #[derive(Debug)]
@@ -308,16 +446,25 @@ pub struct SheetKey {
 }
 
 impl Help {
-    /// The unfiltered sheet for `version` and `keymap`, where `<CR>` reads as `enter`.
-    pub(super) fn new(keymap: &Keymap, enter: &str, version: Version) -> Self {
-        let grouped = grouped(keymap, enter, version);
+    /// The sheet for the tree and what it opens.
+    pub(super) fn of_tree(app: &App) -> Self {
+        Self::new(SHEET, Labels::of(app), app.version)
+    }
+
+    pub(super) fn of_review(app: &App) -> Self {
+        Self::new(REVIEW_SHEET, Labels::of(app), app.version)
+    }
+
+    /// `sheet` unfiltered, under `version`.
+    fn new(sheet: &'static [Group], labels: Labels<'_>, version: Version) -> Self {
+        let grouped = grouped(sheet, labels, version);
         let mut view = View::new();
         // Until the first draw says how many lines fit, all do, so the version stays in view.
         view.set_height(grouped.len(), grouped.len());
 
         let mut help = Self {
             grouped,
-            alone: alone(keymap, enter),
+            alone: alone(sheet, labels),
             filter: Prompt::default(),
             lines: Vec::new(),
             stops: Vec::new(),
@@ -384,25 +531,43 @@ impl Help {
     }
 }
 
-/// The action `keymap` registers under `name`, and its keys as the sheet writes them.
-fn keys_of(keymap: &Keymap, name: &str, enter: &str) -> Option<(&'static Action, Vec<SheetKey>)> {
-    let (action, keys) = keymap.bindings().find(|(action, _)| action.name == name)?;
-    let keys = keys
-        .iter()
-        .map(|keys| SheetKey {
-            action,
-            label: keys.label(enter),
-        })
-        .collect();
-
-    Some((action, keys))
+/// What the sheet writes keys with.
+#[derive(Debug, Clone, Copy)]
+struct Labels<'a> {
+    keymap: &'a Keymap,
+    /// What `<CR>` reads as.
+    enter: &'a str,
 }
 
-/// The sheet unfiltered: `version`, then `SHEET` with a blank line before each group and a heading
-/// on each named one.
-fn grouped(keymap: &Keymap, enter: &str, version: Version) -> Vec<SheetLine> {
+impl<'a> Labels<'a> {
+    fn of(app: &'a App) -> Self {
+        Self {
+            keymap: &app.sections.keymap,
+            enter: app.glyphs().enter,
+        }
+    }
+
+    /// The action the keymap registers under `name`, and its keys as the sheet writes them.
+    fn keys_of(self, name: &str) -> Option<(&'static Action, Vec<SheetKey>)> {
+        let mut bindings = self.keymap.bindings();
+        let (action, keys) = bindings.find(|(action, _)| action.name == name)?;
+        let keys = keys
+            .iter()
+            .map(|keys| SheetKey {
+                action,
+                label: keys.label(self.enter),
+            })
+            .collect();
+
+        Some((action, keys))
+    }
+}
+
+/// `sheet` unfiltered: `version`, then its groups with a blank line before each and a heading on each
+/// named one.
+fn grouped(sheet: &[Group], labels: Labels<'_>, version: Version) -> Vec<SheetLine> {
     let mut lines = vec![SheetLine::Version(version)];
-    for group in SHEET {
+    for group in sheet {
         lines.push(SheetLine::Blank);
         if !group.name.is_empty() {
             lines.push(SheetLine::Heading(group.name));
@@ -412,7 +577,7 @@ fn grouped(keymap: &Keymap, enter: &str, version: Version) -> Vec<SheetLine> {
             let actions: Vec<_> = row
                 .actions()
                 .into_iter()
-                .filter_map(|(name, _)| keys_of(keymap, name, enter))
+                .filter_map(|(name, _)| labels.keys_of(name))
                 .collect();
 
             Some(SheetLine::Keys(SheetRow {
@@ -429,19 +594,19 @@ fn grouped(keymap: &Keymap, enter: &str, version: Version) -> Vec<SheetLine> {
     lines
 }
 
-/// Each action of `SHEET` on a row of its own, and what finds it: its keys as the sheet and as the
+/// Each action of `sheet` on a row of its own, and what finds it: its keys as the sheet and as the
 /// config file write them, its texts and its name.
-fn alone(keymap: &Keymap, enter: &str) -> Vec<(SheetLine, String)> {
-    SHEET
+fn alone(sheet: &[Group], labels: Labels<'_>) -> Vec<(SheetLine, String)> {
+    sheet
         .iter()
         .flat_map(|group| group.rows)
         .flat_map(Row::actions)
         .filter_map(|(name, text)| {
-            let (action, keys) = keys_of(keymap, name, enter)?;
+            let (action, keys) = labels.keys_of(name)?;
             let searched = keys
                 .iter()
                 .map(|key| key.label.clone())
-                .chain(keymap.keys(action).iter().map(ToString::to_string))
+                .chain(labels.keymap.keys(action).iter().map(ToString::to_string))
                 .chain([text, action.description, action.name].map(str::to_owned))
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -488,7 +653,7 @@ fn type_in_filter(help: &mut Help, keymap: &Keymap, key: &KeyEvent) -> Flow {
 /// Moves the cursor, focuses the filter or closes the sheet; any other bound key closes it and does
 /// what it does without the sheet.
 fn type_in_list(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    // The list reads keys as the tree does, where a feed-only action has none.
+    // The list reads keys as the tree or a review does, where a feed-only action has none.
     let in_feed = FEED_ONLY
         .iter()
         .find(|action| app.can_run(action) && app.sections.keymap.binds_key(action, key));
@@ -497,14 +662,19 @@ fn type_in_list(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     {
         return app.run_from_sheet(action, fs);
     }
+    let is_reviewing = app.is_reviewing();
     let Some(help) = &mut app.help else {
         return Flow::Continue;
     };
 
-    match help
-        .list()
-        .press(&app.sections.keymap, &mut app.pending, key)
-    {
+    let keymap = &app.sections.keymap;
+    let pressed = if is_reviewing {
+        let fire = |pending: &mut Pending| keymap.press_in_review(pending, key);
+        help.list().press_by(fire, &mut app.pending, key)
+    } else {
+        help.list().press(keymap, &mut app.pending, key)
+    };
+    match pressed {
         Pressed::Moved => {}
         Pressed::Filter => help.filter.open(),
         Pressed::Close => app.help = None,
@@ -551,9 +721,9 @@ impl App {
         self.close_sheet_for(&fired, fs)
     }
 
-    /// Closes the sheet and performs `fired` as its key would, except that `quit` always quits and
-    /// `help` only closes the sheet, because performing it would open a new one. Does nothing when
-    /// the action can't run here.
+    /// Closes the sheet and performs `fired` as its key would, except that outside a review `quit`
+    /// always quits, and `help` only closes the sheet, because performing it would open a new one.
+    /// Does nothing when the action can't run here.
     fn close_sheet_for(&mut self, fired: &Fired, fs: &impl Fs) -> Flow {
         if !self.can_run(fired.action) {
             return Flow::Continue;
@@ -562,7 +732,7 @@ impl App {
         self.help = None;
         let flow = match fired.action {
             a if a == &HELP => Flow::Redraw,
-            a if a == &QUIT => self.perform(a, None, fs),
+            a if a == &QUIT && !self.is_reviewing() => self.perform(a, None, fs),
             _ => dispatch(self, fired, fs),
         };
 
@@ -603,11 +773,17 @@ impl App {
         }
     }
 
-    /// Whether the sheet may run `action` now: a prompt's toggles need their prompt, and a
-    /// feed-only action needs the feed to hold the keys.
+    /// Whether the sheet may run `action` now: a prompt's toggles need their prompt, a feed-only
+    /// action needs the feed to hold the keys, and a review takes only what its sheet lists.
     pub fn can_run(&self, action: &Action) -> bool {
-        !prompt::ACTIONS.contains(&action)
-            && (self.is_feed_active() || !FEED_ONLY.contains(&action))
+        if prompt::ACTIONS.contains(&action) {
+            return false;
+        }
+        if self.is_reviewing() {
+            return names(REVIEW_SHEET).any(|name| name == action.name);
+        }
+
+        self.is_feed_active() || !FEED_ONLY.contains(&action)
     }
 }
 
@@ -623,6 +799,8 @@ pub(super) mod tests {
     use super::*;
     use crate::app::actions;
     use crate::app::feed::tests::{app_with, call};
+    use crate::app::review::tests::{SPLIT, file, reviewing};
+    use crate::app::review::{self, REVIEW_ONLY};
     use crate::app::tests::{app, app_with_config, feed, relative_cursor_path, summary};
     use crate::test_fs;
 
@@ -658,30 +836,67 @@ pub(super) mod tests {
 
     #[test]
     fn every_action_is_on_the_sheet_once() {
-        let mut rows: Vec<&str> = SHEET
-            .iter()
-            .flat_map(|group| group.rows)
-            .flat_map(Row::actions)
-            .map(|(name, _)| name)
-            .collect();
+        let is_shown_there = |action: &&&Action| !REVIEW_ONLY.contains(*action);
+        let mut rows: Vec<&str> = names(SHEET).collect();
         rows.sort_unstable();
-        let actions: BTreeSet<&str> = actions().iter().map(|action| action.name).collect();
+        let actions = actions();
+        let actions: BTreeSet<&str> = actions
+            .iter()
+            .filter(is_shown_there)
+            .map(|action| action.name)
+            .collect();
 
         assert_eq!(rows, Vec::from_iter(actions));
     }
 
     #[test]
+    fn the_reviews_sheet_has_each_of_its_actions_once() {
+        let mut rows: Vec<&str> = names(REVIEW_SHEET).collect();
+        let len = rows.len();
+        rows.sort_unstable();
+        rows.dedup();
+
+        assert_eq!(rows.len(), len);
+        for action in REVIEW_ONLY {
+            assert!(rows.contains(&action.name), "{}", action.name);
+        }
+        let known: BTreeSet<&str> = actions().iter().map(|action| action.name).collect();
+        assert!(rows.iter().all(|name| known.contains(name)), "{rows:?}");
+    }
+
+    #[test]
+    fn an_action_that_the_reviews_sheet_leaves_out_does_nothing_there() {
+        let mut app = reviewing(vec![file("src/a.rs", "@1 \n one\n+two")], SPLIT);
+        let listed: BTreeSet<&str> = names(REVIEW_SHEET).collect();
+
+        for action in actions() {
+            if listed.contains(action.name) {
+                continue;
+            }
+            let fired = Fired {
+                action,
+                count: None,
+            };
+            let flow = review::perform_open(&mut app, &fired);
+
+            assert_eq!(flow, Flow::Continue, "{}", action.name);
+        }
+    }
+
+    #[test]
     fn no_row_is_wider_than_the_narrowest_pane() {
         let app = app();
-        let help = Help::new(
-            &app.sections.keymap,
-            GlyphSet::Text.glyphs().enter,
-            app.version,
-        );
-        let rows = help
-            .grouped
+        let labels = Labels {
+            enter: GlyphSet::Text.glyphs().enter,
+            ..Labels::of(&app)
+        };
+        let sheets = [SHEET, REVIEW_SHEET].map(|sheet| Help::new(sheet, labels, app.version));
+        let rows = sheets
             .iter()
-            .chain(help.alone.iter().map(|(line, _)| line))
+            .flat_map(|help| {
+                let alone = help.alone.iter().map(|(line, _)| line);
+                help.grouped.iter().chain(alone)
+            })
             .filter_map(|line| match line {
                 SheetLine::Keys(row) => Some(row),
                 SheetLine::Blank | SheetLine::Heading(_) | SheetLine::Version(_) => None,

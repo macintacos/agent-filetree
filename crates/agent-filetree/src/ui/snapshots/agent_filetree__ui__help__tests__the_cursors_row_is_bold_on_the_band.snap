@@ -6,7 +6,7 @@ Buffer {
     area: Rect { x: 0, y: 0, width: 34, height: 8 },
     content: [
         "agent-filetree                    ",
-        "/ find a key             48 more v",
+        "/ find a key             49 more v",
         "version 0.1.0-4f2a91c             ",
         "                                  ",
         "j k     down, up                  ",

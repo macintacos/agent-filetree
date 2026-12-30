@@ -60,6 +60,16 @@ look = ["<Space>"]
 toggle_preview = ["P"]
 toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
+review = ["r"]
+comment = ["c"]
+comment_on_file = ["C"]
+delete_comment = ["d"]
+next_comment = ["]r"]
+prev_comment = ["[r"]
+viewed = ["x"]
+submit_review = ["S"]
+restore_comments = ["u"]
+copy_comments = ["Y"]
 search = ["/"]
 search_next = ["n"]
 search_prev = ["N"]
@@ -128,6 +138,10 @@ title_icon = ""
 position = "auto"
 diff_groups = "off"
 
+[review]
+header = ""
+footer = ""
+
 [editor]
 command = "nvim"
 ```
@@ -157,6 +171,8 @@ command = "nvim"
 | `pane.title_icon` | `""` | text such as `"🌲"`, or any icon your terminal's font has, to put before the name of the tree's root in the pane's title, which Rex shows, with a space between them; empty or blank shows the name alone; spaces around the text and control characters in it are dropped; `theme.glyphs` doesn't change it | `src/app/pane.rs` |
 | `preview.position` | `"auto"` | where [a page](behaviour.md#the-page) goes in a pane of 100 columns or more: `auto` and `beside` (beside the tree), `below` (under it); a narrower pane gives the page all its room, so the key does nothing there | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](behaviour.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
+| `review.header` | `""` | text that goes above the comments a [review](behaviour.md#handing-the-comments-over) hands to the agent, with a blank line between, such as `"Fix these, then run the tests."`; a blank one adds nothing | `src/review.rs` |
+| `review.footer` | `""` | the same, below the comments | `src/review.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
 `theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
@@ -268,7 +284,11 @@ Keys are written in vim's notation, one string per key sequence:
   equal another action's, as `inspect`'s equals `look`'s, start it, or be started by it.
   Neither may equal or start the other. While the feed holds the keys, these two take
   their sequences and the other action's keys don't fire, so `inspect = ["qq"]` stops `q`
-  leaving the feed. Elsewhere the other action's keys work as usual.
+  leaving the feed. Elsewhere the other action's keys work as usual. The same goes for the
+  actions that work only in a [review](reference.md#review), from `comment` to
+  `copy_comments` in the defaults above. While a review is open, they take their sequences
+  and the other action's keys don't fire. So `d` deletes a comment there, and switches a
+  page's view elsewhere.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,

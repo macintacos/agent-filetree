@@ -49,13 +49,47 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
     corner::draw(frame, app, corner, now);
 }
 
-/// Draws the search and places a target on each of its options that a click turns on or off.
-fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
+/// Draws the footer of a review in `row`: a notice, else the help key at its left and `facts` at its
+/// right.
+pub(super) fn draw_for_review(frame: &mut Frame, app: &mut App, row: Rect, facts: Line<'static>) {
+    if let Some(notice) = app.notice() {
+        frame.render_widget(notice_line(app, notice, row.width), row);
+        return;
+    }
+
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    let mut rest = row;
+    if let Some(key) = help_key(app).map(|key| Span::styled(key, quiet)) {
+        let cells = Rect {
+            width: saturate(key.width()).min(row.width),
+            ..row
+        };
+        frame.render_widget(key, cells);
+        if !app.is_palette_open() || app.is_on_touchscreen() {
+            let button = ground::raise_control(frame, app, cells);
+            app.place_target(button, Target::Key(&HELP));
+        }
+        rest.x += cells.width + GAP;
+        rest.width = rest.width.saturating_sub(cells.width + GAP);
+    }
+    if facts.width() <= usize::from(rest.width) {
+        frame.render_widget(facts.right_aligned(), rest);
+    }
+}
+
+/// Draws the search being typed, and places a target on each of its options that a click turns on or
+/// off.
+pub(super) fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
+    let (prompt, status) = if app.is_reviewing() {
+        (app.review().search_prompt(), search::review_status(app))
+    } else {
+        (app.search().prompt(), search::search_status(app))
+    };
     let line = PromptLine {
         sigil: search::SIGIL,
         hint: Span::raw(""),
-        prompt: app.search().prompt(),
-        status: search::search_status(app),
+        prompt,
+        status,
     };
 
     if let Some(cursor) = line.cursor(area) {
@@ -242,7 +276,8 @@ fn say(notice: Notice) -> Said {
             ContextError::Status(code) => Said::Trouble(format!("OpenCode answered {code}")),
             ContextError::Write => trouble("can't save the context"),
         },
-        Notice::PasteFailed(error) => trouble(match error {
+        Notice::NotSubmitted(PasteError::NotInRex) => trouble("submitting needs Rex"),
+        Notice::PasteFailed(error) | Notice::NotSubmitted(error) => trouble(match error {
             PasteError::NoPane => "no agent pane attached",
             PasteError::NotInRex => "@ needs Rex",
             PasteError::UnsafeName => "name isn't safe to send",
@@ -258,6 +293,25 @@ fn say(notice: Notice) -> Said {
         Notice::Rebuilding => news("building agent-filetree"),
         Notice::RebuildFailed => trouble("build failed, see log"),
         Notice::NotOwnCheckout => trouble("not in agent-filetree"),
+        Notice::Submitted(n) => Said::News(format!("submitted {}", comments(n))),
+        Notice::NothingToSubmit { has_drafts: false } => news("no comments to submit"),
+        Notice::NothingToSubmit { has_drafts: true } => news("only drafts, none saved"),
+        Notice::AgentIsAsking => trouble("answer the agent first"),
+        Notice::Restored(1) => news("1 comment is back"),
+        Notice::Restored(n) => Said::News(format!("{n} comments are back")),
+        Notice::NothingToRestore => news("nothing to bring back"),
+        Notice::CopiedComments(n) => Said::News(format!("copied {}", comments(n))),
+        Notice::ReviewNotKept => trouble("can't save the comments"),
+        Notice::ReviewNotRead => trouble("can't read the changes"),
+    }
+}
+
+/// `n` comments, as "1 comment" or "n comments".
+fn comments(n: usize) -> String {
+    if n == 1 {
+        "1 comment".to_owned()
+    } else {
+        format!("{n} comments")
     }
 }
 
@@ -542,6 +596,31 @@ mod tests {
             (Notice::Rebuilding, news("building agent-filetree")),
             (Notice::RebuildFailed, trouble("build failed, see log")),
             (Notice::NotOwnCheckout, trouble("not in agent-filetree")),
+            (Notice::Submitted(1), news("submitted 1 comment")),
+            (Notice::Submitted(12), news("submitted 12 comments")),
+            (
+                Notice::NothingToSubmit { has_drafts: false },
+                news("no comments to submit"),
+            ),
+            (
+                Notice::NothingToSubmit { has_drafts: true },
+                news("only drafts, none saved"),
+            ),
+            (Notice::AgentIsAsking, trouble("answer the agent first")),
+            (
+                Notice::NotSubmitted(PasteError::NotInRex),
+                trouble("submitting needs Rex"),
+            ),
+            (
+                Notice::NotSubmitted(PasteError::NotSent),
+                trouble("Rex couldn't send it"),
+            ),
+            (Notice::Restored(1), news("1 comment is back")),
+            (Notice::Restored(12), news("12 comments are back")),
+            (Notice::NothingToRestore, news("nothing to bring back")),
+            (Notice::CopiedComments(2), news("copied 2 comments")),
+            (Notice::ReviewNotKept, trouble("can't save the comments")),
+            (Notice::ReviewNotRead, trouble("can't read the changes")),
         ] {
             let said = say(notice);
 

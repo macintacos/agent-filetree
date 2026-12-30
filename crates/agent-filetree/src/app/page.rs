@@ -108,6 +108,38 @@ impl<'a> Body<'a> {
     }
 }
 
+/// What comes before the code of `patches`, one after another on a page `width` columns wide. Looks
+/// at every line of each.
+pub(super) fn shared_gutter<'a>(
+    patches: impl IntoIterator<Item = &'a [PatchLine]>,
+    width: u16,
+) -> Gutter {
+    let gutters = patches
+        .into_iter()
+        .map(|lines| Body::Patch(lines).gutter(width));
+
+    gutters.fold(Body::Loading.gutter(width), |widest, gutter| {
+        if gutter.numbers > widest.numbers {
+            gutter
+        } else {
+            widest
+        }
+    })
+}
+
+/// The rows of the diff of one file after `gutter`, on a page `width` columns wide, and which of
+/// them start a change.
+pub(super) fn patch_rows(
+    lines: &[PatchLine],
+    gutter: Gutter,
+    width: u16,
+) -> (Vec<PageRow>, Vec<usize>) {
+    let mut rows = Rows::default();
+    rows.push_patch(lines, Headers::Hidden, Setting::of(gutter, width));
+
+    (rows.rows, rows.changes)
+}
+
 /// The columns before a page's code.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Gutter {
@@ -197,6 +229,14 @@ struct Source<'a> {
     text: &'a Line<'a>,
 }
 
+/// Whether a diff names its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Headers {
+    Shown,
+    /// Something else names the one file, so a hunk at its start has no header either.
+    Hidden,
+}
+
 /// A page's rows, and which of them start a change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Rows {
@@ -225,7 +265,15 @@ impl Rows {
 
         match body {
             Body::Text(lines) => rows.push_file(lines, Setting::of(gutter, shape.width)),
-            Body::Patch(lines) => rows.push_patch(lines, Setting::of(gutter, shape.width)),
+            Body::Patch(lines) => {
+                let files = lines.iter().filter(|line| line.kind == LineKind::File);
+                let headers = if files.count() == 1 {
+                    Headers::Hidden
+                } else {
+                    Headers::Shown
+                };
+                rows.push_patch(lines, headers, Setting::of(gutter, shape.width));
+            }
             Body::Notice => rows.rows.push(PageRow::Notice),
             Body::Empty | Body::Loading => {}
         }
@@ -253,15 +301,18 @@ impl Rows {
         }
     }
 
-    /// Pushes a diff's lines, with a blank row above each hunk and file but the first. A lone file
-    /// has no header, because the page names it, and a hunk at the file's start none either, nor one
-    /// that could say only the number beside its first line.
-    fn push_patch(&mut self, lines: &[PatchLine], mut setting: Setting) {
-        let files = lines.iter().filter(|line| line.kind == LineKind::File);
-        let has_one_file = files.count() == 1;
+    /// Pushes the lines of a diff, with a blank row above each hunk and file but the first. A hunk
+    /// that could say only the number beside its first line has no header.
+    fn push_patch(&mut self, lines: &[PatchLine], headers: Headers, mut setting: Setting) {
+        let hides_headers = headers == Headers::Hidden;
         let start = self.rows.len();
         let mut waits_for_change = false;
-        let mut unit = Unit::KEPT;
+        // A diff that names its file sets the unit at the name.
+        let mut unit = if setting.is_narrow {
+            Unit::of_diff(lines)
+        } else {
+            Unit::KEPT
+        };
 
         for (index, line) in lines.iter().enumerate() {
             if setting.is_narrow && line.kind == LineKind::File {
@@ -281,8 +332,10 @@ impl Rows {
                 text: &line.text,
             };
             match line.kind {
-                LineKind::File if has_one_file => {}
-                LineKind::Hunk if has_one_file && self.rows.len() == start && is_at_start(line) => {
+                LineKind::File if hides_headers => {}
+                LineKind::Hunk
+                    if hides_headers && self.rows.len() == start && is_at_start(line) =>
+                {
                     waits_for_change = true;
                 }
                 LineKind::File | LineKind::Hunk => {

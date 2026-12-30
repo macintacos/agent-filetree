@@ -15,6 +15,7 @@ mod hook;
 mod lifecycle;
 mod opencode;
 mod preview;
+mod review;
 mod scan;
 mod search;
 mod setup;

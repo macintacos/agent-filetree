@@ -264,6 +264,29 @@ command." Look for:
    cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and make the
    pane narrow again.
 
+## A review
+
+1. In the scratch repo, run `git switch -c try-review`. Ask the agent to change two files
+   and commit one of them. In the companion, press `r`. Look for: the whole window showing
+   a list of both files beside one diff, `since` and your default branch's name above the
+   list, and code in the colours of your editor.
+2. Press `]c` until the cursor is in the second file. Press `v`, then `j` twice, then `c`.
+   Look for: three lines marked as one block, and a box under them with a caret. Type two
+   lines, and press `<C-s>`. Look for: a card with your text under the lines, and a row
+   under `Comments` in the list.
+3. Press `c` on another line, type a word and press `<Esc>`. Look for: `draft` on that
+   card and on its row.
+4. Press `x`. Look for: the file closing, a check before its name in the list, and the
+   cursor on the other file.
+5. Press `q`, then quit the companion and open it again. Press `r`. Look for: the comment,
+   the draft and the check, all still there.
+6. Press `S`. Look for: the keyboard in the agent's prompt, which holds the saved comment
+   with its path and lines, not sent yet. Clear the prompt, go back to the companion and
+   press `r`. Look for: only the draft. Press `u`. Look for: the comment back on its
+   lines.
+7. On a phone, tap each of the words above the footer, such as `next change`. Look for:
+   each doing what it says. Press `q`, then run `git switch -` in the scratch repo.
+
 ## Open in nvim
 
 1. On src/main.rs, press `e`. Look for: nvim opening the file in a pane that floats over

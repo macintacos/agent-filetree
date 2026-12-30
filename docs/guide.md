@@ -19,6 +19,7 @@ people do with it most. Open the tree and try each step as you read.
 | know what the icons and colours mean | [Read the tree](#read-the-tree) |
 | see what the agent is doing right now | [Watch the agent work](#watch-the-agent-work) |
 | check its changes before you accept them | [Review what it changed](#review-what-it-changed) |
+| read everything a branch changed, and comment on it | [Comment on a branch's changes](#comment-on-a-branchs-changes) |
 | know why a call failed or was denied | [Find out what went wrong](#find-out-what-went-wrong) |
 | point the agent at a file, or see the one it means | [Talk about a file](#talk-about-a-file) |
 | find a file, or text in one | [Find something](#find-something) |
@@ -168,6 +169,32 @@ Press it again to close it.
 <kbd>h</kbd> goes back a step from a peek or a page, and from fullscreen when you opened
 it from the page. The screen names these keys as you go: on a peek's last row, above the
 bottom row while a page is open, and under the file in fullscreen.
+
+## Comment on a branch's changes
+
+Do this when the agent has finished something and you want to read all of it, then send
+back what should change.
+
+1. Press <kbd>r</kbd>. Beside an agent in Rex, the review takes the whole window: a list
+   of the changed files, and next to it one diff that holds them all. In a narrow pane you
+   see the list first: press <kbd>l</kbd> for the diff.
+2. Press <kbd>]c</kbd> to go from change to change. After a file's last change it goes on
+   to the next file.
+3. Press <kbd>c</kbd> on a line to comment on it. A box opens under the line. Type what
+   you want changed, then press `Ctrl-s` to save it. `Esc` keeps it as a draft instead,
+   which step 6 leaves out.
+4. To comment on several lines, press <kbd>v</kbd> on the first, <kbd>j</kbd> down to the
+   last, then <kbd>c</kbd>. <kbd>C</kbd> comments on the whole file.
+5. Press <kbd>x</kbd> when you are done with a file. It closes, and the cursor goes to the
+   next file you haven't viewed.
+6. Press <kbd>S</kbd>. Your saved comments appear in the agent's prompt, each with its
+   file and lines, and the keyboard goes there too. Add anything you like, then send it.
+
+You can stop halfway: <kbd>q</kbd> goes back to the tree, and <kbd>r</kbd> returns to the
+line you were on. Your comments are still there after you close the tree. In a review,
+<kbd>?</kbd> lists every key, and <kbd>/</kbd> finds text in the diff.
+[The review](behaviour.md#the-review) says how it picks what to compare with, and what
+happens to a comment whose lines change.
 
 ## Find out what went wrong
 

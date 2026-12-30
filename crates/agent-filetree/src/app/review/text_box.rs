@@ -1,0 +1,358 @@
+//! The box a comment is typed in: its text, a caret, and the editing keys a shell's line has, over
+//! as many lines as the text takes.
+
+use std::ops::Range;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Style;
+use ratatui::text::Span;
+
+use super::document::text_rows;
+
+/// What a tab types.
+const TAB: &str = "    ";
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct TextBox {
+    text: String,
+    /// The byte before which the next character goes.
+    caret: usize,
+    /// The column that moves up and down aim for, from the first of them on.
+    goal: Option<usize>,
+}
+
+/// What a key did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Typed {
+    Edited,
+    Save,
+    /// Stop typing, keeping the text.
+    Leave,
+    Ignored,
+}
+
+impl TextBox {
+    /// A box that holds `text`, with the caret at its end.
+    pub(super) fn new(text: String) -> Self {
+        Self {
+            caret: text.len(),
+            text,
+            goal: None,
+        }
+    }
+
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Applies `key` to text that wraps at `width` columns.
+    pub(super) fn press(&mut self, key: &KeyEvent, width: usize) -> Typed {
+        let goal = self.goal.take();
+        let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let is_alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        match key.code {
+            KeyCode::Char('s') if is_control => return Typed::Save,
+            KeyCode::Char('c') if is_control => return Typed::Leave,
+            KeyCode::Esc => return Typed::Leave,
+            // A terminal sends a pasted newline as ctrl-j.
+            KeyCode::Char('j') if is_control => self.insert("\n"),
+            KeyCode::Enter => self.insert("\n"),
+            KeyCode::Tab => self.insert(TAB),
+
+            KeyCode::Char('w') if is_control => self.delete(self.word_before()..self.caret),
+            KeyCode::Backspace if is_alt || is_control => {
+                self.delete(self.word_before()..self.caret);
+            }
+            KeyCode::Char('u') if is_control => self.delete(self.line().start..self.caret),
+            KeyCode::Char('k') if is_control => self.delete(self.caret..self.line().end),
+            KeyCode::Char('h') if is_control => self.delete(self.before()..self.caret),
+            KeyCode::Backspace => self.delete(self.before()..self.caret),
+            KeyCode::Delete => self.delete(self.caret..self.after()),
+
+            KeyCode::Char('a') if is_control => self.caret = self.line().start,
+            KeyCode::Char('e') if is_control => self.caret = self.line().end,
+            KeyCode::Home => self.caret = self.line().start,
+            KeyCode::End => self.caret = self.line().end,
+            KeyCode::Char('b') if is_alt => self.caret = self.word_before(),
+            KeyCode::Char('f') if is_alt => self.caret = self.word_after(),
+            KeyCode::Left if is_alt || is_control => self.caret = self.word_before(),
+            KeyCode::Right if is_alt || is_control => self.caret = self.word_after(),
+            KeyCode::Char('b') if is_control => self.caret = self.before(),
+            KeyCode::Char('f') if is_control => self.caret = self.after(),
+            KeyCode::Left => self.caret = self.before(),
+            KeyCode::Right => self.caret = self.after(),
+            KeyCode::Up => self.move_by_row(width, goal, |row| row.checked_sub(1)),
+            KeyCode::Char('p') if is_control => {
+                self.move_by_row(width, goal, |row| row.checked_sub(1));
+            }
+            KeyCode::Down => self.move_by_row(width, goal, |row| Some(row + 1)),
+            KeyCode::Char('n') if is_control => {
+                self.move_by_row(width, goal, |row| Some(row + 1));
+            }
+
+            KeyCode::Char(typed) if !is_control && !is_alt => {
+                self.insert(typed.encode_utf8(&mut [0; 4]));
+            }
+            _ => {
+                self.goal = goal;
+                return Typed::Ignored;
+            }
+        }
+
+        Typed::Edited
+    }
+
+    /// The row the caret is on, counted from the text's first, and its column in it, for text that
+    /// wraps at `width` columns.
+    pub(super) fn caret_at(&self, width: usize) -> (usize, usize) {
+        let rows = text_rows(&self.text, width);
+        // The spaces at a break belong to no row, so a caret among them is at the row's end.
+        let row = rows
+            .iter()
+            .rposition(|row| row.start <= self.caret)
+            .unwrap_or(0);
+        let Range { start, end } = rows[row].clone();
+        let past = self.caret.saturating_sub(end);
+        let column = Span::raw(&self.text[start..self.caret.min(end)]).width() + past;
+
+        (row, column.min(width))
+    }
+
+    fn insert(&mut self, text: &str) {
+        self.text.insert_str(self.caret, text);
+        self.caret += text.len();
+    }
+
+    fn delete(&mut self, range: Range<usize>) {
+        self.caret = range.start;
+        self.text.drain(range);
+    }
+
+    /// Moves to the row that `to` gives for the caret's, at the `goal` column or the caret's own; to
+    /// an end of the text where there is no such row.
+    fn move_by_row(
+        &mut self,
+        width: usize,
+        goal: Option<usize>,
+        to: impl FnOnce(usize) -> Option<usize>,
+    ) {
+        let (row, column) = self.caret_at(width);
+        let goal = goal.unwrap_or(column);
+        let rows = text_rows(&self.text, width);
+
+        self.caret = match to(row).map(|row| rows.get(row)) {
+            None => 0,
+            Some(None) => self.text.len(),
+            Some(Some(row)) => row.start + bytes_before(&self.text[row.clone()], goal),
+        };
+        self.goal = Some(goal);
+    }
+
+    /// The caret's line, without the newlines around it.
+    fn line(&self) -> Range<usize> {
+        let (before, after) = self.text.split_at(self.caret);
+        let start = before.rfind('\n').map_or(0, |at| at + 1);
+        let end = after
+            .find('\n')
+            .map_or(self.text.len(), |at| self.caret + at);
+
+        start..end
+    }
+
+    /// Where the character before the caret starts.
+    fn before(&self) -> usize {
+        let before = &self.text[self.line().start..self.caret];
+        let last = graphemes(before).last();
+
+        last.map_or(self.caret.saturating_sub(1), |len| self.caret - len)
+    }
+
+    /// Where the character after the caret ends.
+    fn after(&self) -> usize {
+        let after = &self.text[self.caret..self.line().end];
+        let next = graphemes(after).next();
+
+        next.map_or((self.caret + 1).min(self.text.len()), |len| {
+            self.caret + len
+        })
+    }
+
+    fn word_before(&self) -> usize {
+        let before = self.text[..self.caret].trim_end();
+        before
+            .rfind(char::is_whitespace)
+            .map_or(0, |space| space + 1)
+    }
+
+    fn word_after(&self) -> usize {
+        let after = &self.text[self.caret..];
+        let word = after.len() - after.trim_start().len();
+        let len = after[word..].find(char::is_whitespace);
+
+        len.map_or(self.text.len(), |len| self.caret + word + len)
+    }
+}
+
+/// The lengths of the graphemes of `text`, which holds no newline.
+fn graphemes(text: &str) -> impl Iterator<Item = usize> {
+    let span = Span::raw(text);
+    let lengths: Vec<usize> = span
+        .styled_graphemes(Style::new())
+        .map(|grapheme| grapheme.symbol.len())
+        .collect();
+
+    lengths.into_iter()
+}
+
+/// How many bytes of `row` come before its column `goal`, or all of them.
+fn bytes_before(row: &str, goal: usize) -> usize {
+    let mut len = 0;
+    for grapheme in graphemes(row) {
+        if Span::raw(&row[..len + grapheme]).width() > goal {
+            break;
+        }
+        len += grapheme;
+    }
+
+    len
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_filetree::keymap::KeySequence;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const WIDTH: usize = 12;
+
+    /// Types `keys`, in the keymap's notation.
+    fn typed(text: &str, keys: &str) -> TextBox {
+        let mut text_box = TextBox::new(text.to_owned());
+        for key in keys.parse::<KeySequence>().unwrap().events() {
+            text_box.press(&key, WIDTH);
+        }
+
+        text_box
+    }
+
+    /// The text with `|` where the caret is.
+    fn shown(text_box: &TextBox) -> String {
+        let mut shown = text_box.text.clone();
+        shown.insert(text_box.caret, '|');
+        shown
+    }
+
+    #[test]
+    fn keys_edit_the_text_where_the_caret_is() {
+        for (text, keys, expected) in [
+            ("", "a<Space>b", "a b|"),
+            ("ab", "<Left>x", "ax|b"),
+            ("ab", "<CR>c", "ab\nc|"),
+            ("ab", "<C-j>c", "ab\nc|"),
+            ("ab", "<BS>", "a|"),
+            ("a\nb", "<Left><BS>", "a|b"),
+            ("ab", "<Left><Del>", "a|"),
+            ("a\nb", "<Left><Left><Del>", "a|b"),
+            ("one two", "<C-w>", "one |"),
+            ("one two  ", "<C-w>", "one |"),
+            ("a\none two", "<C-u>", "a\n|"),
+            ("a\none two", "<C-a><C-k>", "a\n|"),
+            ("é👩‍🚀", "<BS>", "é|"),
+            ("é👩‍🚀", "<Left><Left>x", "x|é👩‍🚀"),
+            ("", "<BS><Del><Left><Right><C-w>", "|"),
+        ] {
+            assert_eq!(shown(&typed(text, keys)), expected, "{text:?} {keys}");
+        }
+    }
+
+    #[test]
+    fn keys_move_by_word_and_line() {
+        for (keys, expected) in [
+            ("<A-b>", "one two\nsix |ten"),
+            ("<A-b><A-b>", "one two\n|six ten"),
+            ("<A-b><A-b><A-b>", "one |two\nsix ten"),
+            ("<C-a>", "one two\n|six ten"),
+            ("<C-a><A-f>", "one two\nsix| ten"),
+            ("<C-a><C-e>", "one two\nsix ten|"),
+        ] {
+            assert_eq!(shown(&typed("one two\nsix ten", keys)), expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn up_and_down_go_by_the_rows_on_screen_and_keep_the_column() {
+        // Wraps after "words".
+        let text = "a few words here\nx\nthe end";
+        for (keys, expected) in [
+            ("<Up>", "a few words here\nx|\nthe end"),
+            ("<Up><Up>", "a few words here|\nx\nthe end"),
+            ("<Up><Up><Up>", "a few w|ords here\nx\nthe end"),
+            ("<Up><Up><Up><Up>", "|a few words here\nx\nthe end"),
+            ("<Down>", "a few words here\nx\nthe end|"),
+            ("<Up><Down>", "a few words here\nx\nthe end|"),
+        ] {
+            assert_eq!(shown(&typed(text, keys)), expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn the_caret_follows_the_spaces_typed_at_a_rows_end() {
+        for (text, expected) in [
+            ("", (0, 0)),
+            ("a few words", (0, 11)),
+            ("a few words ", (0, 12)),
+            ("a few words h", (1, 1)),
+            ("a\n", (1, 0)),
+        ] {
+            assert_eq!(
+                TextBox::new(text.to_owned()).caret_at(WIDTH),
+                expected,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn control_s_saves_and_escape_leaves() {
+        for (keys, expected) in [
+            ("<C-s>", Typed::Save),
+            ("<Esc>", Typed::Leave),
+            ("<C-c>", Typed::Leave),
+            ("<F5>", Typed::Ignored),
+        ] {
+            let key = keys
+                .parse::<KeySequence>()
+                .unwrap()
+                .events()
+                .next()
+                .unwrap();
+            assert_eq!(TextBox::default().press(&key, WIDTH), expected, "{keys}");
+        }
+    }
+
+    proptest! {
+        /// Any keys leave the caret between two characters, on a row the text has.
+        #[test]
+        fn the_caret_stays_in_the_text(keys in prop::collection::vec(0usize..18, 0..60)) {
+            const KEYS: [&str; 18] = [
+                "a", "é", "👩‍🚀", "<Space>", "<CR>", "<BS>", "<Del>", "<Left>", "<Right>", "<Up>",
+                "<Down>", "<C-w>", "<C-u>", "<C-k>", "<A-b>", "<A-f>", "<Tab>", "w",
+            ];
+            let mut text_box = TextBox::default();
+            for key in keys {
+                let event = match KEYS[key].parse::<KeySequence>() {
+                    Ok(keys) => keys.events().next().unwrap(),
+                    Err(_) => continue,
+                };
+                text_box.press(&event, WIDTH);
+
+                prop_assert!(text_box.text.is_char_boundary(text_box.caret));
+                let (row, column) = text_box.caret_at(WIDTH);
+                prop_assert!(row < text_rows(&text_box.text, WIDTH).len());
+                prop_assert!(column <= WIDTH);
+            }
+        }
+    }
+}

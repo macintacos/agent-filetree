@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use agent_filetree::preview::{
-    Content, LineKind, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
+    Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
 use agent_filetree::theme::{self, Glyphs, Ground, Ink};
 use agent_filetree_core::{Badge, FeedLine};
@@ -17,6 +17,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
+use super::code::CodeRow;
 use super::expander::Glyph;
 use super::feed::time_ago;
 use super::trail::{reason, trail};
@@ -25,7 +26,7 @@ use super::{
     MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, printable, root_name,
     saturate,
 };
-use crate::app::{App, Body, DiffBody, FileToVisit, Gutter, NEXT_CHANGED, PageRow, Part, Target};
+use crate::app::{App, Body, DiffBody, FileToVisit, NEXT_CHANGED, PageRow, Part, Target};
 
 /// The column a page's header and fields start at, past the back chevron.
 const TEXT_X: u16 = 2;
@@ -436,73 +437,21 @@ fn draw_row(
     }
 }
 
-/// Draws one row of the content, behind its line number in a page with room for one.
+/// Draws one row of the content.
 fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
-    let body = shown_body(app);
-    let shades = app.shades();
-    let quiet = Style::new().fg(shades.ink(Ink::Quiet));
-    let buf = frame.buffer_mut();
-    let line = match body {
+    let line = match shown_body(app) {
         Body::Text(lines) => lines.get(part.line),
         Body::Patch(lines) => lines.get(part.line).map(|line| &line.text),
         Body::Empty | Body::Notice | Body::Loading => None,
     };
     let Some(line) = line else { return };
-    let kind = part.kind;
 
-    let shown = code::slice(line, &part.text);
-    let Gutter { numbers, code_x } = app.page_gutter();
-    if kind == LineKind::Hunk {
-        let number = part
-            .number
-            .filter(|_| numbers == 0)
-            .map(|number| format!("line {number}"));
-        let scope = Some(line.to_string()).filter(|scope| !scope.is_empty());
-        let words: Vec<String> = number.into_iter().chain(scope).collect();
-        let words = words.join(&format!(" {} ", app.glyphs().separator));
-
-        let x = if numbers == 0 { 0 } else { code_x }.min(area.width);
-        let room = area.width - x;
-        let words = cut_end(&words, usize::from(room), app.glyphs().ellipsis);
-        buf.set_span(area.x + x, area.y, &Span::styled(words, quiet), room);
-        return;
-    }
-    if kind == LineKind::Note {
-        let x = code_x.min(area.width);
-        let shown = shown.patch_style(quiet);
-        buf.set_line(area.x + x, area.y, &shown, area.width - x);
-        return;
-    }
-    if kind == LineKind::File {
-        buf.set_line(area.x, area.y, &shown, area.width);
-        return;
-    }
-
-    if numbers > 0
-        && part.is_first
-        && kind != LineKind::Removed
-        && let Some(number) = part.number
-    {
-        let number = format!("{number:>numbers$}");
-        buf.set_stringn(area.x, area.y, number, usize::from(area.width), quiet);
-    }
-    if part.is_first {
-        let x = if numbers > 0 {
-            saturate(numbers + 1)
-        } else {
-            0
-        }
-        .min(area.width);
-        let sign = Rect {
-            x: area.x + x,
-            width: area.width - x,
-            ..area
-        };
-        code::draw_sign(buf, sign, kind);
-    }
-    let x = code_x.saturating_add(part.indent).min(area.width);
-    buf.set_line(area.x + x, area.y, &shown, area.width - x);
-    code::lay_kind(buf, area, &shades, kind, Ground::Plain);
+    let row = CodeRow {
+        line,
+        part,
+        gutter: app.page_gutter(),
+    };
+    code::draw_row(frame.buffer_mut(), area, app, &row);
 }
 
 /// What the page that shows draws.
@@ -658,7 +607,7 @@ mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::preview::{
-        Highlighter, Patch, PatchLine, Picture, PreviewDone, PreviewJob,
+        Highlighter, LineKind, Patch, PatchLine, Picture, PreviewDone, PreviewJob,
     };
     use agent_filetree::rex::Request;
     use agent_filetree::tree::GitStatus;

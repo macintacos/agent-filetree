@@ -6,6 +6,34 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2026-12-30: A mode to review a branch in
+
+- **Asked:** "put the agent-filetree into a 'mode' where I can actually review the code
+  that an agent has changed", much as the maintainer's own changeset.nvim does, with "a
+  sidebar where I can go through the various changes", comments "on one or more lines at a
+  time", and a submit that pastes them "into the attached claude code or opencode
+  session". "I want the current selection to be a line of text", and "a unified diff in
+  the previewer when I'm in that mode, since that's easier to walk through".
+- **Won:** `r` opens every change of the branch as one diff, beside a list of its files
+  and comments, across the whole window. The maintainer saw it on the preview board as a
+  mock first, then running.
+- **One diff, not one for each file:** `j` and `]c` go on from one file into the next, so
+  the user never has to open one. The list is for going to a file out of turn.
+- **Lines only:** the cursor is a whole line, and a selection is lines of one file. There
+  is no caret outside the box a comment is typed in.
+- **The box opens in the diff,** under the lines it is about, so they stay in sight while
+  the user types. `<CR>` starts a new line there, and `<C-s>` saves, because a comment
+  often takes more than one line. Leaving the box never loses text: it stays as a draft.
+- **`r` for the key:** it was free, and the pair `]r` and `[r` goes through the comments.
+  In a review, `c`, `d` and `S` are the review's own, though `d` means something else in
+  the tree.
+- **Submit pastes and stops.** The user reads the prompt and sends it, because a review is
+  often followed by one more sentence. `u` brings the comments back.
+- **Comments on `Hover`, not in a border:** a border around each would cut the diff up. A
+  step of ground shows where one starts and ends, and the sign says it without colour.
+- **Costs:** the review covers the agent's pane, so its line names what the agent does.
+  The base comes from git alone, not from the pull request, and no key picks another.
+
 ## 2026-12-30: A folder's files come out of it
 
 - **Asked:** "nice animations too when folders are expanded and files are revealed", and

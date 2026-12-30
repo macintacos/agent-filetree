@@ -175,7 +175,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::pane_paste::paste_text;
+    use crate::pane_paste::paste_paths;
 
     /// Accepts exactly the spellings in `files`, each as itself.
     fn among(files: &[&str]) -> impl Fn(&str) -> Option<PathBuf> {
@@ -391,8 +391,11 @@ mod tests {
             "/w/notes#12",
         ] {
             let path = PathBuf::from(path);
-            let pasted = paste_text(std::slice::from_ref(&path), Some(directory)).unwrap();
-            let prompt = pasted.replace("\x1b[200~", "").replace("\x1b[201~", "");
+            let pasted = paste_paths(std::slice::from_ref(&path), Some(directory)).unwrap();
+            let prompt = pasted
+                .text
+                .replace("\x1b[200~", "")
+                .replace("\x1b[201~", "");
 
             let paths = prompt_paths(&prompt, |text| {
                 locate(text, &[directory], |found| found == path)

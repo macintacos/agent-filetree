@@ -8,22 +8,22 @@ use agent_filetree::keymap::Action;
 
 use super::{App, Flow, Notice};
 
-const MARK: Action = Action {
+pub(super) const MARK: Action = Action {
     name: "mark",
     default_keys: &["v"],
     description: "mark or unmark the row",
 };
-const MARK_RANGE: Action = Action {
+pub(super) const MARK_RANGE: Action = Action {
     name: "mark_range",
     default_keys: &["V"],
     description: "start a marked range",
 };
-const EXTEND_DOWN: Action = Action {
+pub(super) const EXTEND_DOWN: Action = Action {
     name: "extend_down",
     default_keys: &["J"],
     description: "extend the range down",
 };
-const EXTEND_UP: Action = Action {
+pub(super) const EXTEND_UP: Action = Action {
     name: "extend_up",
     default_keys: &["K"],
     description: "extend the range up",

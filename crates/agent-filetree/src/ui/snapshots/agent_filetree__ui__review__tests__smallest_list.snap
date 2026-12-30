@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/review.rs
+expression: "draw(&mut app, (26, 16)).backend()"
+---
+"agent-filetree            "
+"1 of 7 viewed   since main"
+"                          "
+"Comments  1 saved, 1 draft"
+"󰍩 sessions.rs:47  Keep th…"
+"󰍪 sessions.rs:59     draft"
+"                          "
+"Code                     4"
+"  sessions.rs   󰍩 2  +6 −1"
+" worker.rs …c/preview  +1"
+"  paging.rs        deleted"
+"  look.rs src/app    moved"
+"                          "
+"Tests                    1"
+"l go in  S submit         "
+"?                         "

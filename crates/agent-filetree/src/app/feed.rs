@@ -1791,7 +1791,7 @@ pub(super) mod tests {
 
             mouse(&mut app, MouseEventKind::ScrollUp, FIRST_LINE, now);
             // On an item of the sheet, which closes it.
-            click(&mut app, FIRST_LINE + 1, now);
+            click(&mut app, FIRST_LINE, now);
             press(&mut app, keys, &test_fs::fixture_fs());
             mouse(&mut app, MouseEventKind::Down(MouseButton::Left), RULE, now);
             mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, now);

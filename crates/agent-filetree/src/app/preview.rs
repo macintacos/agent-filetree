@@ -47,7 +47,7 @@ pub(super) const TOGGLE_DIFF: Action = Action {
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_PREVIEW, &TOGGLE_DIFF, &SWITCH_REGION];
 
 /// The narrowest pane, in columns, that has room for a page beside the tree.
-pub(super) const BESIDE_MIN_WIDTH: u16 = 100;
+pub const BESIDE_MIN_WIDTH: u16 = 100;
 
 /// The region the Move keys act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,6 +346,11 @@ impl App {
     /// Whether an open page takes the whole pane but the open feed, the row of keys and the footer.
     pub fn is_page_covering(&self) -> bool {
         self.is_page_open() && !self.is_look_across_window() && !self.has_room_beside()
+    }
+
+    /// Whether a page or a review shows where the tree would, so nothing that moves in it can be seen.
+    pub(super) fn is_tree_covered(&self) -> bool {
+        self.is_page_covering() || self.is_reviewing()
     }
 
     /// Whether a file shows on a page, with the keys or beside the tree.

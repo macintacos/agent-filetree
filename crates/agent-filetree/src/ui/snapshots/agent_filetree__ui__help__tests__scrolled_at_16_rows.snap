@@ -3,7 +3,8 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/ find a key             30 more v"
+"/ find a key             31 more v"
+"                                  "
 "Find                              "
 "/       a name                    "
 "g/      inside files              "
@@ -15,6 +16,5 @@ expression: terminal.backend()
 "                                  "
 "Agent                             "
 "ga      go to its pane            "
-"@       name in the prompt        "
 "                                  "
 "?           press one to run it  ^"
