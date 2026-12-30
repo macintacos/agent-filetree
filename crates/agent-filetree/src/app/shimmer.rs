@@ -707,6 +707,47 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn what_git_ignores_in_a_closed_folder_that_it_does_not_ignore_lights_nothing() {
+        let fs = test_fs::fixture_fs();
+        for (ignored, lights) in [("crates/core", false), ("crates", true)] {
+            let mut app = app();
+            app.tree.collapse_all();
+            app.tree
+                .set_git_statuses([(PathBuf::from(ignored), GitStatus::Ignored)].into());
+            app.refresh_rows(Cause::Agent);
+            touch(&mut app, started_edit_of("crates/core/lib.rs", NOW_MS));
+
+            app.advance(test_fs::now(), &fs);
+
+            assert_eq!(app.is_animating(test_fs::now()), lights, "{ignored}");
+        }
+    }
+
+    #[test]
+    fn a_search_result_that_a_rule_ignores_lights_no_folder_however_many_come_before_it() {
+        let mut fs = test_fs::fixture_fs();
+        fs.files
+            .insert(Path::new(ROOT).join(".gitignore"), "core/\n".into());
+        for before in [0, 10] {
+            let mut app = app();
+            app.tree.collapse_all();
+            app.refresh_rows(Cause::Agent);
+            let mut paths = vec![PathBuf::from("/elsewhere/a.rs"); before];
+            paths.push(Path::new(ROOT).join("crates/core/lib.rs"));
+            let search = Activity {
+                paths,
+                at: NOW_MS,
+                ..test_fs::activity("search", Kind::Search, Phase::Succeeded)
+            };
+            touch(&mut app, search);
+
+            app.advance(test_fs::now(), &fs);
+
+            assert!(!app.is_animating(test_fs::now()), "after {before}");
+        }
+    }
+
+    #[test]
     fn a_denied_call_never_animates() {
         let now = test_fs::now();
         let mut app = app();

@@ -486,7 +486,7 @@ fn width_of(path: &Path) -> u16 {
 mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::rex::Visibility;
-    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::tree::{GitStatus, SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
     use ratatui::style::Modifier;
 
@@ -495,7 +495,7 @@ mod tests {
     use crate::app::preview::tests::{answer, diff_of};
     use crate::app::shimmer::tests::{hear, read_of, touch};
     use crate::app::tests::{app, app_with_tree, feed};
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::{AppEvent, Cause, flow_for_event};
     use crate::test_fs::{self, Folders, MemFs, NOW_MS, ROOT};
     use crate::ui::tests::{render_after, van_helsing_shades};
 
@@ -556,6 +556,23 @@ mod tests {
         let rows = ["docs", "AGENTS.md", "README.md"];
         let delays = rows.map(|row| delay_ms(&app, &Path::new(ROOT).join(row)));
         assert_eq!(delays, [0, 120, 240]);
+    }
+
+    #[test]
+    fn a_commits_light_waits_for_no_folder_that_only_holds_ignored_files_of_it() {
+        let mut app = app();
+        app.set_viewport(20);
+        app.tree.collapse_all();
+        app.tree
+            .set_git_statuses([(PathBuf::from("crates/core"), GitStatus::Ignored)].into());
+        app.refresh_rows(Cause::Agent);
+        let root = Path::new(ROOT);
+        let (ignored, readme) = (root.join("crates/core/lib.rs"), root.join("README.md"));
+        touch(&mut app, commit(vec![ignored, readme.clone()]));
+
+        app.advance(at(0), &test_fs::fixture_fs());
+
+        assert_eq!(delay_ms(&app, &readme), 0);
     }
 
     #[test]
