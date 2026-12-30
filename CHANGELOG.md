@@ -6,6 +6,7 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Added
 
+- **Reviews a branch.** Press `r` to see everything the branch changed as one diff, beside a list of its files. Press `c` on a line, or on lines you selected with `v`, to comment. `S` then pastes your comments into the prompt of Claude Code or OpenCode, each with its file and lines. In Rex the review takes the whole window. Comments and drafts are still there after you close the tree. `?` lists the review's keys, and the user guide walks through a review: https://github.com/macintacos/agent-filetree/blob/main/docs/guide.md#comment-on-a-branchs-changes
 - **Names the most useful keys on screen**: above the bottom row, in a peek, and under a file that fills the window. They change with what the cursor is on, and a click on one runs it. To hide the first two, set `key_hint = false` under `[footer]`.
 - **Shows only the files the agent touched** when you press `T`, or click `touched` under the project's name. `T` again shows every file, with your folders as they were.
 - **Lights a file while Claude Code is still writing the call.** A read, an edit or a new file lights up as soon as Claude has named it, not when the call runs. For a long file, that is several seconds sooner. This needs the plugin of this release, so run `agent-filetree setup` again.

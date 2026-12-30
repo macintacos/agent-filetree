@@ -31,7 +31,8 @@ many features touch are where rebases conflict.
 - **Register keys and config in the feature's own module.** Each feature adds its own key
   bindings and its own config section where the feature lives, rather than editing a
   central table. The one exception is the keys sheet, whose order is curated: a new action
-  also takes a row in `SHEET` in `crates/agent-filetree/src/app/help.rs`.
+  also takes a row in `SHEET` in `crates/agent-filetree/src/app/help.rs`, or in
+  `REVIEW_SHEET` there when it works only in a review.
 - **Append to `docs/ARCHITECTURE.md`; don't rewrite it.** Keep each edit small: add or
   extend your component's section, and leave the other sections as they are.
 
@@ -179,6 +180,8 @@ these:
 - the look's line
 - a file's peek and page, with its diff: how it's drawn, the order of a folder's files,
   and the notices drawn for it
+- the review: what it compares, its list, its diff, its comments and the text it hands
+  over
 
 A file that starts drawing, keying or configuring something a user doc describes joins the
 `USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.

@@ -157,6 +157,25 @@ keys. _Avoid_: Preview, viewer, detail view
 **Look**: The page across the whole Rex window, beside the tree at its own width, until it
 is dismissed. _Avoid_: Zoom, full screen, Quick Look (a macOS launch)
 
+**Review**: The mode that shows everything a branch changed since its base as one diff,
+beside a list of the files, for the user to comment on. Its comments go to the agent
+together. _Avoid_: Diff mode, code review (what the user does in it)
+
+**Base**: The commit a review compares the work tree with: where the branch left the one
+it was created from, or the default branch, else the last commit. _Avoid_: Target, merge
+base (one of the ways to find it)
+
+**Comment**: What the user wrote in a review about a line, a range of lines or a whole
+file. It is a **draft** until saved, and a submission takes only the saved ones. _Avoid_:
+Note, annotation
+
+**Submission**: Pasting every saved comment, with its file and lines, into the agent's
+prompt, which takes them out of the review. The user still sends the prompt. _Avoid_:
+Send, publish
+
+**Viewed**: A file the user marked as read in a review. It stays so only while its diff is
+the same. _Avoid_: Reviewed, done
+
 **Trail**: The calls the agent made on one file, oldest first, each as a glyph and an age,
 on the first row of its peek and in its page's header. _Avoid_: History, log
 
@@ -253,10 +272,10 @@ remap it. _Avoid_: Command, shortcut
 `5j` or `10G`. _Avoid_: Repeat, prefix
 
 **Palette**: A list under the header with a filter line and a cursor, which runs the row
-it picks. The keys sheet, on `?`, lists every key action, the `g/` palette lists a content
-search's hits, and the jump picker lists recent folders under `zi`, the files of outside
-writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet, help
-screen
+it picks. The keys sheet, on `?`, lists every key action, or in a review the ones that
+work there, the `g/` palette lists a content search's hits, and the jump picker lists
+recent folders under `zi`, the files of outside writes under `go`, or References under
+`gr`. _Avoid_: Help overlay, cheat sheet, help screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor, in a
 pane floating over the window, in a shell in a Rex split below it, with the default app,

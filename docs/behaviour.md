@@ -760,6 +760,10 @@ The companion names the most useful keys where they work, each with what it does
 - **Under a look**, at the right. With the keys on the file: `next change`, `next file`,
   `whole file` or `diff`, and `back`. With them in the tree: only `whole file` or `diff`,
   and `back`. While the agent waits for you, `answer` joins them.
+- **In a [review](#the-review)**, under the diff, or above the footer in a narrow pane:
+  `comment`, `submit` once a comment is saved, `next change`, `next file`, `viewed`,
+  `select` and `back`. With the keys on the list, `go in` comes first. While you select
+  lines or stand on a comment, the keys for that.
 
 A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys).
 
@@ -817,6 +821,141 @@ pane instead, when:
 In a pane you zoomed yourself there is no `⤢` either, and `<Space>` shows the file beside
 the tree.
 
+## The review
+
+The review shows everything the branch changed as one diff, beside a list of the files.
+You go through it a line at a time, comment on what you read, and hand all the comments to
+the agent at once. `r` opens it. `r` or `q` goes back to the tree, and the next `r` shows
+the review where you left it.
+
+In Rex, the review takes the whole window wherever [the look](#the-look) can. `<Space>`
+gives the window back and keeps the review in the pane, or takes the window again. In the
+pane, the list and the diff show side by side from 100 columns. A narrower pane shows one
+at a time, the list first: `l` goes to the diff, and `h` goes back.
+
+[Reference](reference.md#review) lists the keys.
+
+### What the review compares
+
+The review compares your files as they are now with the commit the branch started from. So
+it shows the branch's commits, what you haven't committed, and new files that git doesn't
+track yet. A file that git ignores doesn't show.
+
+The branch it compares with is the first of these that there is:
+
+1. The branch you created this one from, when that isn't the default branch. Git remembers
+   that only in the clone where you created the branch. It no longer counts once that
+   branch has merged and you have rebased yours onto a default branch with newer commits.
+2. The default branch: the one `origin` names, else `main`, `master` or `trunk`. When the
+   default branch is the one you are on, the review compares with `origin`'s copy of it.
+
+With neither, the review shows what changed since the last commit.
+
+The row above the list names the branch, as in `since main`. When your copy of that branch
+is behind `origin`'s, the review goes by `origin`'s.
+
+The review reads the changes again each time it opens, and as files change while it is
+open. The cursor, the selection and the comments stay on their lines. When a later read
+fails, the review keeps the changes it has and the footer says `can't read the changes`.
+
+### The review's list
+
+The list groups the files under `Code`, `Tests`, `Docs`, `Config` and `Generated`, and the
+diff shows them in the same order. A file goes in the first of these that its name or
+folder fits:
+
+1. `Generated`: lockfiles, snapshots, minified files, and what is under `dist/`, `build/`
+   or `out/`.
+2. `Tests`: names such as `app.test.ts` and `test_app.py`, and what is under `tests/` or a
+   similar folder.
+3. `Docs`: Markdown, READMEs and changelogs.
+4. `Config`: TOML, YAML and JSON files, names that start with a dot, and most of
+   `.github/`.
+5. `Code`: everything else.
+
+`Generated` starts closed, and so do its files in the diff. Your comments have a group of
+their own, `Comments`, above the files.
+
+- Moving the list's cursor takes the diff to that file or comment.
+- `h` goes to the group's name, and `h` again closes the group.
+- A file's row ends with its number of comments, then the lines the branch added and
+  removed, or `deleted`, `moved` or `new`. A check before the name says that you marked it
+  viewed.
+
+`x` marks the file viewed. The file closes, and the cursor goes to the next one you
+haven't viewed. `x` on a viewed file takes the mark off. When a file you viewed changes
+again, it no longer counts as viewed, and says `updated` in the list. It opens again too,
+unless it is in `Generated` or you closed it yourself.
+
+### The review's diff
+
+The files follow one another, each under its name and drawn like
+[a page's diff](#the-diff-and-the-file). The cursor is always on a whole line, and `j` and
+`k` go from one file into the next.
+
+- `v`, `V`, `J` or `K` starts selecting lines. A selection stays within one file.
+- `42G` goes to line 42 of the file the cursor is in, or to the nearest line the diff
+  shows.
+- `/` searches the lines, the files' paths and the comments. It doesn't search the lines
+  of a closed file. `n` and `N` start again at the other end. `<C-r>` switches to a regex,
+  as in [name search](#name-search). `<Esc>` in the prompt goes back to where you were.
+- `y` copies the place, as in `src/app.rs:L4-L9`.
+
+### Comments
+
+`c` opens a box under the line, or under the last of the selected lines. On a comment, or
+on exactly the lines one is about, it opens that comment, and its file if that is closed.
+`C` comments on the file as a whole.
+
+- **Saved or a draft.** `<C-s>` saves the comment. `<Esc>` closes the box and keeps the
+  comment as a draft, which isn't handed over. A click on another line, leaving the review
+  and closing the companion also keep what you typed as a draft.
+- **Changed or empty.** A saved comment that you change and leave with `<Esc>` is a draft
+  again. It stays saved when you change nothing. A comment whose text you delete is
+  deleted.
+- **Lines that move.** A comment stays on its lines as the file changes. When those lines
+  are gone, it stays close to where they were and says `these lines have changed`. In the
+  list, a saved one's row says `outdated`.
+- **Files that change back.** A file with comments stays in the diff when nothing in it
+  differs any more, and says `no longer changed`. The list then shows only its comments.
+- **Deleted by mistake.** `u` brings back what you deleted or handed over last. Press it
+  again to go further back, up to ten times.
+
+Comments and viewed marks are still there after you close the companion. Each branch has
+its own in each folder it is checked out in, in [a file](reference.md#files) that only you
+can read. When two companions review one branch, that file keeps what was changed last.
+
+### Handing the comments over
+
+`S` pastes every saved comment into the agent's prompt, takes them out of the review,
+closes it and goes to the agent's pane. It doesn't press Enter, so you can still add to
+the prompt. Drafts stay in the review, for when you open it again.
+
+The agent gets one block for each comment, by file and line:
+
+```text
+`/home/you/project/src/app.rs:L52`
+Feedback: This name says how, not what.
+
+`/home/you/project/src/session.rs:L17-L19`
+Feedback: Take the lock once, before the loop.
+```
+
+- A comment on lines that the file no longer has quotes them.
+- [`review.header`](config.md#config-keys) and `review.footer` put your own text above and
+  below the comments.
+- `Y` copies the same text to the clipboard, and leaves the comments in the review.
+
+When `S` hands nothing over, the comments stay and the footer says why:
+
+- `no comments to submit` or `only drafts, none saved`: no comment is saved.
+- `answer the agent first`: the agent waits for your answer, which the paste could give by
+  accident. The companion sees that only while the review takes the whole window.
+- `no agent pane attached`: the companion wasn't opened from an agent's pane, as when you
+  start it yourself.
+- `submitting needs Rex`: it was given an agent's pane, but isn't running in Rex.
+- `Rex couldn't send it`: Rex refused or failed.
+
 ## Opening a file elsewhere
 
 - `e` opens the file in [your editor](config.md#config-keys), in a pane that floats over
@@ -831,8 +970,8 @@ the tree.
 - `gq` shows it in Quick Look, on macOS only.
 - `ga` goes to the pane the companion was opened from. With none, or outside Rex, the
   footer says so.
-- `q` leaves the companion and goes to that pane too. On a page, in the feed and during
-  [the look](#the-look) it only goes back.
+- `q` leaves the companion and goes to that pane too. On a page, in the feed, during
+  [the look](#the-look) and in [a review](#the-review) it only goes back.
 
 ## Name search
 
@@ -1120,9 +1259,9 @@ even when the write happened before the companion opened.
 ## The keys sheet
 
 `?` opens the keys sheet over everything between the header and the footer. It lists every
-key action in groups, the ones you need most first. Keys that belong together share a row,
-such as `j k` for down and up. The sheet writes `<C-d>` as `^d`, `<Space>` as `space` and
-`<CR>` as `↵`.
+key action in groups, the ones you need most first. In [a review](#the-review), it lists
+the review's keys instead. Keys that belong together share a row, such as `j k` for down
+and up. The sheet writes `<C-d>` as `^d`, `<Space>` as `space` and `<CR>` as `↵`.
 
 The top row is the version of the companion that is running: `0.1.0` when it was built
 from that release's own commit, or `0.1.0-4f2a91c` when it was built from another, which
@@ -1162,8 +1301,9 @@ In the filter line:
 - `<Esc>` or `<C-c>` clears the filter and returns to the list. Press `<Esc>` again to
   close the sheet.
 
-Running `quit` from its row always quits, even where `q` only leaves the feed. An action
-you unbound shows `unbound` in place of its keys, and still runs.
+Running `quit` from its row quits, even where `q` only leaves the feed. In a review it
+leaves the review, as `q` does. An action you unbound shows `unbound` in place of its
+keys, and still runs.
 
 A row that is grey throughout can't run now, so `<CR>` and a click do nothing on it:
 

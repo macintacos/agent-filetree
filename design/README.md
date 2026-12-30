@@ -12,14 +12,16 @@ draws:
 - the hints above the footer, in a peek and under a look
 - the activity feed, and the view of one of its calls
 - a file's peek, page, framed preview and look
+- the review, with its list, its diff, its comments and the box they are typed in
 - the keys sheet, the `g/` palette, the jump picker, and the name search's prompt
 
-These files use five words: for how a file shows, for a key named on screen, and for where
-the agent's state shows:
+These files use six words: for how a file or a branch's changes show, for a key named on
+screen, and for where the agent's state shows:
 
 - **Peek:** a few lines of a file, unfolded under its row.
 - **Page:** the whole file or its diff, over the tree or in a frame beside it.
 - **Look:** a page across the whole Rex window. On screen it is called `fullscreen`.
+- **Review:** everything the branch changed as one diff, beside a list of its files.
 - **Hint:** a key named on screen beside what it does, as in `w next file`.
 - **Corner:** the footer's right end, which says what the agent is doing. A ground's own
   corners are always called round corners.

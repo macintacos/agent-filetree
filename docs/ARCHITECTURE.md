@@ -379,10 +379,11 @@ the variant in `flow_for_event`; a producer that fails ends the loop with an err
 input thread is the exception: it can't be joined, so it sends to the channel directly.
 The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
-`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
-described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
-queue. Dropping one cancels its token, closes the queue and joins the thread: the first
-three stop their running job, and the others ignore the token and finish what is queued.
+`Previewer`, `Searcher`, `Grepper`, `Reviewer`, `GitReader`, `Recent`, `Paster` and
+`rex::Link`, described below, each own a `Worker` (`src/worker.rs`), one background thread
+and its job queue. Dropping one cancels its token, closes the queue and joins the thread:
+the first three stop their running job, `Reviewer` stops reading but finishes its writes,
+and the others ignore the token and finish what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, and between connections falls back to the state file while its `pid`
@@ -534,15 +535,16 @@ come back with it until the store evicts the family.
 
 `src/app/hands.rs` holds whose the tree is, the agent's or the user's, which decides
 whether the agent may take it to another directory. The cursor is always the user's.
-`app::dispatch` gives the tree to the user on every action but `KEEP_HOLDER`'s, as do a
-click on a row and the wheel in `src/app/mouse.rs`. `App::hand_back` gives it back on a
-focus loss, unless `App::has_users_view` finds something the user opened still up, and so
-does 30 s without input in a terminal that never reported focus or reports it elsewhere.
-`App::reveals_in` says when folders may open to the agent's files: `None` while only input
-can let them, else how long to wait after the user's last input or the pointer's last move
-over the tree. `App::agent_turn_in` says the same of a move to another directory, which
-also needs the tree to be the agent's. `App::agent_pointer` names the file off screen that
-`src/ui/pointer.rs` words for the footer's corner.
+Outside a review, `app::dispatch` gives the tree to the user on every action but
+`KEEP_HOLDER`'s, as do a click on a row and the wheel in `src/app/mouse.rs`.
+`App::hand_back` gives it back on a focus loss, unless `App::has_users_view` finds
+something the user opened still up, and so does 30 s without input in a terminal that
+never reported focus or reports it elsewhere. `App::reveals_in` says when folders may open
+to the agent's files: `None` while only input can let them, else how long to wait after
+the user's last input or the pointer's last move over the tree. `App::agent_turn_in` says
+the same of a move to another directory, which also needs the tree to be the agent's.
+`App::agent_pointer` names the file off screen that `src/ui/pointer.rs` words for the
+footer's corner.
 
 `src/app/step.rs` moves the cursor through a set of files in row order and opens the
 folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` in
@@ -732,23 +734,25 @@ count over it in bold.
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
 action once a sequence completes; `App::perform` hands the action to each feature module
-in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the actions in
-`app::FEED_ONLY` first, so `inspect` can share `<Space>` with the look. `src/app/help.rs`
-holds the keys sheet, which `?` opens. Its `SHEET` table groups, pairs and words the
-actions by name, and a test fails when an action has no row there or a text is too wide
-for a 28-column pane. The sheet runs a key or a row through the dispatch a key press
-takes, except `quit` from its row, which always quits. `src/ui/help.rs` draws its lines,
-and `src/ui/palette.rs` lays them out, as it does the `g/` palette's and the jump
-picker's. `src/app/palette.rs` holds what the three share: moving over the lines a cursor
-can be on, clicking and scrolling them, and returning to the filter line and closing from
-the results in `?` and `g/`. While `App::is_list_shown` says there is nothing to list, as
-before the first hits of `g/`, only the filter line is drawn, over the tree, which the
-wheel then scrolls. It also owns the `[palette]` section, whose `spacing` key
-`App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
-places the filter line and the results. With `spacing` on, it leaves a blank row above and
-below the filter line, unless the palette is under five rows tall; with it off, a palette
-at least 17 rows tall has one below. Before each redraw, the event loop submits the tree's
-new scan requests, so folders a key or event expands get their sizes and line counts.
+in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the feed's actions
+in `app::ONLY_IN` first, so `inspect` can share `<Space>` with the look, and
+`Keymap::press_in_review` does the same for a review's. `src/app/help.rs` holds the keys
+sheet, which `?` opens. Its `SHEET` table, or `REVIEW_SHEET` in a review, groups, pairs
+and words the actions by name, and a test fails when an action has no row there or a text
+is too wide for a 28-column pane. The sheet runs a key or a row through the dispatch a key
+press takes, except `quit` from its row, which quits from anywhere but a review.
+`src/ui/help.rs` draws its lines, and `src/ui/palette.rs` lays them out, as it does the
+`g/` palette's and the jump picker's. `src/app/palette.rs` holds what the three share:
+moving over the lines a cursor can be on, clicking and scrolling them, and returning to
+the filter line and closing from the results in `?` and `g/`. While `App::is_list_shown`
+says there is nothing to list, as before the first hits of `g/`, only the filter line is
+drawn, over the tree, which the wheel then scrolls. It also owns the `[palette]` section,
+whose `spacing` key `App::palette_gap` turns into a number of blank rows. `areas` in
+`src/ui/palette.rs` places the filter line and the results. With `spacing` on, it leaves a
+blank row above and below the filter line, unless the palette is under five rows tall;
+with it off, a palette at least 17 rows tall has one below. Before each redraw, the event
+loop submits the tree's new scan requests, so folders a key or event expands get their
+sizes and line counts.
 
 `build.rs` finds the commit a build is made from: in `commit.txt`, which `git archive`
 fills in through `.gitattributes`, or in a checkout, from git. `src/version.rs` turns it
@@ -1030,10 +1034,48 @@ the pause, since the diff it replaces is on screen. `git_diff::list` sets the fi
 and `DiffConfig` carries `[preview] diff_groups` to the `Previewer` thread.
 
 No external program draws a diff: `preview::load_diff` is the one way to read one for the
-screen, for a file and for the page of a feed line. To change how one looks, start from
-`src/preview/patch.rs` for its lines and their styles, `src/app/page.rs` for its rows and
-numbers, and `src/ui/code.rs` and `src/ui/page.rs` for the signs, the grounds and the
-drawing.
+screen, for a file and for the page of a feed line. A review reads its own, below, into
+the same `Patch`. To change how one looks, start from `src/preview/patch.rs` for its lines
+and their styles, `src/app/page.rs` for its rows and numbers, and `src/ui/code.rs` and
+`src/ui/page.rs` for the signs, the grounds and the drawing.
+
+Review: `src/review.rs` and `src/review/` hold what needs no screen. `base.rs` finds the
+commit a branch started from: where it left the branch it was created from, else the
+default branch, else the last commit. `git_diff::read_since` reads the work tree's diff
+against that commit in two git calls, however many files changed: `diff-index` for the
+tracked files and `ls-files` for the untracked ones. A file that left the index but not
+the disk, or whose name git quotes, takes one more. `section.rs` puts each file in its
+group, `comment.rs` finds a comment's lines again in a newer diff, `notes.rs` keeps the
+comments and the viewed marks in one JSON file for each work tree and branch, and
+`text.rs` writes what the agent gets.
+
+One `Reviewer` thread (`worker.rs`) does all the reading and writing. It sends the whole
+diff in plain text first, as a `Snapshot`, then each file in its syntax colours. A file
+whose diff has the same digest keeps the colours it had. Notes to write wait in the
+`Review`, one entry for each root and branch (`ReviewOf`), where newer notes replace the
+waiting ones. `Workers::submit_review` queues them all before a read, and closing the
+companion waits for the last write.
+
+`src/app/review.rs` and `src/app/review/` hold the `Review`, which outlives its closing so
+that it opens where it was left. `document.rs` puts every file's rows, from
+`app/page.rs`'s `patch_rows`, and the comments between them in one list, and says which
+rows the cursor can stop on. A `Spot` names a file, a line or a comment, not a row, so the
+cursor stays on its line when rows come or go. While a review is open, `app.rs`'s
+`dispatch` hands every action to `review::perform_open`, and the tree gets none.
+
+`landing.rs` takes in what the `Reviewer` read, and `files.rs` holds the changed files,
+then a stand-in for each other file that has comments. A `Snapshot`'s notes count only
+when it is of another review than the one held, so a read never replaces comments written
+since it was asked for. One of another review that comes without notes is dropped and read
+again. A read that fails while files show leaves them up, and the footer says so through
+`Notice::ReviewNotRead`. With no files, the screen itself says why.
+
+`src/ui/review.rs` and `src/ui/review/` draw it: across the look that
+`App::ask_for_review_look` asks for, or in the pane. `App::lay_out_review` fits the rows
+to the room before each draw. A submitted review goes through the `Paster` that `@` uses,
+and `app/review/comments.rs`'s `pasted` takes the comments out only once the paste went
+through, and only out of the review they were sent from. Text typed over one meanwhile
+stays as a draft.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
@@ -1159,11 +1201,12 @@ unset or empty means the companion is not in Rex. `launch::spawn` starts the arg
 own process group with no terminal and reaps it on a detached thread. It keeps stderr only
 for `rex`, whose message names a bad block or flag, and discards it for the openers, whose
 apps would inherit the pipe. Every failure goes to the log. A user `quit` records its
-intent on `App`; after restoring the terminal, `run_tui` calls `hand_back_rex`, which
-queues `Request::GoToAgent` on `rex::Link`, after the `Unzoom` of an open look, so focus
-returns to the pane the companion opened from once the layout is back. `stop_workers` then
-waits up to `rex::CALL_LIMIT` in all for the queued calls, pastes included, and leaves
-behind one still running.
+intent on `App`; after restoring the terminal, `run_tui` calls `hand_over`. It queues the
+review's notes on the `Reviewer`, then the `Unzoom` of an open look on `rex::Link`. After
+a user's quit, `Request::GoToAgent` goes behind it, so focus returns to the pane the
+companion opened from once the layout is back. `stop_workers` then waits up to
+`rex::CALL_LIMIT` in all for the queued calls, pastes included, and leaves behind one
+still running.
 
 Rebuilding: `app/rebuild.rs` binds `R` and finds the checkout of agent-filetree that holds
 the agent's directory. `event_loop::run` runs that checkout's `.mise/tasks/build` as a
@@ -1171,15 +1214,17 @@ task beside the loop. Once it succeeds the loop ends as a quit does, and `main` 
 the process with the program it was started as, so the pid, the pane and the arguments
 stay and the new build follows the same session. A failure goes to the log and the footer.
 
-Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the text
-`pane_paste::paste_text` builds, one paste per path, because OpenCode collapses a long
-paste into a chip, and each bracketed, so no character in a path acts as a key press.
-Before the next draw, `Workers::submit` queues it on the library's `pane_paste::Paster`
-(`src/pane_paste.rs`), one thread that runs `rex send -b <pane> -- <text>` for each paste
-in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex send`
-without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
-from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster`
-runs rex through `rex::run`, which waits and returns why it failed.
+Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the `Paste` that
+`pane_paste::paste_paths` builds. Its text is one paste per path, because OpenCode
+collapses a long paste into a chip, and each is bracketed, so no character in a path acts
+as a key press. Before the next draw, `Workers::submit` queues it on the library's
+`pane_paste::Paster` (`src/pane_paste.rs`), one thread that runs
+`rex send -b <pane> -- <text>` for each paste in order. What became of each paste comes
+back as `AppEvent::Pasted`: a failure shows in the footer, and a review's success takes
+its comments out. `rex send` without `-b` falls back to another pane, so the pane is a
+type, `AgentPane`, built only from a non-empty `--pane` and an `OwnBlock`, and nothing is
+sent without one. `Paster` runs rex through `rex::run`, which waits and returns why it
+failed.
 
 Rex: `rex::Link` (`src/rex/link.rs`) is one thread that runs `rex` for the companion's own
 pane, so the loop never waits on it. `App` queues each `rex::Request` but `FindDevice`,

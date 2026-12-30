@@ -41,9 +41,9 @@ With `NO_COLOR` set, the same step drops every colour instead.
   | Ground | Under |
   | --- | --- |
   | `Band` | the cursor of the region with the keys, and a pressed row |
-  | `Hover` | the pointer, a mark, and the cursor of a region without the keys |
-  | `Open` | a row whose menu is open |
-  | `Menu` | the menu's items |
+  | `Hover` | the pointer, a mark, the cursor of a region without the keys, a review's selected lines, and a comment at rest |
+  | `Open` | a row whose menu is open, and the box a comment is typed in |
+  | `Menu` | the menu's items, and the keys of that box |
   | `Picked` | the item picked in the menu, and a row of the tree that a finger has just tapped |
   | `Added`, `Removed` | a diff's changed lines, 1.35:1 off what they lie on in every theme |
 

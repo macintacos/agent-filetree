@@ -559,6 +559,43 @@ tree or for the page, whichever has the keys. `back` is the last, so it stays in
 corner. `ga answer` joins while the agent waits. The status keeps 16 cells, so in a narrow
 window the hints furthest from `back` go first, then the status loses its end.
 
+## Review
+
+`ui/review.rs` draws the review: the list, and beside it the diff in the rounded frame.
+Across a look, the list stands where the tree did, at the tree's width. In a pane of 100
+columns or more, it is at the left, in 40 columns. In a narrower one only the part with
+the keys shows, and the list comes first, because it says what there is to read.
+
+**List**, from `ui/review/sidebar.rs`: the header's row, then `1 of 10 viewed` with
+`since main` at its right end, both in `Ink::Quiet`. Under them stand the groups, each a
+bold name with its count at the right end, and a blank row between two. A file's row reads
+as the tree's do: the name, its folder in `Ink::Dim`, and at the right end what the branch
+did. `Glyphs::check` before the name says that the user viewed the file, and the whole row
+then recedes to `Ink::Dim`. `updated` in the warning colour takes the check's place in
+words when the file changed again. A comment's row has its sign, `sessions.rs:52`, and the
+start of what it says.
+
+**Diff**, from `ui/review/diff.rs`: every file under a row with its name, folder, counts
+and place, such as `3 of 12`, and a faint rule to the edge. The lines are drawn by
+`ui/code.rs`, as on a page. The frame's title names the file of the first row on screen
+once its own row has scrolled off, and the bottom border says where the cursor is. The
+cursor's band covers every row of a wrapped line, as on a page, because a line is the
+least the user can select.
+
+**Comment**, from `ui/review/card.rs`: a card that starts where the code does, on `Hover`,
+right under the last line it is about. Its first row is quiet: the sign, the lines, and
+`draft` or `these lines have changed`, which the list's row shortens to `outdated` unless
+it says `draft`. `Glyphs::comment` is filled and `Glyphs::draft` hollow, so the two differ
+without colour. The text is at most 70 columns wide.
+
+**Box**, in the same place and shape, one step brighter, on `Open`. Its title is in the
+accent, and its last row holds two buttons, `^s save` and `esc keep as a draft`, on
+`Menu`. The lines it is about stay marked while the user types.
+
+The [hints](#hints) stand under the diff, or above the footer in a narrow pane, and change
+with what the cursor is on. `submit` joins them once there is a saved comment, because it
+does nothing before that.
+
 ## Keys sheet
 
 `ui/help.rs` draws the sheet `?` opens. The first row is the version, which scrolls with
@@ -566,11 +603,12 @@ the rest. It lines up with the rows below: `version` in `Ink::Quiet` where they 
 keys, then the number in the accent, because pressing it opens the commit. The cursor
 starts on the first key, under it.
 
-The other rows come from the `SHEET` table in `app/help.rs`. They are grouped under bold
-headings, and each pairs related keys, such as `j k  down, up`. Keep a row's text within
-18 cells, so that nothing is cut at 28 columns. A test fails when an action has no row.
-Keys are in the accent, and the row of one that can't act now is `Ink::Dim`. Pressing a
-key on the sheet runs it. `/` filters the sheet to one action a row.
+The other rows come from the `SHEET` table in `app/help.rs`, or from `REVIEW_SHEET` there
+in a review. They are grouped under bold headings, and each pairs related keys, such as
+`j k  down, up`. Keep a row's text within 18 cells, so that nothing is cut at 28 columns.
+A test fails when an action has no row. Keys are in the accent, and the row of one that
+can't act now is `Ink::Dim`. Pressing a key on the sheet runs it. `/` filters the sheet to
+one action a row.
 
 ## Lists
 

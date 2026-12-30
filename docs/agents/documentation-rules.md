@@ -276,6 +276,10 @@ it matches. It gates:
   `crates/agent-filetree/src/ui/expander.rs`, `crates/agent-filetree/src/ui/page.rs`,
   `crates/agent-filetree/src/ui/peek.rs`, `crates/agent-filetree/src/ui/trail.rs`.
   Described in `docs/behaviour.md`, `docs/config.md`
+- the review, what it compares, its list, its diff, its comments and the text it hands
+  over: `crates/agent-filetree/src/review.rs`, `crates/agent-filetree/src/review/*.rs`,
+  `crates/agent-filetree/src/ui/review.rs`, `crates/agent-filetree/src/ui/review/*.rs`.
+  Described in `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`
 - the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys
   and config section: `crates/agent-filetree/src/keymap.rs`,
   `crates/agent-filetree/src/ui/help.rs`, `crates/agent-filetree/src/ui/grep.rs`,

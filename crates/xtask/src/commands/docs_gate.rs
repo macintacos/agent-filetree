@@ -137,6 +137,16 @@ pub const USER_VISIBLE: &[Surface] = &[
         docs: &[BEHAVIOUR, CONFIG],
     },
     Surface {
+        name: "the review: what it compares, its list, its diff, its comments and the text it hands over",
+        globs: &[
+            "crates/agent-filetree/src/review.rs",
+            "crates/agent-filetree/src/review/*.rs",
+            "crates/agent-filetree/src/ui/review.rs",
+            "crates/agent-filetree/src/ui/review/*.rs",
+        ],
+        docs: &[REFERENCE, BEHAVIOUR, CONFIG],
+    },
+    Surface {
         name: "the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys and config section",
         globs: &[
             "crates/agent-filetree/src/keymap.rs",
