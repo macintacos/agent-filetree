@@ -64,12 +64,6 @@ reviewer read the departure as intended.
   not a palette of agent-filetree's own. So are the pager's markers and layout: a pager
   set up to mark added and removed lines by colour alone is the user's own setup. The
   built-in diff the companion falls back to keeps its `+` and `-`.
-- **Neovim: its whole screen in the user's colours.** The default stays within the
-  terminal's ANSI slots, and has one view look like the next. The user's Neovim draws in
-  its colour scheme, with its own status line, icons and floating windows, 24-bit colours
-  included. That is the point of showing it, so the companion copies the screen as it is.
-  `[theme.palette]` reaches only what Neovim draws in the 16 ANSI colours. The frame, the
-  line under it and the tree stay the companion's.
 - **Comments in code: slot 8.** The companion's greys never use that slot, because in some
   themes it is a hue. In code a hue is right: terminal themes name slot 8 for comments, so
   they look as they do in an editor with the same theme. `Shades` still steps it to 4.5:1.

@@ -266,9 +266,7 @@ it matches. It gates:
   `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`,
   `crates/agent-filetree/src/ui/switch.rs`. Described in `docs/reference.md`,
   `docs/behaviour.md`
-- the look's line, under its preview, and the Neovim it shows a file in:
-  `crates/agent-filetree/src/ui/look.rs`, `crates/agent-filetree/src/ui/nvim.rs`,
-  `crates/agent-filetree/src/nvim.rs`, `crates/agent-filetree/src/nvim/*`. Described in
+- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`. Described in
   `docs/behaviour.md`
 - a file's peek and page, and its diff, which pager draws it, its timeout, what of its
   output shows, the order of a folder's files, and the notices drawn for it:

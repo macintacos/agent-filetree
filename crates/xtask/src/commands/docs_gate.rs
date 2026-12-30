@@ -117,13 +117,8 @@ pub const USER_VISIBLE: &[Surface] = &[
         docs: &[REFERENCE, BEHAVIOUR],
     },
     Surface {
-        name: "the look's line, under its preview, and the Neovim it shows a file in",
-        globs: &[
-            "crates/agent-filetree/src/ui/look.rs",
-            "crates/agent-filetree/src/ui/nvim.rs",
-            "crates/agent-filetree/src/nvim.rs",
-            "crates/agent-filetree/src/nvim/*",
-        ],
+        name: "the look's line, under its preview",
+        globs: &["crates/agent-filetree/src/ui/look.rs"],
         docs: &[BEHAVIOUR],
     },
     Surface {

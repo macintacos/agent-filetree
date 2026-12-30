@@ -6,10 +6,8 @@ Each release has a section here, which becomes its GitHub release notes.
 
 ### Added
 
-- **Shows a file in your own Neovim, beside the tree.** Press Space on a file for `fullscreen`: it fills the Rex window in Neovim, with your config, plugins and colours, while the tree still follows the agent. `Ctrl-w z` puts everything back, and edits you haven't saved stay. This needs `nvim` as your `[editor] command`, which is the default. The guide has the other keys.
 - **Names the most useful keys on screen**: above the bottom row, in a peek, and under a file that fills the window. They change with what the cursor is on, and a click on one runs it. To hide the first two, set `key_hint = false` under `[footer]`.
 - **Shows only the files the agent touched** when you press `T`, or click `touched` under the project's name. `T` again shows every file, with your folders as they were.
-- Adds second keys for actions you can now use in Neovim: `]f` and `[f` for the next and previous changed file, `Ctrl-w z` for fullscreen, `Ctrl-w a` for the agent's pane and `Ctrl-w t` for `T`.
 
 ### Changed
 

@@ -14,7 +14,6 @@ use agent_filetree::follow::Followed;
 use agent_filetree::git_status::{Attention, GitReader};
 use agent_filetree::grep::{Grepper, Progress};
 use agent_filetree::launch::Launcher;
-use agent_filetree::nvim::{self, CursorShape};
 use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
@@ -27,7 +26,6 @@ use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
-use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{self, Event, MouseButton, MouseEvent, MouseEventKind};
 use crossterm::style::Print;
 use crossterm::terminal::{
@@ -71,9 +69,6 @@ pub struct Workers {
     pub context: ContextSinks,
     pub paster: Paster,
     pub rex: Link,
-    /// Last, because it can take the longest to end. When the others use up the time to exit, Neovim
-    /// gets no signal, but it also keeps its swap files when its input closes.
-    pub nvim: nvim::Link,
 }
 
 impl Workers {
@@ -119,13 +114,6 @@ impl Workers {
         }
     }
 
-    /// Queues what `app` asks of Neovim.
-    fn submit_nvim(&self, app: &mut App) {
-        for request in app.take_nvim_requests() {
-            self.nvim.submit(request);
-        }
-    }
-
     /// Queues what `app` asks of Rex.
     pub fn submit_rex(&self, app: &mut App) {
         for request in app.take_rex_requests() {
@@ -136,12 +124,9 @@ impl Workers {
         }
     }
 
-    /// Starts a turn of the loop: hands Neovim the keys typed in it, takes the tree to the agent's
-    /// directory when that is due, then queues the git read a re-root asked for. Returns whether the
-    /// tree moved.
+    /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
+    /// queues the git read a re-root asked for. Returns whether the tree moved.
     fn start_turn(&mut self, app: &mut App) -> bool {
-        // Here and not only before a draw, because Neovim draws what a key does.
-        self.submit_nvim(app);
         let has_moved = app.make_agent_move(SystemTime::now(), &RealFs);
         self.submit_git(app);
 
@@ -200,7 +185,6 @@ pub async fn run(
     // Kept between resizes, because asking for it opens the terminal's device.
     let mut window = window_size().ok();
     let mut title = String::new();
-    let mut cursor = None;
     let mut builds = JoinSet::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
@@ -224,8 +208,6 @@ pub async fn run(
                 }
                 // A page drawn wide enough for the pager only now asks for its diff.
                 workers.submit_preview(app);
-                workers.submit_nvim(app);
-                show_cursor(terminal.backend_mut(), &mut cursor, app.cursor_shape());
             }
             needs_redraw = false;
             show_title(terminal.backend_mut(), &mut title, app.pane_title());
@@ -453,29 +435,6 @@ fn draw(
     drawn
 }
 
-/// Gives the terminal's cursor the shape `wanted`, or its own back for `None`, when that is not the
-/// shape `shown`.
-fn show_cursor(
-    out: &mut impl io::Write,
-    shown: &mut Option<CursorShape>,
-    wanted: Option<CursorShape>,
-) {
-    if *shown == wanted {
-        return;
-    }
-
-    let style = match wanted {
-        None => SetCursorStyle::DefaultUserShape,
-        Some(CursorShape::Block) => SetCursorStyle::SteadyBlock,
-        Some(CursorShape::Bar) => SetCursorStyle::SteadyBar,
-        Some(CursorShape::Underline) => SetCursorStyle::SteadyUnderScore,
-    };
-    if let Err(error) = execute!(out, style) {
-        tracing::warn!(%error, "cursor not shaped");
-    }
-    *shown = wanted;
-}
-
 /// Titles the pane `title`, when that is not the title `shown`.
 fn show_title(out: &mut impl io::Write, shown: &mut String, title: String) {
     if *shown == title {
@@ -524,9 +483,6 @@ fn log_event(event: &AppEvent) {
         AppEvent::Followed(followed) => log_followed(followed),
         // Its message can quote the user's prompt.
         AppEvent::Rex(News::Agent(_)) => tracing::debug!("agent status changed"),
-        // It holds the user's text.
-        AppEvent::Nvim(nvim::News::Screen(_)) => tracing::trace!("nvim drew"),
-        AppEvent::Nvim(news) => tracing::debug!(?news, "nvim told"),
         AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
         _ => tracing::info!(?event, "app event"),
     }

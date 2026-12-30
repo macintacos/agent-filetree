@@ -295,10 +295,10 @@ says which, the most useful first, for each place:
 - **Under a look**, at the right end of its line.
 
 Name three or so, in one to three plain words that say where the key leads, not what it is
-called: `next file`, `to the tree`. Leave out a key that would do nothing now. Every view
-that names a key takes it from `App::key_for`, never from the keymap, because Neovim has
-its own use for most keys while it has them. The words are the same as the keys sheet's
-and the menu's for the same thing, so a look is `fullscreen` in all three.
+called: `next file`, `to the tree`. Leave out a key that would do nothing now. Leave out
+`]c next change` once the page has no change below its cursor, because `]c` then goes to
+the next file, as `w` does. The words are the same as the keys sheet's and the menu's for
+the same thing, so a look is `fullscreen` in all three.
 
 What gives way: the hints after the third, then the long words for short ones, such as
 `full`, then the last hints. Under the pointer a hint takes `Hover`, as every control
@@ -499,18 +499,8 @@ field.
 
 A look gives a file the whole Rex window. `app/look.rs` asks Rex to zoom the pane, and the
 tree keeps its width, its side and its scroll, so nothing the user was reading moves. The
-file fills the rest, in a frame.
-
-What fills the frame is the user's own Neovim when that is their editor, so that reading
-and editing the file is what they know. `ui/nvim.rs` copies its screen as it is, on the
-whole inside of the frame. It opens a changed file at its first change, or at the line the
-user was on in the page. Lines added since the last commit lie on the user's `DiffAdd`,
-and deleted ones show between them on `DiffDelete`, so the agent's work stands out in
-their own scheme. The terminal's cursor is Neovim's while Neovim has the keys, in the
-shape it asks for. `app/nvim.rs` keeps the few keys that go to another change, another
-file, the tree, the touched files, the agent or the way out. `d` from the tree trades it
-for the page of the diff, with the user's own pager. A folder, a picture and whatever else
-isn't text show their page too, and so does every file for a user of another editor.
+page fills the rest, in its frame, with the user's own pager where it has the width for
+one.
 
 It is the last of three steps: `l` goes from the row to its peek, to its page, to the
 whole window, and `h` goes back one step at a time. `<Space>` goes straight to the window
@@ -523,7 +513,7 @@ never stands empty.
 
 `ui/look.rs` draws the row under the frame. At the left it says what the agent in the
 covered pane is doing, or what it needs. At the right are the [hints](#hints), for the
-tree or for the file, whichever has the keys. `back` is the last, so it stays in the
+tree or for the page, whichever has the keys. `back` is the last, so it stays in the
 corner. `ga answer` joins while the agent waits. The status keeps 16 cells, so in a narrow
 window the hints furthest from `back` go first, then the status loses its end.
 

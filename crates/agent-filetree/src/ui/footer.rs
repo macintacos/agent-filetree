@@ -152,7 +152,7 @@ fn place(app: &App, quiet: Style) -> Vec<Span<'static>> {
         .collect()
 }
 
-/// The help action's key; `None` when none works now or `[footer]` leaves it out.
+/// The help action's key; `None` when it has none or `[footer]` leaves it out.
 fn help_key(app: &App) -> Option<String> {
     let key = app.key_for(&HELP)?;
 
@@ -258,7 +258,6 @@ fn say(notice: Notice) -> Said {
         Notice::Rebuilding => news("building agent-filetree"),
         Notice::RebuildFailed => trouble("build failed, see log"),
         Notice::NotOwnCheckout => trouble("not in agent-filetree"),
-        Notice::UnsavedEdits => trouble("unsaved: quit again?"),
     }
 }
 
@@ -291,8 +290,8 @@ mod tests {
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        LOOK, app_with_an_edit, app_with_config, click_at, mouse_at, move_to, press, render_pane,
-        render_sized, row_text, type_in_nvim, typed, van_helsing_shades,
+        app_with_an_edit, app_with_config, click_at, mouse_at, move_to, press, render_sized,
+        row_text, typed, van_helsing_shades,
     };
 
     fn footer(app: &mut App, width: u16) -> String {
@@ -381,19 +380,6 @@ mod tests {
 
             assert_eq!(row.trim_end_matches('^').trim(), hint, "{config:?}");
         }
-    }
-
-    #[test]
-    fn the_help_key_shows_only_where_it_opens_the_sheet() {
-        let mut app = app_with_an_edit("");
-        type_in_nvim(&mut app);
-        let has_help =
-            |app: &mut App| row_text(&render_pane(app, LOOK.0, LOOK.1), LOOK.1 - 1).contains('?');
-        assert!(!has_help(&mut app), "Neovim searches with it");
-
-        click_at(&mut app, (LOOK.0 - 20, 4), 0);
-
-        assert!(has_help(&mut app), "the tree has the keys");
     }
 
     #[test]
@@ -556,7 +542,6 @@ mod tests {
             (Notice::Rebuilding, news("building agent-filetree")),
             (Notice::RebuildFailed, trouble("build failed, see log")),
             (Notice::NotOwnCheckout, trouble("not in agent-filetree")),
-            (Notice::UnsavedEdits, trouble("unsaved: quit again?")),
         ] {
             let said = say(notice);
 

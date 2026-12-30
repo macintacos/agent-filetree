@@ -358,11 +358,10 @@ the variant in `flow_for_event`; a producer that fails ends the loop with an err
 input thread is the exception: it can't be joined, so it sends to the channel directly.
 The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
-`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster`, `rex::Link` and
-`nvim::Link`, described below, each own a `Worker` (`src/worker.rs`), one background
-thread and its job queue. Dropping one cancels its token, closes the queue and joins the
-thread: the first three stop their running job, and the others ignore the token and finish
-what is queued.
+`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
+described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
+queue. Dropping one cancels its token, closes the queue and joins the thread: the first
+three stop their running job, and the others ignore the token and finish what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, and between connections falls back to the state file while its `pid`
@@ -1196,29 +1195,6 @@ without room. Such a page's `Back::BeforeLook` makes going back from it close th
 which a new width of the pane asks for again, and `src/ui/expander.rs` draws that control
 on a page's header and its frame, and on a peek's last row while that names no keys.
 `run_tui` closes a look on the way out, before the focus goes back.
-
-Neovim in a look: `nvim::Link` (`src/nvim.rs`) runs the user's `nvim --embed`, which has
-no terminal of its own. It takes requests on its standard input and describes its screen
-on its standard output, as MessagePack-RPC, remote calls in a binary format. The `Link`'s
-`Worker` starts Neovim and writes to it. A second thread, which lives as long as that
-Neovim, reads from it. So the loop waits on neither. The screen comes a line at a time
-(Neovim's `ext_linegrid`). `src/nvim/grid.rs` keeps the cells, and `src/ui/nvim.rs` copies
-them into the look's frame. Colours are 24-bit when `COLORTERM` says that the terminal
-draws them, and the terminal's own 256 otherwise.
-
-`src/nvim/setup.lua` runs in Neovim before the user's config. It marks what differs from
-`HEAD`, maps the companion's keys over the user's, keeps swap files on, and tells the
-companion which file shows, how many buffers hold unsaved edits, and which of its actions
-a key asked for. These come back as `nvim::News`, through `AppEvent::Nvim`.
-
-`src/app/nvim.rs` holds the state: whether Neovim runs, the requests to hand over before
-the next draw, and where it was drawn. `App::lay_out_nvim` decides, as the frame is laid
-out, between Neovim and the page. Neovim starts with the first look. It lives until the
-companion ends, so unsaved edits outlast a look, or until the user quits it, and then the
-next look starts another. The preview still loads the same file, for the frame's title,
-for where the first change is, and for the page that shows until Neovim has drawn.
-Dropping the `Link` sends SIGTERM, on which Neovim writes its swap files, and kills it
-after `END_LIMIT`, 3 s.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

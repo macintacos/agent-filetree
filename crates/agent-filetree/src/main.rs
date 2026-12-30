@@ -10,7 +10,6 @@ mod test_fs;
 mod ui;
 
 use std::env;
-use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -27,7 +26,6 @@ use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
-use agent_filetree::nvim::{self, Colours};
 use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
 use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT, Previewer};
@@ -42,10 +40,8 @@ use agent_filetree::{claude, commits, follow, opencode, setup, terminal_colours}
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use clap::Parser;
-use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
-    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-    EnableFocusChange, EnableMouseCapture,
+    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
 };
 use crossterm::execute;
 use crossterm::style::{Colored, Print};
@@ -423,7 +419,6 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
             cli.pane.clone(),
             events_tx.clone(),
         ),
-        nvim: spawn_nvim_link(&mut producers, app.editor(), events_tx.clone()),
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -483,8 +478,8 @@ fn hand_back_rex(app: &mut App, workers: &event_loop::Workers) {
     }
 }
 
-/// Drops `workers`, which finishes their queued calls of `rex` and ends Neovim, and waits for that
-/// until `deadline`: a stuck Rex server would take its limit for each call.
+/// Drops `workers`, which finishes their queued calls of `rex`, and waits for that until
+/// `deadline`: a stuck Rex server would take its limit for each call.
 fn stop_workers(workers: event_loop::Workers, deadline: Instant) {
     let (stopped, workers_done) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
@@ -494,29 +489,18 @@ fn stop_workers(workers: event_loop::Workers, deadline: Instant) {
 
     let left = deadline.saturating_duration_since(Instant::now());
     if workers_done.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
-        tracing::warn!("exiting with workers unfinished");
+        tracing::warn!("exiting with calls of rex unfinished");
     }
 }
 
-/// The colours the terminal says it draws, for Neovim to use.
-fn colours() -> Colours {
-    let is_true = env::var_os("COLORTERM").is_some_and(|it| it == "truecolor" || it == "24bit");
-    if is_true {
-        Colours::True
-    } else {
-        Colours::Indexed
-    }
-}
-
-/// Asks the terminal to report the mouse and changes of focus, and to tell pasted text from typed.
+/// Asks the terminal to report the mouse and changes of focus.
 fn enable_reports(terminal: &mut DefaultTerminal) {
     if let Err(error) = execute!(
         terminal.backend_mut(),
         EnableMouseCapture,
-        EnableFocusChange,
-        EnableBracketedPaste
+        EnableFocusChange
     ) {
-        tracing::warn!(%error, "mouse, focus and paste reporting not enabled");
+        tracing::warn!(%error, "mouse capture and focus reporting not enabled");
     }
 }
 
@@ -527,8 +511,6 @@ fn restore_terminal(mut terminal: DefaultTerminal, corners: Option<Corners>) {
     if let Err(error) = execute!(
         terminal.backend_mut(),
         Print(pictures.unwrap_or_default()),
-        SetCursorStyle::DefaultUserShape,
-        DisableBracketedPaste,
         DisableFocusChange,
         DisableMouseCapture,
         SetTitle("")
@@ -564,19 +546,6 @@ fn spawn_rex_link(
     };
     let (link, news) = rex::Link::spawn("rex".into(), blocks, STATUS_POLL);
     producers.spawn_blocking(event_loop::forward(news, events, AppEvent::Rex));
-
-    link
-}
-
-/// Starts the thread that runs `editor` when a look first asks for Neovim, and forwards what it tells
-/// into the loop's events.
-fn spawn_nvim_link(
-    producers: &mut JoinSet<()>,
-    editor: &OsStr,
-    events: mpsc::Sender<AppEvent>,
-) -> nvim::Link {
-    let (link, news) = nvim::Link::spawn(editor.to_owned(), colours());
-    producers.spawn_blocking(event_loop::forward(news, events, AppEvent::Nvim));
 
     link
 }
@@ -884,9 +853,6 @@ mod tests {
         ("[c", "prev_change"),
         ("d", "toggle_diff"),
         ("Space", "look"),
-        ("]f", "next_changed"),
-        ("Ctrl-w w", "switch_region"),
-        ("Ctrl-w z", "look"),
         ("Space", "inspect"),
         ("Ctrl-w j", "enter_feed"),
         ("@", "insert_path"),
@@ -915,8 +881,6 @@ mod tests {
             "Enter" => "<CR>",
             "Esc" => "<Esc>",
             "Ctrl-w j" => "<C-w>j",
-            "Ctrl-w w" => "<C-w>w",
-            "Ctrl-w z" => "<C-w>z",
             key => key,
         }
     }

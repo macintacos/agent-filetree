@@ -1,6 +1,6 @@
 //! The keys worth showing on screen now: above the footer, in an open peek and under a look.
 
-use agent_filetree::keymap::Action;
+use agent_filetree::keymap::{Action, KeySequence};
 use agent_filetree::preview::PreviewKind;
 use agent_filetree::tree::{Kind, RowKind};
 
@@ -36,6 +36,11 @@ const FIND: Hint = hint(&SEARCH, "find", "find");
 const TO_TREE: Hint = hint(&SWITCH_REGION, "to the tree", "tree");
 
 impl App {
+    /// The key to show for `action`: its first.
+    pub fn key_for(&self, action: &Action) -> Option<&KeySequence> {
+        self.keymap().keys(action).first()
+    }
+
     /// What the keys do for whatever has them, the most useful first; nothing while a palette, a
     /// menu or a search being typed has them.
     pub fn key_hints(&self) -> Vec<Hint> {
@@ -84,8 +89,10 @@ impl App {
             .then_some(hint(&GO_TO_AGENT, "answer", "answer"));
         let back = Some(hint(&LOOK, "back", "back"));
         if self.active_region() == Region::Tree {
-            let diff = self.diff_hint().filter(|_| self.is_nvim_shown());
-            return [back, answer, diff].into_iter().flatten().collect();
+            return [back, answer, self.diff_hint()]
+                .into_iter()
+                .flatten()
+                .collect();
         }
 
         [
@@ -100,13 +107,8 @@ impl App {
         .collect()
     }
 
-    /// Whether a palette, a menu or a search being typed has the keys.
-    pub(super) fn is_typing_elsewhere(&self) -> bool {
-        self.is_palette_open() || self.search.prompt().is_open()
-    }
-
-    /// As [`Self::is_typing_elsewhere`], but once that is on screen, so that the hints don't blink
-    /// for a picker that may have nothing to list.
+    /// Whether a palette, a menu or a search being typed has the keys and is on screen, so that the
+    /// hints don't blink for a picker that may have nothing to list.
     fn is_typing_shown_elsewhere(&self) -> bool {
         self.is_palette_shown() || self.search.prompt().is_open()
     }
@@ -115,6 +117,8 @@ impl App {
         [
             Some(hint(&CLOSE_NODE, "back", "back")),
             self.has_room_for_look().then_some(FULLSCREEN),
+            // Before the next file, which the page's last row names too.
+            self.next_change_hint(),
             self.next_file_hint(),
             self.diff_hint(),
             Some(hint(&EDIT, "edit", "edit")),
@@ -124,8 +128,7 @@ impl App {
         .collect()
     }
 
-    /// The keys for a page or Neovim that shares the pane with the tree, where no line under it
-    /// names them.
+    /// The keys for a page that shares the pane with the tree, where no line under it names them.
     fn beside_hints(&self) -> Vec<Hint> {
         [
             Some(TO_TREE),
@@ -200,24 +203,15 @@ impl App {
             .then_some(NEXT_FILE)
     }
 
-    /// `]c`, in Neovim, which has no page's rows to say that there is another.
+    /// `]c`, while the page has a change below its cursor; past the last it does what `w` does.
     fn next_change_hint(&self) -> Option<Hint> {
-        let has_changes = self.is_nvim_shown() && self.is_cursor_changed();
-
-        has_changes.then_some(hint(&NEXT_CHANGE, "next change", "change"))
+        self.has_change_below()
+            .then_some(hint(&NEXT_CHANGE, "next change", "change"))
     }
 
     /// `d`, naming the view it goes to, for a file with changes; `None` until one is on screen.
     fn diff_hint(&self) -> Option<Hint> {
         self.shown_content()?;
-        if self.is_nvim_away() {
-            return Some(hint(&TOGGLE_DIFF, "nvim", "nvim"));
-        }
-        if self.is_nvim_shown() {
-            return self
-                .is_cursor_changed()
-                .then_some(hint(&TOGGLE_DIFF, "diff", "diff"));
-        }
         match self.shown_kind() {
             PreviewKind::Diff => Some(hint(&TOGGLE_DIFF, "whole file", "file")),
             PreviewKind::File if self.is_cursor_changed() => {
@@ -328,6 +322,42 @@ mod tests {
 
             assert_eq!(words(&app.key_hints()), expected, "{keys}");
         }
+    }
+
+    #[test]
+    fn a_page_names_the_next_change_until_its_cursor_is_on_the_last() {
+        let mut app = after("ggw");
+        resize(&mut app, Rect::new(0, 0, 120, 40));
+        feed(&mut app, "<CR>", &test_fs::fixture_fs());
+        app.lay_out_page(78, 38);
+        answer(&mut app, diff_of(&["one", "two"]));
+        app.lay_out_page(78, 38);
+        assert_eq!(
+            words(&app.look_hints()),
+            ["back", "next file", "next change", "whole file"]
+        );
+
+        feed(&mut app, "]c", &test_fs::fixture_fs());
+
+        assert_eq!(
+            words(&app.look_hints()),
+            ["back", "next file", "whole file"]
+        );
+    }
+
+    #[test]
+    fn a_page_over_a_narrow_pane_names_the_next_change_too() {
+        let mut app = after("ggw");
+        resize(&mut app, Rect::new(0, 0, 34, 40));
+        feed(&mut app, "<CR>", &test_fs::fixture_fs());
+        app.lay_out_page(30, 30);
+        answer(&mut app, diff_of(&["one", "two"]));
+        app.lay_out_page(30, 30);
+
+        assert_eq!(
+            words(&app.key_hints()),
+            ["back", "next change", "next file", "whole file", "edit"]
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ With it you can:
 - **Watch.** Folders open to the files the agent works on, a light crosses each name until
   the call ends, and an icon shows the tool. The corner shows the running command.
 - **Review.** Step through every change with one key, in the tree, on a page of its own or
-  in your own Neovim beside the tree. Cut the tree down to the files the agent touched.
+  across the whole window. Cut the tree down to the files the agent touched.
 - **Ask.** Add files to your prompt, give them to the agent as context, and open the lines
   it names in its replies.
 

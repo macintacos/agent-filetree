@@ -45,8 +45,7 @@ This setup works well:
   34 columns are enough, which is about 100 columns shared between the two. To give it a
   different share, set the plugin's [`ratio`](config.md#plugin-options).
 - **A Nerd Font**, so the icons draw. If you see boxes instead, set `glyphs` as below.
-- **Your own editor**, for when you open a file from the tree. The default is `nvim`,
-  which also [shows files beside the tree](#in-your-own-neovim).
+- **Your own editor**, for when you open a file from the tree. The default is `nvim`.
 - **Three optional tools**, which the tree uses when it finds them:
   - [ripgrep](https://github.com/BurntSushi/ripgrep) searches file contents.
   - [zoxide](https://github.com/ajeetdsouza/zoxide) ranks the folders you can jump to.
@@ -159,30 +158,11 @@ Press it again to close it.
 4. Press <kbd>l</kbd> again for the file's page, which fills the tree's pane. <kbd>d</kbd>
    switches between the diff and the whole file, on the same line.
 5. Press <kbd>Space</kbd> for `fullscreen`: the file takes the whole Rex window, with the
-   tree still beside it. The row under the file names the key that puts everything back:
-   <kbd>Ctrl-w z</kbd> in Neovim, and <kbd>Space</kbd> anywhere else.
+   tree still beside it. Press <kbd>Space</kbd> again to put everything back.
 
-<kbd>h</kbd> goes back a step from a peek or a page. A peek's last row names these keys,
-and so does the row above the bottom one while a page is open.
-
-### In your own Neovim
-
-If your editor is Neovim, fullscreen shows the file in it, with your own setup. It opens
-at the first change, or at the line you were on when you come from the file's page. The
-tree beside it still follows the agent.
-
-1. Press <kbd>Space</kbd> on a file in the tree. Move the cursor in the tree, and Neovim
-   goes to each file you pass.
-2. Press <kbd>Enter</kbd> to go into Neovim. From here, keys do what they do in Neovim.
-   The row under the file names the most useful of
-   [the few that don't](behaviour.md#neovim-in-the-look).
-3. Press <kbd>]c</kbd> for the next change and <kbd>]f</kbd> for the next file the agent
-   changed. The tree's cursor moves along.
-4. Press <kbd>Ctrl-w w</kbd> to go back to the tree, or <kbd>Ctrl-w z</kbd> to put
-   everything back. Edits you haven't saved are still there the next time.
-
-[Neovim in fullscreen](behaviour.md#neovim-in-the-look) has the rest, such as what happens
-when you quit with unsaved edits.
+<kbd>h</kbd> goes back a step from a peek or a page, and from fullscreen when you opened
+it from the page. The screen names these keys as you go: on a peek's last row, above the
+bottom row while a page is open, and under the file in fullscreen.
 
 ## Find out what went wrong
 
@@ -241,7 +221,6 @@ It works the other way round too:
 
 - <kbd>e</kbd> opens the file in your editor, in a pane that floats over the window. From
   a peek or a page it opens at the line you were looking at. Quit the editor to come back.
-- In Neovim, you can also edit it [beside the tree](#in-your-own-neovim).
 - <kbd>t</kbd> opens a shell below the tree, in the file's folder.
 - <kbd>y</kbd> copies the file's path.
 

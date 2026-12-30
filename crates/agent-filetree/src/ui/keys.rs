@@ -73,8 +73,8 @@ fn fit(app: &App, hints: &[Hint], room: u16) -> Vec<(Hint, Line<'static>)> {
     Vec::new()
 }
 
-/// The key of the hint's action that works now, then `words`; `None` with none to show for it. On a
-/// touchscreen, the words alone.
+/// The key of the hint's action, then `words`; `None` with none to show for it. On a touchscreen, the
+/// words alone.
 pub(super) fn line(app: &App, hint: &Hint, words: &'static str) -> Option<Line<'static>> {
     if app.is_on_touchscreen() {
         return Some(Line::raw(words));
@@ -86,7 +86,7 @@ pub(super) fn line(app: &App, hint: &Hint, words: &'static str) -> Option<Line<'
     ]))
 }
 
-/// The key of `action` that works now; `None` with none to show for it.
+/// The key of `action`; `None` with none to show for it.
 pub(super) fn key(app: &App, action: &Action) -> Option<Span<'static>> {
     let key = app.key_for(action)?;
 

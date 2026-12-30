@@ -670,6 +670,13 @@ impl Page {
         self.view.move_near(row, LEAD, self.rows.rows.len());
         true
     }
+
+    /// Whether a change starts below the cursor.
+    pub(super) fn has_change_below(&self) -> bool {
+        let cursor = self.view.cursor();
+
+        self.rows.changes.iter().any(|&row| row > cursor)
+    }
 }
 
 #[cfg(test)]

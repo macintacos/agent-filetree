@@ -22,8 +22,8 @@ use super::feed::time_ago;
 use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
 use super::{
-    MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, nvim, printable,
-    root_name, saturate,
+    MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, printable, root_name,
+    saturate,
 };
 use crate::app::{App, Body, DiffBody, FileToVisit, Gutter, NEXT_CHANGED, PageRow, Part, Target};
 
@@ -48,17 +48,14 @@ pub(super) enum Spot {
 
 /// Draws the page that shows in `area`, the open feed line's or else the file's, laying it out for
 /// its body with `App::lay_out_inspect` or `App::lay_out_page`, and places a target on the row that
-/// goes back and on each row of the body. In a frame, Neovim's screen takes the body's place while
-/// it shows.
+/// goes back and on each row of the body.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now: SystemTime) {
     app.time_page(now);
-    let inside = Block::bordered().inner(area);
     let (rows, body) = match spot {
         Spot::Cover => (area, draw_header(frame, app, area, now)),
         Spot::Frame => {
-            // Before the page's own layout, which takes the line it lands on.
-            app.lay_out_nvim(inside);
-            (inside.inner(MARGIN), inside.inner(MARGIN))
+            let inside = Block::bordered().inner(area).inner(MARGIN);
+            (inside, inside)
         }
     };
 
@@ -80,10 +77,6 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
             app.place_target(control, Target::Expander);
             expander::light(frame.buffer_mut(), app, control, Glyph::Centred);
         }
-    }
-    if app.is_nvim_shown() {
-        nvim::draw(frame, app, inside);
-        return;
     }
     draw_rows(frame, app, body, &fields, now);
     ground::draw_ends(frame, app, rows);
@@ -291,7 +284,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         let title = inspect::title(line, &line_context(app, now), room);
         (title, None)
     } else {
-        let mark = if app.shown_kind() == PreviewKind::Diff && !app.is_nvim_shown() {
+        let mark = if app.shown_kind() == PreviewKind::Diff {
             " diff "
         } else {
             ""
@@ -319,12 +312,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     if let Some(control) = control {
         block = block.title(control.right_aligned());
     }
-    // Neovim says its own on its status line.
-    let status: Vec<String> = if app.is_nvim_shown() {
-        Vec::new()
-    } else {
-        shortfalls(app).into_iter().chain(line(app)).collect()
-    };
+    let status: Vec<String> = shortfalls(app).into_iter().chain(line(app)).collect();
     if !status.is_empty() {
         let status = status.join(&format!(" {} ", glyphs.separator));
         let status = Line::styled(format!(" {status} "), ink(Ink::Quiet));

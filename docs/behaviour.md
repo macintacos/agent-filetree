@@ -621,8 +621,8 @@ of 16 rows or fewer shows only the header.
   pager draws by its rows.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
   changed file. In a diff the pager draws they go from file to file.
-- `w` and `b`, or `]f` and `[f`, go to the next and previous changed file. The page's last
-  row names the next one, and a click on it goes there.
+- `w` and `b` go to the next and previous changed file. The page's last row names the next
+  one, and a click on it goes there.
 - The page on screen stays until the next one is ready. When that takes over 200 ms, the
   next one's header shows over `loading…`.
 - `l`, `<Space>` or a click on the `⤢` shows the file across the window.
@@ -731,12 +731,16 @@ The companion names the most useful keys where they work, each with what it does
   beside the tree, `fullscreen` is there from both, while the window has the room.
 - **On a peek's last row**, for its file. When the peek is too short for them, the row
   above the footer names `page` and `fullscreen`.
-- **Under a look**, at the right: the keys for the tree or for the file, whichever has
-  them.
+- **Under a look**, at the right. With the keys on the file: `next file`, `next change`,
+  `whole file` or `diff`, and `back`. With them in the tree: only `whole file` or `diff`,
+  and `back`. While the agent waits for you, `answer` joins them.
 
-A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys), and a key
-that would do nothing isn't named, such as `w` when the agent changed no other file. While
-a list, a menu or the `/` prompt has the keys, the row above the footer is blank.
+A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys).
+
+A key that would do nothing isn't named, such as `w` when the agent changed no other file.
+A page names `]c next change` only while a change starts below its cursor. After that, and
+in a diff your pager draws, `]c` goes to the next file, as `w` does. While a list, a menu
+or the `/` prompt has the keys, the row above the footer is blank.
 
 A narrow pane shortens the words, as in `space full`, then leaves out the least useful
 keys. Under a look, the key that goes back always stays. A pane under 16 rows has no row
@@ -749,32 +753,33 @@ header. The keys under a look stay, because they say how to leave it.
 
 ## The look
 
-In a narrow pane a line of code doesn't fit, so the look lends the file the whole Rex
-window. The tree keeps its width, its side and its scroll, and the file fills the rest.
-The tree goes on following the agent there. When your editor is Neovim, the file opens
-[in Neovim](#neovim-in-the-look); otherwise its page shows.
+The look, which the screen calls `fullscreen`, gives a file the whole Rex window, because
+a line of code doesn't fit in a narrow pane. The tree keeps its width, its side and its
+scroll, and the file fills the rest. The tree goes on following the agent there.
 
 There are two ways in:
 
-- `l` on the file's page, or a click on the `⤢` of its page or its peek. The file has the
+- `l` on the file's page, or a click on the `⤢` of its page or its peek. The page has the
   keys, on the line you were on, and `h` goes back to what you came from.
 - `<Space>`, or a click on the word `fullscreen`, from anywhere. In the tree the keys stay
   there, so moving the cursor changes the file you see. `l`, `<CR>` or `<Tab>` moves them
-  to the file, and `h` moves them back to the tree. On a page, `<Space>` does what `l`
-  does. Neovim has [other keys](#neovim-in-the-look) for going back.
+  to the page, and `h` moves them back to the tree. On a page, `<Space>` does what `l`
+  does.
+
+Either way, `<Tab>` moves the keys between the page and the tree.
 
 Going back always puts the panes back as they were. A pane you had zoomed yourself stays
 zoomed. These end the look:
 
-- `<Space>`, `<Esc>` or `q`, except in Neovim, where `<C-w>z` does.
-- A click on the `⤡` in the frame's title.
+- `<Space>`, `<Esc>`, `q` or a click on the `⤡` in the frame's title.
+- `h` on the page, when you came in from the file's page or by a click on a peek's `⤢`.
+- `ga`, which goes to the agent's pane.
 - `P`, which then keeps a peek open or stops.
 - Something deleting the file you are looking at.
 - Anything that makes the pane narrow again, such as zooming out in Rex.
 
 The line under the file says what the agent in the covered pane is doing, or what it needs
-from you, and names [the most useful keys](#the-keys-on-screen). `ga` goes to the agent's
-pane, which ends the look.
+from you, and names [the most useful keys](#the-keys-on-screen).
 
 There is no `⤢`, `l` does nothing on a page, and `<Space>` opens the file's page in the
 pane instead, when:
@@ -785,61 +790,6 @@ pane instead, when:
 
 In a pane you zoomed yourself there is no `⤢` either, and `<Space>` shows the file beside
 the tree.
-
-### Neovim in the look
-
-While [`editor.command`](config.md#config-keys) is `nvim`, its default, a look shows the
-file in your own Neovim, with your config, plugins and colours. It runs inside the
-companion, so the tree stays beside it. A changed file opens at its first change, and any
-other at its first line. From the file's page, it opens at the line you were on. Lines
-added since the last commit lie on your colour scheme's background for added lines,
-`DiffAdd`, and the deleted ones show between them on its `DiffDelete`.
-
-`l`, `<CR>`, `<Tab>` or a click takes the keys into Neovim. There every key is Neovim's
-own, apart from these. They win over your own mappings in normal mode:
-
-| Keys | Do |
-| --- | --- |
-| `]c`, `[c` | go to the next or previous change, then on to the next or previous changed file |
-| `]f`, `[f` | go to the next or previous file the agent changed |
-| `<C-w>w` | goes to Neovim's next window, then from the last one to the tree |
-| `<C-w>l` | goes to the window on the right, then to the tree; `<C-w>h` when the tree is on the left |
-| `<C-w>t` | switches the tree between all files and [the touched ones](#only-the-touched-files) |
-| `<C-w>z` | ends the look |
-| `<C-w>a` | goes to the agent's pane, which ends the look |
-
-If you [remap](config.md#remapping-keys) one of these actions, Neovim takes only its keys
-that start with `Ctrl`, `]` or `[`, because any other key types or edits there.
-
-While the keys are in Neovim, each key the companion shows is one that works there: the
-switch under the header shows `^wt`, not `T`. What has no key there shows without one, as
-the agent's file does in [the corner](#the-corner), and the `?` in the footer goes.
-
-- When you open another file in Neovim, the tree's cursor goes to it, if the tree can show
-  it. Moving the cursor in the tree opens that file in Neovim.
-- `d`, from the tree, shows the page of the diff in Neovim's place, and `d` again brings
-  Neovim back.
-- `:q` in the last window ends Neovim and the look. The next look starts it again.
-- When the agent changes the file, Neovim reads it again. When you have unsaved edits in
-  it, Neovim asks which text to keep.
-
-**Unsaved edits stay.** Ending the look leaves Neovim running with your edits, and the
-next look shows them. Quitting the companion while there are some says
-`unsaved: quit again?` first. That holds only until your next key or click, so a `q` after
-another key asks again. [A rebuild](#rebuilding-the-companion) restarts without asking.
-
-Neovim also keeps your edits in its swap files, the copies it can recover from, even if
-your config turns those off. So after a second `q`, a rebuild, a crash or a closed pane,
-it offers to recover them when you next open the file. Text you haven't given a file name
-counts as unsaved too, but no file you open brings that text back.
-
-The page shows in place of Neovim for a folder, a picture, a file that isn't text and a
-deleted file. It also shows when Neovim isn't on the companion's `PATH` or ends before it
-shows a file, and [the log](reference.md#files) then says why. It needs Neovim 0.12 or
-later.
-
-Your config can tell that it runs here, for example to leave out a file tree of its own:
-`vim.g.agent_filetree` is `true` before the config loads.
 
 ## Opening a file elsewhere
 
@@ -856,8 +806,7 @@ Your config can tell that it runs here, for example to leave out a file tree of 
 - `ga` goes to the pane the companion was opened from. With none, or outside Rex, the
   footer says so.
 - `q` leaves the companion and goes to that pane too. On a page, in the feed and during
-  [the look](#the-look) it only goes back. With [unsaved edits](#neovim-in-the-look) in
-  Neovim, the first `q` only warns you.
+  [the look](#the-look) it only goes back.
 
 ## Name search
 

@@ -6,6 +6,21 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2026-12-29: Fullscreen is the companion's page again
+
+- **Asked:** embedding Neovim in fullscreen "was not a great move", so "switch us back to
+  the old previewer", and "feel free to adjust the keybindings, since we have more freedom
+  without clashing with a user's neovim configuration".
+- **Won:** a look shows the file's page in its frame, for every file and every editor, as
+  it did before Neovim. A changed file opens on its diff, drawn by the user's git pager
+  when they have one. `e` still opens the user's own editor.
+- **Keys:** every key works the same in a look as on any other page, so `<Space>`, `q` and
+  `<Esc>` end it, and `<Tab>` goes to the tree and back. The second keys that only Neovim
+  needed are gone: `]f`, `[f`, `<C-w>z`, `<C-w>a` and `<C-w>t`.
+- **Hints:** the line under a look names the page's keys, with `]c next change` while the
+  page has one below its cursor. With the keys in the tree, it names only `d` and `back`.
+- **Replaces:** the pick below, which no release had.
+
 ## 2026-12-29: Fullscreen is the user's own Neovim
 
 - **Asked:** "maybe for the large preview, instead of having a custom editor, we could
@@ -29,6 +44,7 @@ won, and why. Add new entries at the top, dated.
   floats over the window and so hides the tree.
 - **Costs:** a Neovim process for each companion that has opened a look, and a short wait
   the first time, while the page shows.
+- **Superseded:** by "Fullscreen is the companion's page again", above.
 
 ## 2026-12-29: The keys that help are on screen
 

@@ -29,8 +29,8 @@ open = ["l"]
 open_page = ["<CR>"]
 navigate_up = ["-"]
 go_to_agent_file = ["f"]
-next_changed = ["w", "]f"]
-prev_changed = ["b", "[f"]
+next_changed = ["w"]
+prev_changed = ["b"]
 next_change = ["]c"]
 prev_change = ["[c"]
 menu = ["m"]
@@ -43,10 +43,10 @@ shell = ["t"]
 default_app = ["gx"]
 quick_look = ["gq"]
 toggle_details = ["I"]
-toggle_touched = ["T", "<C-w>t"]
+toggle_touched = ["T"]
 toggle_dotfiles = ["H"]
 toggle_gitignored = ["zg"]
-go_to_agent = ["ga", "<C-w>a"]
+go_to_agent = ["ga"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -56,7 +56,7 @@ toggle_auto_collapse = ["zA"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
-look = ["<Space>", "<C-w>z"]
+look = ["<Space>"]
 toggle_preview = ["P"]
 toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
@@ -158,10 +158,6 @@ command = "nvim"
 | `preview.position` | `"auto"` | where [a page](behaviour.md#the-page) goes in a pane of 100 columns or more: `auto` and `beside` (beside the tree), `below` (under it); a narrower pane gives the page all its room, so the key does nothing there | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](behaviour.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
-
-When `editor.command` names `nvim`, a file shown `fullscreen` opens
-[in Neovim](behaviour.md#neovim-in-the-look) too. The companion starts that one itself,
-from its own `PATH`. With any other editor, `fullscreen` shows the file's page.
 
 `theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
 boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8, or where
