@@ -37,7 +37,7 @@ impl App {
         let kept: Vec<PathBuf> = changes
             .paths
             .iter()
-            .filter(|path| path.starts_with(self.root()) && !self.leaves_out(path))
+            .filter(|path| path.starts_with(self.root()))
             .cloned()
             .collect();
         if kept.is_empty() {
@@ -49,27 +49,76 @@ impl App {
     }
 
     /// Adds the files that changed since the last frame to the command that runs at `now` or has
-    /// just ended. A file that another call has just touched stays that call's.
+    /// just ended. A file that another call has just touched stays that call's, and of what git
+    /// ignores only [the row that is in the way](App::fronts) lights.
     pub(super) fn light_on_disk(&mut self, now: SystemTime, fs: &impl Fs) {
         self.on_disk.last_frame = Some(now);
         let changed = mem::take(&mut self.on_disk.changed);
         let Some(command) = self.command_at(now) else {
             return;
         };
+        let mut ignored = Vec::new();
+        let mut news = BTreeSet::new();
+        for path in changed {
+            if self.is_a_calls(&path, now) {
+                continue;
+            }
+            if self.leaves_out(&path) {
+                ignored.push(path);
+            } else {
+                news.insert(path);
+            }
+        }
 
         let call_id = command.call_id.clone();
         let room = FOUND_LIMIT.saturating_sub(command.paths.len());
-        let news = changed
-            .into_iter()
-            .filter(|path| !self.is_a_calls(path, now))
-            .collect();
         let files = files_among(&news, room, fs);
-        if files.is_empty() {
-            return;
+        let fronts = self.fronts(&call_id, &ignored);
+
+        let at = epoch_millis(now);
+        self.store.files_changed(&call_id, &files, at);
+        self.store.changed_below(&call_id, &fronts, at);
+    }
+
+    /// What the call `call_id` lights for its changes to `paths`, all of them gitignored: the row in
+    /// the way of each. Once the call would light more than [`FOUND_LIMIT`] such rows, it lights the
+    /// topmost ignored folder above each instead, or nothing when even those are too many.
+    fn fronts(&self, call_id: &str, paths: &[PathBuf]) -> BTreeSet<PathBuf> {
+        if paths.is_empty() {
+            return BTreeSet::new();
         }
 
-        self.store
-            .files_changed(&call_id, &files, epoch_millis(now));
+        let touches = self.shown_family().into_iter().flat_map(|f| &f.touches);
+        let held: BTreeSet<&PathBuf> = touches
+            .filter(|(_, row)| row.iter().any(|touch| touch.call_id == call_id))
+            .map(|(path, _)| path)
+            .filter(|path| self.tree.is_ignored(path))
+            .collect();
+        let fronts: BTreeSet<PathBuf> = paths
+            .iter()
+            .filter_map(|path| self.tree.ignored_front(path))
+            .filter(|front| !held.contains(front))
+            .collect();
+        if held.len() + fronts.len() <= FOUND_LIMIT {
+            return fronts;
+        }
+
+        let folders: BTreeSet<PathBuf> = paths
+            .iter()
+            .filter_map(|path| {
+                let above = path.ancestors().skip(1);
+                above
+                    .take_while(|folder| self.tree.is_ignored(folder))
+                    .last()
+            })
+            .map(Path::to_path_buf)
+            .collect();
+
+        if folders.len() > FOUND_LIMIT {
+            BTreeSet::new()
+        } else {
+            folders
+        }
     }
 
     /// The shown family's newest shell command, while it runs or a change of its own may still come.
@@ -127,6 +176,8 @@ fn files_among(paths: &BTreeSet<PathBuf>, room: usize, fs: &impl Fs) -> Vec<Path
 mod tests {
     use std::cell::Cell;
     use std::io;
+    use std::ops::Range;
+    use std::slice;
 
     use agent_filetree::follow::Followed;
     use agent_filetree::tree::{DirEntry, GitStatus};
@@ -245,7 +296,7 @@ mod tests {
                 "docs/config.md",
                 soon,
                 true,
-                (0, Flow::Continue),
+                (0, Flow::Redraw),
             ),
             (
                 "outside the root",
@@ -278,6 +329,101 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn a_build_lights_the_closed_folder_git_ignores_and_opens_none() {
+        let fs = test_fs::fixture_fs();
+        for (is_open, front) in [(false, "docs"), (true, "docs/config.md")] {
+            let mut app = app();
+            app.set_viewport(24);
+            let ignored = [(PathBuf::from("docs"), GitStatus::Ignored)];
+            app.tree.set_git_statuses(ignored.into());
+            if is_open {
+                let docs = app.tree.find(&under_root("docs")).unwrap();
+                app.tree.expand(docs, &fs).unwrap();
+            }
+            let running = Followed::Activity(vec![command(Phase::Started)]);
+            for followed in [test_fs::shows("ses_a", ROOT), running] {
+                flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+            }
+
+            let changes = Changes {
+                paths: [under_root("docs/config.md")].into(),
+                ..Changes::default()
+            };
+            flow_for_event(&mut app, AppEvent::Changed(changes), &fs);
+            app.advance(test_fs::now(), &fs);
+
+            let family = app.store.shown().unwrap();
+            let touched: Vec<&PathBuf> = family.touches.keys().collect();
+            assert_eq!(touched, [&under_root(front)]);
+            assert!(
+                family.feed[0].paths.is_empty(),
+                "the feed names no such file"
+            );
+            let docs = app.tree.find(&under_root("docs")).unwrap();
+            assert_eq!(app.tree.node(docs).is_expanded(), is_open);
+            assert!(app.is_animating(test_fs::now()));
+        }
+    }
+
+    /// The paths a running command lights once each of `frames` saw its files change, with `docs`
+    /// open and each of `ignored` gitignored.
+    fn lit_among_ignored(ignored: &[PathBuf], frames: &[Vec<PathBuf>]) -> Vec<PathBuf> {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let statuses = ignored
+            .iter()
+            .map(|path| (path.clone(), GitStatus::Ignored));
+        app.tree.set_git_statuses(statuses.collect());
+        let docs = app.tree.find(&under_root("docs")).unwrap();
+        app.tree.expand(docs, &fs).unwrap();
+        let running = Followed::Activity(vec![command(Phase::Started)]);
+        for followed in [test_fs::shows("ses_a", ROOT), running] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+
+        for files in frames {
+            let changes = Changes {
+                paths: files
+                    .iter()
+                    .map(|file| Path::new(ROOT).join(file))
+                    .collect(),
+                ..Changes::default()
+            };
+            flow_for_event(&mut app, AppEvent::Changed(changes), &fs);
+            app.advance(test_fs::now(), &fs);
+        }
+
+        let touches = &app.store.shown().unwrap().touches;
+        touches.keys().cloned().collect()
+    }
+
+    #[test]
+    fn a_big_build_in_an_open_ignored_folder_lights_the_folder_and_not_each_file() {
+        let docs = [PathBuf::from("docs")];
+        let built = |range: Range<usize>| -> Vec<PathBuf> {
+            range.map(|n| format!("docs/{n}.o").into()).collect()
+        };
+
+        assert_eq!(lit_among_ignored(&docs, &[built(0..200)]).len(), 200);
+        assert_eq!(
+            lit_among_ignored(&docs, &[built(0..201)]),
+            [under_root("docs")]
+        );
+
+        // The limit is the command's, however many frames its changes take.
+        let lit = lit_among_ignored(&docs, &[built(0..150), built(150..300), built(300..450)]);
+        assert_eq!(lit.len(), 151);
+        assert!(lit.contains(&under_root("docs")));
+    }
+
+    #[test]
+    fn a_build_of_many_ignored_files_in_no_ignored_folder_lights_none() {
+        let built: Vec<PathBuf> = (0..201).map(|n| format!("{n}.o").into()).collect();
+
+        assert_eq!(lit_among_ignored(&built, slice::from_ref(&built)).len(), 0);
     }
 
     /// A disk that counts the folders it lists.

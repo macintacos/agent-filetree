@@ -33,7 +33,7 @@ pub(super) struct Tallies {
 struct Tally {
     from: LineCounts,
     noted: SystemTime,
-    /// How long from `noted` they wait for the row's name to be written.
+    /// How long from `noted` they wait for the row's name to come whole.
     waits: Duration,
     colour: Color,
     is_heavy: bool,
@@ -190,11 +190,13 @@ impl App {
             return;
         }
 
-        let begins = self.cascades.begins(&touch, &path);
+        let name_comes = self.cascades.name_comes(&touch, &path);
         let tally = Tally {
             from,
             noted: now,
-            waits: begins.duration_since(now).unwrap_or_default(),
+            waits: name_comes
+                .and_then(|comes| comes.duration_since(now).ok())
+                .unwrap_or_default(),
             colour: theme::call_color(touch.badge),
             is_heavy: weight >= HEAVY,
         };
@@ -372,16 +374,20 @@ mod tests {
     #[test]
     fn counts_run_in_the_calls_colour_and_rest_quiet() {
         let mut app = edited(app(), lines(0, 0), lines(180, 42));
-        let last = |app: &mut App, ms| row(app, "modified.rs", ms).pop().unwrap();
+        let last = |app: &mut App, ms| {
+            let cells = row(app, "modified.rs", ms);
+            let is_digit = |cell: &Cell| {
+                cell.symbol()
+                    .starts_with(|sign: char| sign.is_ascii_digit())
+            };
+            cells.into_iter().rfind(is_digit).unwrap()
+        };
 
         assert_eq!(last(&mut app, 340).fg, Color::Rgb(0xff, 0xff, 0x80));
         assert!(last(&mut app, 340).modifier.contains(Modifier::BOLD));
         let resting = last(&mut app, 5_000);
         assert!(!resting.modifier.contains(Modifier::BOLD));
-        assert_eq!(
-            resting.fg,
-            row(&mut app, "modified.rs", 5_016).pop().unwrap().fg
-        );
+        assert_eq!(resting.fg, last(&mut app, 5_016).fg);
         assert_ne!(resting.fg, Color::Rgb(0xff, 0xff, 0x80));
     }
 
@@ -396,7 +402,8 @@ mod tests {
     fn the_name_lights_up_harder_for_a_bigger_edit() {
         let ground = |to| {
             let mut app = edited(app(), lines(0, 0), to);
-            let cell = row(&mut app, "modified.rs", 450)[4].clone();
+            // The light has crossed the name by then, and presses it.
+            let cell = row(&mut app, "modified.rs", 1_500)[4].clone();
             let Color::Rgb(red, green, _) = cell.bg else {
                 panic!("{:?} is no light", cell.bg);
             };

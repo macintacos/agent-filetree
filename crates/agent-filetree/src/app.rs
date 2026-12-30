@@ -789,8 +789,8 @@ impl App {
         self.is_shown()
             && (self.is_row_moving(now)
                 || self.is_corner_moving(now)
-                || self.any_light(now, |light, _| {
-                    light.is_some_and(|light| light.is_stroking())
+                || self.any_light(now, |light, width| {
+                    light.is_some_and(|light| light.is_stroking(width))
                 }))
     }
 
@@ -1114,7 +1114,7 @@ pub enum Notice {
     FollowAgent(bool),
     /// Dotfiles were shown (`true`) or hidden.
     Dotfiles(bool),
-    /// Whether the tree now shows activity on gitignored files.
+    /// Whether activity on gitignored files now opens folders and lights at full strength.
     Gitignored(bool),
     /// A key asked for a path the tree hides by its name.
     HiddenName,

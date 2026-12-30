@@ -6,7 +6,7 @@ pub mod signs;
 pub use shimmer::Light;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree_core::{Badge, Kind};
 use ratatui::style::{Color, Modifier, Style};
@@ -1277,6 +1277,23 @@ fn step_down(rows: usize, step: Duration, spread: Duration) -> Duration {
     let gaps = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
 
     step.min(spread / gaps.max(1))
+}
+
+/// How long after a light starts on a row the next call's starts there: about the time the first
+/// takes to be clear of a letter, so that each call's light reads as one of its own.
+const NEXT_LIGHT: Duration = Duration::from_millis(450);
+
+/// The longest a call's light waits for those before it on its row, so that none falls behind what
+/// the agent does. Calls that come quicker still have their lights run together.
+pub const LIGHT_WAITS: Duration = Duration::from_millis(900);
+
+/// When the light of a call that can show from `now` starts on a row whose last light started at
+/// `last`.
+#[must_use]
+pub fn light_starts(last: Option<SystemTime>, now: SystemTime) -> SystemTime {
+    last.map_or(now, |last| {
+        (last + NEXT_LIGHT).clamp(now, now + LIGHT_WAITS)
+    })
 }
 
 /// How long after the row above it a row starts to be written or struck, at most.

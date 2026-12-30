@@ -11,9 +11,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
-use agent_filetree::theme::shimmer::{COOLING_FRAME, Motion};
+use agent_filetree::theme::shimmer::{AFTERGLOW, COOLING_FRAME, Motion};
 use agent_filetree::tree::{Fs, NodeId, Row};
-use agent_filetree_core::{Family, Touch};
+use agent_filetree_core::{Family, LIT_FOR, Touch};
 use serde::Deserialize;
 
 use super::corner::next_count;
@@ -100,7 +100,7 @@ pub fn shimmer_of(touch: &Touch, now: SystemTime) -> theme::shimmer::Shimmer {
 }
 
 /// The most cells an icon and `name` can take: no name takes more cells than bytes.
-fn widest_name(name: &OsStr) -> u16 {
+pub(super) fn widest_name(name: &OsStr) -> u16 {
     u16::try_from(name.len())
         .unwrap_or(u16::MAX)
         .saturating_add(theme::ICON_WIDTH)
@@ -109,10 +109,18 @@ fn widest_name(name: &OsStr) -> u16 {
 /// How long after its call ends a touch can still open the folders above its file.
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
 
-/// The longest any light can outlast its call: it may first wait for its row to come, or for a
-/// commit's light to reach it.
+/// The store must hold an ended touch for as long as its light can glow.
+const _: () = assert!(
+    LIT_FOR.as_millis()
+        >= FOLLOW_FOR.as_millis() + theme::LIGHT_WAITS.as_millis() + AFTERGLOW.as_millis()
+);
+
+/// The longest any light can outlast its call: it may first wait for its row to come, for a
+/// commit's light to reach it, or for the lights before it there.
 fn longest_light() -> Duration {
-    FOLLOW_FOR + theme::CASCADE_SPREAD + theme::shimmer::longest_light()
+    let waits = theme::CASCADE_SPREAD.max(theme::LIGHT_WAITS);
+
+    FOLLOW_FOR + waits + theme::shimmer::longest_light()
 }
 
 /// Whether `touch` can still open folders and set its row in motion at `now`.
@@ -353,9 +361,9 @@ impl App {
         self.rows_on_screen().any(|row| {
             let path = self.tree.path(row.id);
             let width = widest_name(&self.tree.row_name(row));
-            touches.on_row(row, &path).any(|(touched, touch)| {
+            touches.on_row(row, &path).any(|(_, touch)| {
                 let shimmer = self.cascades.shimmer(touch, &path, now);
-                does(shimmer, width) && touches.is_lighting(touched, touch)
+                does(shimmer, width) && touches.is_lighting(touch)
             })
         })
     }
@@ -466,9 +474,7 @@ impl App {
         }
     }
 
-    /// Whether the rows the agent touches shimmer, whether a changed file's row moves, whether a
-    /// row's menu grows open, whether the tree glides to where a jump goes, whether a fast scroll
-    /// slows to its rest, and whether the tree's rows fade in on a new root.
+    /// Whether `[shimmer]` is on; see [`Shimmer`].
     pub fn is_shimmer_on(&self) -> bool {
         self.sections.shimmer.enabled
     }
@@ -479,6 +485,7 @@ impl App {
         self.shown_touches()
             .filter(|_| !self.is_shimmer_on())?
             .within(self.root())
+            .map(|(_, touch)| touch)
             .filter(|touch| touch.is_running(epoch_millis(now)))
             .map(|touch| next_count(age_at(touch.at, now)))
             .min()
@@ -637,7 +644,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_gitignored_files_activity_shows_in_the_tree_only_when_asked_for() {
+    fn a_gitignored_file_opens_folders_only_when_asked_for_and_lights_the_closed_one_otherwise() {
         let on = "[activity]\ngitignored = true\n";
         for (config, keys, shows) in [
             ("", "gg", false),
@@ -655,7 +662,7 @@ pub(super) mod tests {
 
             app.advance(test_fs::now(), &fs);
             assert_eq!(docs_expanded(&app), shows, "{case}");
-            assert_eq!(app.is_animating(test_fs::now()), shows, "{case}");
+            assert!(app.is_animating(test_fs::now()), "{case}");
             touch(&mut app, ended_edit_of("docs/config.md", NOW_MS));
             assert_eq!(
                 app.shown_badges().unwrap().len(),

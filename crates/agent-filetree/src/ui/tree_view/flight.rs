@@ -7,7 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
-use super::name::ShownName;
+use super::name::{ShownName, width};
 use super::{Columns, TreeView};
 use crate::app::LineAt;
 use crate::ui::saturate;
@@ -76,7 +76,8 @@ impl TreeView<'_> {
             return;
         };
         let passed = self.subject(index, &self.rows[index]);
-        let layout = self.layout(&passed, &passed.name, columns);
+        let lights = self.lights(&passed, ICON_WIDTH + width(&passed.name));
+        let layout = self.layout(&passed, &lights, columns);
 
         for x in 0..layout.columns.facts_end - layout.end.width {
             let cell = &mut buf[(area.x + x, area.y + y)];
@@ -98,11 +99,11 @@ impl TreeView<'_> {
         let room = area.width.saturating_sub(x.saturating_add(ICON_WIDTH));
         let name = &subject.name;
         let name = ShownName::new(name, room, self.glyphs.ellipsis);
-        let (icon, _) = self.type_icon(&subject);
+        let (icon, _) = self.type_icon(&subject, None);
         let text = format!(
-            "{icon:<width$}{}",
+            "{icon:<icon_width$}{}",
             name.text,
-            width = usize::from(ICON_WIDTH)
+            icon_width = usize::from(ICON_WIDTH)
         );
         let end = x + ICON_WIDTH + name.width();
         buf.set_stringn(
