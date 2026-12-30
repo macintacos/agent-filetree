@@ -32,6 +32,7 @@ const fn hint(action: &'static Action, words: &'static str, short: &'static str)
 
 const FULLSCREEN: Hint = hint(&LOOK, "fullscreen", "full");
 const NEXT_FILE: Hint = hint(&NEXT_CHANGED, "next file", "next");
+const TO_NEXT_CHANGE: Hint = hint(&NEXT_CHANGE, "next change", "change");
 const FIND: Hint = hint(&SEARCH, "find", "find");
 const TO_TREE: Hint = hint(&SWITCH_REGION, "to the tree", "tree");
 
@@ -98,8 +99,8 @@ impl App {
         [
             back,
             answer,
-            self.next_file_hint(),
             self.next_change_hint(),
+            self.next_file_hint(),
             self.diff_hint(),
         ]
         .into_iter()
@@ -117,7 +118,6 @@ impl App {
         [
             Some(hint(&CLOSE_NODE, "back", "back")),
             self.has_room_for_look().then_some(FULLSCREEN),
-            // Before the next file, which the page's last row names too.
             self.next_change_hint(),
             self.next_file_hint(),
             self.diff_hint(),
@@ -134,8 +134,8 @@ impl App {
             Some(TO_TREE),
             self.is_look_open().then_some(hint(&LOOK, "back", "back")),
             self.fullscreen_beside_hint(),
-            self.next_file_hint(),
             self.next_change_hint(),
+            self.next_file_hint(),
             self.diff_hint(),
         ]
         .into_iter()
@@ -170,8 +170,7 @@ impl App {
                 Some(FIND),
             ],
             _ if self.is_peek_on_cursor() => {
-                let is_diff = self.preview_kind() == PreviewKind::Diff;
-                let next_change = is_diff.then_some(hint(&NEXT_CHANGE, "next change", "change"));
+                let next_change = self.has_peek_change_below().then_some(TO_NEXT_CHANGE);
                 // A peek too short for its own keys leaves them to this line.
                 if self.peek().is_some_and(|peek| !peek.has_keys) {
                     vec![page, fullscreen, next_change, next_file]
@@ -204,9 +203,9 @@ impl App {
     }
 
     /// `]c`, while the page has a change below its cursor; past the last it does what `w` does.
+    /// It goes before the next file, which the page's last row names too.
     fn next_change_hint(&self) -> Option<Hint> {
-        self.has_change_below()
-            .then_some(hint(&NEXT_CHANGE, "next change", "change"))
+        self.has_change_below().then_some(TO_NEXT_CHANGE)
     }
 
     /// `d`, naming the view it goes to, for a file with changes; `None` until one is on screen.
@@ -249,6 +248,13 @@ mod tests {
             feed(&mut app, keys, &test_fs::fixture_fs());
         }
         app
+    }
+
+    /// Opens the cursor's file in a peek, on the first of two changes.
+    fn peek_at_two_changes(app: &mut App) {
+        feed(app, "l", &test_fs::fixture_fs());
+        answer(app, diff_of(&["one", "two"]));
+        assert!(app.is_peek_on_cursor());
     }
 
     #[test]
@@ -334,7 +340,7 @@ mod tests {
         app.lay_out_page(78, 38);
         assert_eq!(
             words(&app.look_hints()),
-            ["back", "next file", "next change", "whole file"]
+            ["back", "next change", "next file", "whole file"]
         );
 
         feed(&mut app, "]c", &test_fs::fixture_fs());
@@ -373,12 +379,43 @@ mod tests {
             resize(&mut app, Rect::new(0, 0, 34, 40));
             place_beside_the_agent(&mut app);
             app.set_viewport(rows);
-            feed(&mut app, "l", &test_fs::fixture_fs());
-            answer(&mut app, diff_of(&["new"]));
-            assert!(app.is_peek_on_cursor());
+            peek_at_two_changes(&mut app);
 
             assert_eq!(words(&app.key_hints()), expected, "{rows}");
         }
+    }
+
+    #[test]
+    fn a_peek_names_the_next_change_until_it_shows_the_last() {
+        let mut app = after("ggw");
+        peek_at_two_changes(&mut app);
+        assert_eq!(
+            words(&app.key_hints()),
+            ["next change", "next file", "find"]
+        );
+
+        feed(&mut app, "]c", &test_fs::fixture_fs());
+
+        assert!(app.is_peek_on_cursor());
+        assert_eq!(words(&app.key_hints()), ["next file", "find"]);
+    }
+
+    #[test]
+    fn a_page_beside_the_tree_names_the_next_change_before_the_next_file() {
+        let mut app = after("ggw");
+        resize(&mut app, Rect::new(0, 0, 120, 40));
+        feed(&mut app, "<CR>", &test_fs::fixture_fs());
+        let nowhere = AppEvent::Rex(News::Place(None));
+        flow_for_event(&mut app, nowhere, &test_fs::fixture_fs());
+        app.lay_out_page(78, 38);
+        answer(&mut app, diff_of(&["one", "two"]));
+        app.lay_out_page(78, 38);
+        assert_eq!(app.active_region(), Region::Page);
+
+        assert_eq!(
+            words(&app.key_hints()),
+            ["to the tree", "next change", "next file", "whole file"]
+        );
     }
 
     #[test]

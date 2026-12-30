@@ -704,16 +704,17 @@ The companion names the most useful keys where they work, each with what it does
   beside the tree, `fullscreen` is there from both, while the window has the room.
 - **On a peek's last row**, for its file. When the peek is too short for them, the row
   above the footer names `page` and `fullscreen`.
-- **Under a look**, at the right. With the keys on the file: `next file`, `next change`,
+- **Under a look**, at the right. With the keys on the file: `next change`, `next file`,
   `whole file` or `diff`, and `back`. With them in the tree: only `whole file` or `diff`,
   and `back`. While the agent waits for you, `answer` joins them.
 
 A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys).
 
 A key that would do nothing isn't named, such as `w` when the agent changed no other file.
-A page names `]c next change` only while a change starts below its cursor. After that,
-`]c` goes to the next file, as `w` does. While a list, a menu or the `/` prompt has the
-keys, the row above the footer is blank.
+A page names `]c next change` only while a change starts below its cursor, and a peek only
+while the file has a change after the one it shows. After that, `]c` goes to the next
+file, as `w` does. While a list, a menu or the `/` prompt has the keys, the row above the
+footer is blank.
 
 A narrow pane shortens the words, as in `space full`, then leaves out the least useful
 keys. Under a look, the key that goes back always stays. A pane under 16 rows has no row

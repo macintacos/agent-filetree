@@ -296,9 +296,10 @@ says which, the most useful first, for each place:
 
 Name three or so, in one to three plain words that say where the key leads, not what it is
 called: `next file`, `to the tree`. Leave out a key that would do nothing now. Leave out
-`]c next change` once the page has no change below its cursor, because `]c` then goes to
-the next file, as `w` does. The words are the same as the keys sheet's and the menu's for
-the same thing, so a look is `fullscreen` in all three.
+`]c next change` once the page has no change below its cursor, or the peek shows the
+file's last, because `]c` then goes to the next file, as `w` does. The words are the same
+as the keys sheet's and the menu's for the same thing, so a look is `fullscreen` in all
+three.
 
 What gives way: the hints after the third, then the long words for short ones, such as
 `full`, then the last hints. Under the pointer a hint takes `Hover`, as every control

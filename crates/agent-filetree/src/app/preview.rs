@@ -1230,6 +1230,11 @@ impl App {
         true
     }
 
+    /// Whether the file has a change after the one the peek is at.
+    pub(super) fn has_peek_change_below(&self) -> bool {
+        self.preview.change + 1 < self.preview.hunks.len()
+    }
+
     /// Moves the open page's cursor to the change after or before it, and says whether there is one.
     pub(super) fn step_page(&mut self, direction: Direction) -> bool {
         if self.inspected().is_some() {

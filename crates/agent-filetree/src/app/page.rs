@@ -644,13 +644,7 @@ impl Page {
     /// Moves the cursor to the next change after it, or the last one before it; says whether there
     /// was one.
     pub(super) fn step_change(&mut self, direction: Direction) -> bool {
-        let cursor = self.view.cursor();
-        let changes = &self.rows.changes;
-        let index = match direction {
-            Direction::Next => changes.iter().position(|&row| row > cursor),
-            Direction::Prev => changes.iter().rposition(|&row| row < cursor),
-        };
-        let Some(&row) = index.and_then(|index| changes.get(index)) else {
+        let Some(row) = self.change_from_cursor(direction) else {
             return false;
         };
 
@@ -660,9 +654,18 @@ impl Page {
 
     /// Whether a change starts below the cursor.
     pub(super) fn has_change_below(&self) -> bool {
-        let cursor = self.view.cursor();
+        self.change_from_cursor(Direction::Next).is_some()
+    }
 
-        self.rows.changes.iter().any(|&row| row > cursor)
+    /// The row of the next change after the cursor, or of the last one before it.
+    fn change_from_cursor(&self, direction: Direction) -> Option<usize> {
+        let cursor = self.view.cursor();
+        let mut changes = self.rows.changes.iter().copied();
+
+        match direction {
+            Direction::Next => changes.find(|&row| row > cursor),
+            Direction::Prev => changes.rfind(|&row| row < cursor),
+        }
     }
 }
 
