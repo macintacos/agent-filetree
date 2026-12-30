@@ -153,6 +153,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|&(path, counts)| (PathBuf::from(path), counts))
                 .collect(),
+            tracked_ignored: [].into(),
         }
     }
 
