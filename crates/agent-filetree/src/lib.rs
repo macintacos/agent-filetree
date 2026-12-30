@@ -3,10 +3,10 @@
 //! for, the config and keymap it reads at startup, the watcher that reports outside changes,
 //! the launches that open a node outside it, the pastes that put paths and reviews into the
 //! agent's prompt, the files a prompt or a reply names, the lookup that finds which paths a tool
-//! call names, the recent folders the jump picker offers, the git status and diffs it reads, the
-//! review of what a branch changed, the Claude Code hook that records tool calls and the files
-//! prompts and replies name, the `setup` command that registers the plugins, and the version it was
-//! built as.
+//! call names, the recent folders the jump picker offers, the git status and diffs it reads, git's
+//! ignore rules as they are on disk, the review of what a branch changed, the Claude Code hook that
+//! records tool calls and the files prompts and replies name, the `setup` command that registers
+//! the plugins, and the version it was built as.
 
 use std::ffi::OsString;
 use std::fs;
@@ -27,6 +27,7 @@ pub mod follow;
 pub mod git_diff;
 pub mod git_status;
 pub mod grep;
+pub mod ignore_rules;
 pub mod keymap;
 pub mod launch;
 pub mod mentions;

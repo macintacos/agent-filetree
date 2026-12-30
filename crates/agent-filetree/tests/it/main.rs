@@ -12,6 +12,7 @@ mod git_diff;
 mod git_status;
 mod grep;
 mod hook;
+mod ignore_rules;
 mod lifecycle;
 mod opencode;
 mod preview;
