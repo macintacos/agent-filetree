@@ -27,10 +27,7 @@ const GAP: usize = 2;
 /// its branch and the repo's state, or, unless a bar under it has them, the toggles while the
 /// pointer is on the row.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, has_bar: bool) {
-    let project = app.main_checkout().map_or_else(
-        || root_name(app.project()),
-        |name| printable(OsStr::new(name)),
-    );
+    let project = project_name(app);
     app.place_target(row, Target::Header);
 
     if app.is_header_hovered() && !has_bar {
@@ -38,6 +35,18 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, has_bar: bool) {
     } else {
         draw_resting(frame, app, &project, row);
     }
+}
+
+/// Draws the project and its branch in `row`, and nothing for the pointer.
+pub(super) fn draw_project(frame: &mut Frame, app: &App, row: Rect) {
+    draw_branch(frame, app, &project_name(app), row);
+}
+
+fn project_name(app: &App) -> String {
+    app.main_checkout().map_or_else(
+        || root_name(app.project()),
+        |name| printable(OsStr::new(name)),
+    )
 }
 
 fn draw_toggles(frame: &mut Frame, app: &mut App, project: &str, row: Rect) {
@@ -58,18 +67,25 @@ fn draw_toggles(frame: &mut Frame, app: &mut App, project: &str, row: Rect) {
 
 // tests/it/lifecycle.rs waits for the project's name as its first-frame signal.
 fn draw_resting(frame: &mut Frame, app: &App, project: &str, row: Rect) {
+    let state = draw_branch(frame, app, project, row);
+
+    // A line's own style would colour its whole area, the project's name too.
+    let state = Line::from(Span::styled(state, app.shades().ink(Ink::Quiet)));
+    frame.render_widget(state.right_aligned(), row);
+}
+
+/// Draws `project` and its branch, and returns the repo's state that fits beside them.
+fn draw_branch(frame: &mut Frame, app: &App, project: &str, row: Rect) -> String {
     let branch = app.repo().map(|repo| &repo.branch);
     let text = Resting::fit(project, branch, app.glyphs(), usize::from(row.width));
-    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
 
     let place = Line::from(vec![
         Span::raw(text.project),
-        Span::styled(text.branch, quiet),
+        Span::styled(text.branch, app.shades().ink(Ink::Quiet)),
     ]);
     frame.render_widget(place, row);
-    // A line's own style would colour its whole area, the project's name too.
-    let state = Line::from(Span::styled(text.state, quiet));
-    frame.render_widget(state.right_aligned(), row);
+
+    text.state
 }
 
 /// The header's text at rest, fitted to its row.

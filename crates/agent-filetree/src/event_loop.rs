@@ -18,6 +18,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
+use agent_filetree::review::{ReviewNews, Reviewer};
 use agent_filetree::rex::{HostMouse, Link, News, Request, Visibility};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
@@ -66,6 +67,7 @@ pub struct Workers {
     pub watcher: Watcher,
     pub launcher: Launcher,
     pub git: GitReader,
+    pub reviewer: Reviewer,
     pub context: ContextSinks,
     pub paster: Paster,
     pub rex: Link,
@@ -75,8 +77,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
     /// a peek or a page waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
-    /// queues the launch, the context send or clear and the paste a key asked for, and what `app`
-    /// asks of Rex, and tells the context sinks which session shows.
+    /// queues the launch, the context send or clear and the paste a key asked for, the review's
+    /// notes and reads, and what `app` asks of Rex, and tells the context sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -100,11 +102,22 @@ impl Workers {
         if let Some(job) = app.take_context_job() {
             self.context.send(job);
         }
-        if let Some(text) = app.take_paste() {
-            self.paster.submit(text);
+        if let Some(paste) = app.take_paste() {
+            self.paster.submit(paste);
         }
+        self.submit_review(app);
         self.submit_rex(app);
         self.context.show(app.session());
+    }
+
+    /// Queues the notes `app` has to write, then the changes it asks for.
+    pub fn submit_review(&self, app: &mut App) {
+        while let Some((of, notes)) = app.take_review_notes() {
+            self.reviewer.keep(of, notes);
+        }
+        if let Some((folder, held)) = app.take_review_read() {
+            self.reviewer.read(folder, held);
+        }
     }
 
     /// Queues the file or diff the peek or the page waits on.
@@ -481,6 +494,12 @@ fn log_event(event: &AppEvent) {
             "git status read"
         ),
         AppEvent::Followed(followed) => log_followed(followed),
+        AppEvent::Review(ReviewNews::Read(snapshot)) => {
+            tracing::debug!(files = snapshot.files.len(), "review read");
+        }
+        AppEvent::Review(ReviewNews::Coloured { path, .. }) => {
+            tracing::debug!(path, "review coloured");
+        }
         // Its message can quote the user's prompt.
         AppEvent::Rex(News::Agent(_)) => tracing::debug!("agent status changed"),
         AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),

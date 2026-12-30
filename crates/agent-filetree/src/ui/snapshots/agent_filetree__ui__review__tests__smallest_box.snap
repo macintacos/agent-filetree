@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/review.rs
+expression: "draw(&mut app, (26, 16)).backend()"
+---
+" sessions.rs  +6 −1   1/7"
+"                          "
+"line 57 · impl Sessions   "
+"  pub fn close(&mut self, "
+"    id: &str) {           "
+"+   let mut guard =       "
+"      self.lock.write();  "
+"  Comment on line 58      "
+"                          "
+"  ^s save   esc draft     "
+"+   drop(guard);          "
+"  󰍪 line 59 · draft       "
+"  Why?                    "
+"  }                       "
+"                          "
+"?                  line 58"

@@ -90,7 +90,8 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
         ),
         None => (HashMap::new(), None),
     };
-    let queued = app.refresh_diff();
+    // Both, with no short circuit.
+    let queued = app.refresh_diff() | app.reread_review();
     if repo == app.repo && &statuses == app.tree.git_statuses() {
         return if queued { Flow::Redraw } else { Flow::Continue };
     }

@@ -21,6 +21,7 @@ mod page;
 mod palette;
 mod peek;
 mod pointer;
+mod review;
 mod search;
 mod switch;
 mod toggles;
@@ -45,7 +46,7 @@ use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, ColourOutput, ColumnChoice, Target};
+use crate::app::{App, ColourOutput, ColumnChoice, LookAreas, Target};
 use crate::ui::feed::{FeedView, LineContext};
 use crate::ui::page::Spot;
 use crate::ui::tree_view::TreeView;
@@ -74,6 +75,7 @@ const MEDIUM: u16 = 16;
 ///   in a pane of 100 columns, a loaded picture drawn into its body.
 /// - During a look, all of the above but the page in the tree's own column, and the page over the
 ///   rest of the frame, with the agent's status and more keys under it.
+/// - During a review, the review in place of all of the above.
 /// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
 ///   header and the footer, or the open menu beside its row.
 /// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
@@ -87,6 +89,31 @@ const MEDIUM: u16 = 16;
 /// pointer know what they hit. Records each ground with round corners with `App::round`.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let look = app.lay_out_look(frame.area());
+    let pane = look.map_or(frame.area(), |look| look.tree);
+    app.set_text_area(pane.inner(MARGIN));
+    app.clear_targets();
+    app.clear_rounded();
+
+    if app.is_reviewing() {
+        let under_palette = review::draw(frame, app, look);
+        draw_palette(frame, app, under_palette);
+    } else {
+        draw_browser(frame, app, look, now);
+    }
+
+    if let Some((cells, ground)) = app.lit_key() {
+        ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
+    }
+    ground::spread(frame.buffer_mut(), app);
+    match app.colour_output() {
+        ColourOutput::Colours => override_slots(frame.buffer_mut(), app.slot_overrides()),
+        ColourOutput::None => drop_colours(frame.buffer_mut()),
+    }
+}
+
+/// Draws everything but a review: the header, the tree or a page, the feed, the keys and the footer,
+/// and what is open over them.
+fn draw_browser(frame: &mut Frame, app: &mut App, look: Option<LookAreas>, now: SystemTime) {
     let pane = look.map_or(frame.area(), |look| look.tree);
     let text = pane.inner(MARGIN);
     let [header, bar, place, body, keys, footer] = Layout::vertical([
@@ -104,9 +131,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [tree, feed] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(feed_rows)]).areas(body);
 
-    app.set_text_area(text);
-    app.clear_targets();
-    app.clear_rounded();
     let tree_rows = if app.is_page_covering() {
         let over = Rect {
             height: text.height - footer.height - keys.height - feed.height,
@@ -174,21 +198,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     };
     menu::draw(frame, app, row, below, now);
 
-    if let Some((cells, ground)) = app.lit_key() {
-        ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
-    }
-
     // After the tree and the palettes, which may already have drawn on this row.
     if !app.is_page_covering()
         && let Some(below) = place.rows().chain(body.rows()).next()
     {
         header::draw_hint(frame, app, below, now);
-    }
-
-    ground::spread(frame.buffer_mut(), app);
-    match app.colour_output() {
-        ColourOutput::Colours => override_slots(frame.buffer_mut(), app.slot_overrides()),
-        ColourOutput::None => drop_colours(frame.buffer_mut()),
     }
 }
 

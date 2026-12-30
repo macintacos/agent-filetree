@@ -173,6 +173,34 @@ pub(super) fn search_status(app: &App) -> Vec<Part> {
     parts
 }
 
+/// Which match of a review's search the cursor is on, and how many there are.
+pub(super) fn review_status(app: &App) -> Vec<Part> {
+    let review = app.review();
+    let quiet = app.shades().ink(Ink::Quiet);
+    let status = match (review.match_count(), review.search_prompt().query()) {
+        (Some((_, 0)), _) => Span::styled("no matches", quiet),
+        (Some((0, 1)), _) => Span::styled("1 match", quiet),
+        (Some((0, count)), _) => Span::styled(format!("{count} matches"), quiet),
+        (Some((nth, count)), _) => Span::styled(format!("{nth} of {count}"), quiet),
+        (None, Query::Invalid) => Span::styled("invalid regex", theme::ERROR),
+        (None, _) => return Vec::new(),
+    };
+
+    vec![status.into()]
+}
+
+/// A review's search that is no longer typed, such as `/lock  2 of 5`.
+pub(super) fn kept_in_review(app: &App) -> Option<Line<'static>> {
+    let prompt = app.review().search_prompt();
+    if prompt.is_open() {
+        return None;
+    }
+    let status = review_status(app).pop()?;
+    let query = format!("{SIGIL}{}", printable(OsStr::new(prompt.text())));
+
+    Some(Line::from(vec![query.into(), Span::raw("  "), status.text]))
+}
+
 /// The kept search, such as `/ses 4`, its query cut so the whole takes about `width` cells; `None`
 /// when there is none or its prompt is open.
 pub(super) fn kept(app: &App, width: usize) -> Option<Line<'static>> {

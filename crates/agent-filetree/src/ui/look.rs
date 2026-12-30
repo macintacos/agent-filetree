@@ -12,42 +12,52 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::{MARGIN, cut_end, keys, printable, saturate};
-use crate::app::{App, LookAreas, Target};
+use crate::app::{App, Hint, LookAreas, Target};
 
 /// The blank cells before each key.
 const HINT_GAP: u16 = 2;
 /// The fewest columns left at which the line takes another key.
-const MIN_STATUS: u16 = 16;
+pub(super) const MIN_STATUS: u16 = 16;
 
 /// Finishes what a look shows beside the tree with its line, and keeps it. Once the look is
 /// closed, it shows on until the pane narrows, so nothing blank flashes up between the file and
 /// the agent's pane.
 pub(super) fn draw_beside(frame: &mut Frame, app: &mut App, look: LookAreas) {
-    let area = look.beside();
     if app.is_look_open() {
-        draw_line(frame, app, look.line);
-
-        let mut beside = Buffer::empty(area);
-        for at in area.positions() {
-            beside[at] = frame.buffer_mut()[at].clone();
-        }
-        app.keep_look(beside);
+        let hints = app.look_hints();
+        draw_line(frame, app, look.line, &hints);
+        keep(frame, app, look);
     } else {
-        app.show_kept_look(area, frame.buffer_mut());
+        app.show_kept_look(look.beside(), frame.buffer_mut());
     }
 }
 
-/// Draws the agent's status at the left of `area` and the keys at its right, each a target the
-/// pointer can press; the status is cut to keep the keys.
-fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
-    let shades = app.shades();
-    // Lines the text up with what the frame above holds.
-    let mut rest = area.inner(Margin::new(1, 0)).inner(MARGIN);
+/// Keeps what the frame has beside the tree, for once the look is closed.
+pub(super) fn keep(frame: &mut Frame, app: &mut App, look: LookAreas) {
+    let area = look.beside();
+    let mut beside = Buffer::empty(area);
+    for at in area.positions() {
+        beside[at] = frame.buffer_mut()[at].clone();
+    }
 
-    for hint in app.look_hints() {
+    app.keep_look(beside);
+}
+
+/// The part of the line at `area` that lines up with what the frame above it holds.
+pub(super) fn line_text(area: Rect) -> Rect {
+    area.inner(Margin::new(1, 0)).inner(MARGIN)
+}
+
+/// Draws the agent's status at the left of `area` and `hints` from its right end, each a target the
+/// pointer can press; the status is cut to keep the keys.
+pub(super) fn draw_line(frame: &mut Frame, app: &mut App, area: Rect, hints: &[Hint]) {
+    let shades = app.shades();
+    let mut rest = line_text(area);
+
+    for hint in hints {
         let action = hint.action;
         // The rest would leave the agent's status no room.
-        let Some(hint) = keys::line(app, &hint, hint.words).filter(|_| rest.width >= MIN_STATUS)
+        let Some(hint) = keys::line(app, hint, hint.words).filter(|_| rest.width >= MIN_STATUS)
         else {
             continue;
         };

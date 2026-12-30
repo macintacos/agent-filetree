@@ -6,7 +6,7 @@ use agent_filetree::corners::{Rounded, Sides};
 use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 
 use super::{MARGIN, saturate};
@@ -36,6 +36,26 @@ pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground)
             (None, Ground::Band | Ground::Picked) => {
                 cell.modifier ^= theme::CURSOR_ROW.add_modifier;
             }
+        }
+    }
+}
+
+/// Marks the cells of a row on `ground` that match a search, each given with the colour its text had
+/// before that ground was laid.
+pub(super) fn mark_matches(
+    buf: &mut Buffer,
+    shades: &Shades,
+    ground: Ground,
+    matches: &[(Position, Color)],
+) {
+    for &(position, colour) in matches {
+        let cell = &mut buf[position];
+        if let Some(style) = shades.matched(ground, colour) {
+            cell.set_style(style);
+        } else {
+            // Toggled, so a match on the reversed cursor row reads as a gap in the bar.
+            cell.modifier ^= Modifier::REVERSED;
+            cell.modifier |= Modifier::UNDERLINED;
         }
     }
 }
@@ -177,12 +197,22 @@ pub(super) fn round_button(app: &mut App, cells: Rect) {
 /// each side of it, so that it looks like something to tap with no pointer to light it. Returns the
 /// cells of that ground, or `cells` on a computer.
 pub(super) fn raise_control(frame: &mut Frame, app: &mut App, cells: Rect) -> Rect {
+    raise_control_to(frame, app, cells, Ground::Hover)
+}
+
+/// As [`raise_control`], on `ground`, for a control that lies on something raised itself.
+pub(super) fn raise_control_to(
+    frame: &mut Frame,
+    app: &mut App,
+    cells: Rect,
+    ground: Ground,
+) -> Rect {
     if !app.is_on_touchscreen() || cells.is_empty() {
         return cells;
     }
     let button = cells.outer(MARGIN).intersection(frame.area());
 
-    tint(frame.buffer_mut(), button, &app.shades(), Ground::Hover);
+    tint(frame.buffer_mut(), button, &app.shades(), ground);
     round_button(app, button);
 
     button

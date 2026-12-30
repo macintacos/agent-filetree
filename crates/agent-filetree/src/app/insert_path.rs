@@ -1,7 +1,7 @@
 //! Adding the marked paths, or the cursor row's, to the prompt in the agent's pane.
 
 use agent_filetree::keymap::Action;
-use agent_filetree::pane_paste::{PasteError, paste_text};
+use agent_filetree::pane_paste::{Paste, PasteError, paste_paths};
 
 use super::{App, Flow, Notice};
 
@@ -32,7 +32,7 @@ pub(super) fn failed(app: &mut App, error: PasteError) -> Flow {
 
 impl App {
     /// The paste the last key queued, handed over once.
-    pub fn take_paste(&mut self) -> Option<String> {
+    pub fn take_paste(&mut self) -> Option<Paste> {
         self.paste.take()
     }
 
@@ -43,8 +43,8 @@ impl App {
         }
 
         let directory = self.session.as_ref().map(|s| s.directory.as_path());
-        match paste_text(&paths, directory) {
-            Ok(text) => self.paste = Some(text),
+        match paste_paths(&paths, directory) {
+            Ok(paste) => self.paste = Some(paste),
             Err(error) => self.notice = Some(Notice::PasteFailed(error)),
         }
     }
@@ -55,6 +55,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::pane_paste::{PasteKind, Pasted};
     use agent_filetree::tree::{SortOrder, Tree};
 
     use super::*;
@@ -87,7 +88,7 @@ mod tests {
         feed(&mut app, "vjjv@", &fs);
 
         assert_eq!(
-            app.take_paste().unwrap(),
+            app.take_paste().unwrap().text,
             "\x1b[200~ @f000 \x1b[201~\x1b[200~ @f002 \x1b[201~"
         );
     }
@@ -100,7 +101,7 @@ mod tests {
 
         feed(&mut app, "j@", &fs);
 
-        assert_eq!(app.take_paste().unwrap(), "\x1b[200~ @f001 \x1b[201~");
+        assert_eq!(app.take_paste().unwrap().text, "\x1b[200~ @f001 \x1b[201~");
     }
 
     #[test]
@@ -112,7 +113,7 @@ mod tests {
         feed(&mut app, "v-@", &fs);
 
         assert_eq!(app.root(), Path::new("/"));
-        assert_eq!(app.take_paste().unwrap(), "\x1b[200~ @f000 \x1b[201~");
+        assert_eq!(app.take_paste().unwrap().text, "\x1b[200~ @f000 \x1b[201~");
     }
 
     #[test]
@@ -122,7 +123,10 @@ mod tests {
 
         feed(&mut app, "@", &fs);
 
-        assert_eq!(app.take_paste().unwrap(), "\x1b[200~ @/w/f000 \x1b[201~");
+        assert_eq!(
+            app.take_paste().unwrap().text,
+            "\x1b[200~ @/w/f000 \x1b[201~"
+        );
     }
 
     #[test]
@@ -158,7 +162,12 @@ mod tests {
         let fs = test_fs::flat_fs(1);
         let mut app = flat_app(&fs);
 
-        let flow = flow_for_event(&mut app, AppEvent::PasteFailed(PasteError::NotSent), &fs);
+        let failed = Pasted {
+            kind: PasteKind::Paths,
+            outcome: Err(PasteError::NotSent),
+        };
+
+        let flow = flow_for_event(&mut app, AppEvent::Pasted(failed), &fs);
 
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(app.notice(), Some(Notice::PasteFailed(PasteError::NotSent)));

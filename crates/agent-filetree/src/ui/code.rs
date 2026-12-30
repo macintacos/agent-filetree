@@ -1,15 +1,88 @@
-//! One line of a file or its diff, as the peek and the page draw it.
+//! One line of a file or its diff, as the peek, the page and a review draw it.
 
 use std::ops::Range;
 
 use agent_filetree::preview::LineKind;
-use agent_filetree::theme::{self, Ground, Shades};
+use agent_filetree::theme::{self, Ground, Ink, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::ground;
+use super::{cut_end, ground, saturate};
+use crate::app::{App, Gutter, Part};
+
+/// One row of a line, for [`draw_row`].
+#[derive(Debug)]
+pub(super) struct CodeRow<'a> {
+    pub(super) line: &'a Line<'static>,
+    /// The part of `line` the row has.
+    pub(super) part: &'a Part,
+    pub(super) gutter: Gutter,
+}
+
+/// Draws `row` in `area`, behind its line number where the gutter has room for one, with the tint
+/// of a changed line.
+pub(super) fn draw_row(buf: &mut Buffer, area: Rect, app: &App, row: &CodeRow<'_>) {
+    let CodeRow { line, part, gutter } = row;
+    let Gutter { numbers, code_x } = *gutter;
+    let kind = part.kind;
+    let shades = app.shades();
+    let quiet = Style::new().fg(shades.ink(Ink::Quiet));
+
+    let shown = slice(line, &part.text);
+    if kind == LineKind::Hunk {
+        let number = part
+            .number
+            .filter(|_| numbers == 0)
+            .map(|number| format!("line {number}"));
+        let scope = Some(line.to_string()).filter(|scope| !scope.is_empty());
+        let words: Vec<String> = number.into_iter().chain(scope).collect();
+        let words = words.join(&format!(" {} ", app.glyphs().separator));
+
+        let x = if numbers == 0 { 0 } else { code_x }.min(area.width);
+        let room = area.width - x;
+        let words = cut_end(&words, usize::from(room), app.glyphs().ellipsis);
+        buf.set_span(area.x + x, area.y, &Span::styled(words, quiet), room);
+        return;
+    }
+    if kind == LineKind::Note {
+        let x = code_x.min(area.width);
+        let shown = shown.patch_style(quiet);
+        buf.set_line(area.x + x, area.y, &shown, area.width - x);
+        return;
+    }
+    if kind == LineKind::File {
+        buf.set_line(area.x, area.y, &shown, area.width);
+        return;
+    }
+
+    if numbers > 0
+        && part.is_first
+        && kind != LineKind::Removed
+        && let Some(number) = part.number
+    {
+        let number = format!("{number:>numbers$}");
+        buf.set_stringn(area.x, area.y, number, usize::from(area.width), quiet);
+    }
+    if part.is_first {
+        let x = if numbers > 0 {
+            saturate(numbers + 1)
+        } else {
+            0
+        }
+        .min(area.width);
+        let sign = Rect {
+            x: area.x + x,
+            width: area.width - x,
+            ..area
+        };
+        draw_sign(buf, sign, kind);
+    }
+    let x = code_x.saturating_add(part.indent).min(area.width);
+    buf.set_line(area.x + x, area.y, &shown, area.width - x);
+    lay_kind(buf, area, &shades, kind, Ground::Plain);
+}
 
 /// The bytes `part` of `line`, in the line's styles.
 pub(super) fn slice(line: &Line<'static>, part: &Range<usize>) -> Line<'static> {

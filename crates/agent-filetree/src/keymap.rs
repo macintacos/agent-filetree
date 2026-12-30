@@ -259,6 +259,30 @@ enum Layer {
     Base,
     /// Only while the feed holds the keys, where they win over the base layer's.
     Feed,
+    /// Only during a review, where they win over the base layer's.
+    Review,
+}
+
+/// The actions that have keys only in one place, where those win over the same keys bound to any
+/// other action.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnlyIn<'a> {
+    /// While the feed holds the keys, through [`Keymap::press_in_feed`].
+    pub feed: &'a [&'static Action],
+    /// During a review, through [`Keymap::press_in_review`].
+    pub review: &'a [&'static Action],
+}
+
+impl OnlyIn<'_> {
+    fn layer_of(self, action: &'static Action) -> Layer {
+        if self.feed.contains(&action) {
+            Layer::Feed
+        } else if self.review.contains(&action) {
+            Layer::Review
+        } else {
+            Layer::Base
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -285,13 +309,12 @@ pub struct Keymap {
 
 impl Keymap {
     /// Binds `actions` to their default keys, then applies the `[keymap]` table: each entry
-    /// replaces that action's keys. The actions also in `feed_only` fire only through
-    /// [`Self::press_in_feed`].
+    /// replaces that action's keys. The actions `only_in` names fire only there.
     ///
     /// # Errors
     ///
     /// When the file is not TOML, or `[keymap]` names an unknown action or a bad key; when one bound
-    /// sequence equals or starts another, both feed-only or neither; when one starts with a count
+    /// sequence equals or starts another that works in the same place; when one starts with a count
     /// digit `1`–`9`, or has `<Esc>` after its first key.
     ///
     /// # Panics
@@ -300,7 +323,7 @@ impl Keymap {
     pub fn load(
         config: &mut Config,
         actions: &[&'static Action],
-        feed_only: &[&'static Action],
+        only_in: OnlyIn<'_>,
     ) -> Result<Self, toml::de::Error> {
         let mut bindings: Vec<_> = actions
             .iter()
@@ -315,11 +338,7 @@ impl Keymap {
                 });
                 Binding {
                     action,
-                    layer: if feed_only.contains(&action) {
-                        Layer::Feed
-                    } else {
-                        Layer::Base
-                    },
+                    layer: only_in.layer_of(action),
                     keys: default_keys.collect(),
                 }
             })
@@ -340,7 +359,7 @@ impl Keymap {
         };
         config.section_with("keymap", overrides)?;
 
-        for layer in [Layer::Base, Layer::Feed] {
+        for layer in [Layer::Base, Layer::Feed, Layer::Review] {
             let in_layer = bindings.iter().filter(|binding| binding.layer == layer);
             check_conflicts(in_layer, &remapped).map_err(de::Error::custom)?;
         }
@@ -356,7 +375,7 @@ impl Keymap {
     }
 
     /// Feeds one key press into `pending`, returning the action whose sequence it completes,
-    /// never a feed-only one; see [`Self::press_in_feed`].
+    /// never one that has keys only in one place.
     ///
     /// Digits typed while no key is pending build a count (`0` only continues one). A key that
     /// continues no bound sequence drops the pending keys and count, then is tried on its own.
@@ -369,6 +388,12 @@ impl Keymap {
     /// same keys bound to any other action.
     pub fn press_in_feed(&self, pending: &mut Pending, event: &KeyEvent) -> Option<Fired> {
         self.press_in(&[Layer::Feed, Layer::Base], pending, event)
+    }
+
+    /// [`Self::press`] during a review, whose own actions' keys win over the same keys bound to
+    /// any other action.
+    pub fn press_in_review(&self, pending: &mut Pending, event: &KeyEvent) -> Option<Fired> {
+        self.press_in(&[Layer::Review, Layer::Base], pending, event)
     }
 
     /// Matches a press against `layers` in turn: the first with a sequence the pending keys
@@ -728,7 +753,8 @@ mod tests {
             default_keys: &["<Esc>"],
             description: "clear",
         };
-        let keymap = Keymap::load(&mut Config::new(""), &[&TOP, &CLEAR], &[]).unwrap();
+        let keymap =
+            Keymap::load(&mut Config::new(""), &[&TOP, &CLEAR], OnlyIn::default()).unwrap();
 
         for text in ["g<Esc>", "5<Esc>"] {
             let mut pending = Pending::default();
@@ -844,7 +870,8 @@ mod tests {
             default_keys: &["<C-r>", "gr"],
             description: "toggle regex",
         };
-        let keymap = Keymap::load(&mut Config::new(""), &[&QUIT, &REGEX], &[]).unwrap();
+        let keymap =
+            Keymap::load(&mut Config::new(""), &[&QUIT, &REGEX], OnlyIn::default()).unwrap();
         let event = |text: &str| seq(text).events().next().unwrap();
 
         assert!(keymap.binds_key(&REGEX, &event("<C-r>")));
@@ -868,7 +895,7 @@ mod tests {
     }
 
     fn keymap(text: &str) -> Result<Keymap, toml::de::Error> {
-        Keymap::load(&mut Config::new(text), &[&QUIT, &TOP], &[])
+        Keymap::load(&mut Config::new(text), &[&QUIT, &TOP], OnlyIn::default())
     }
 
     const PEEK: Action = Action {
@@ -879,7 +906,24 @@ mod tests {
 
     /// `quit` and `top` everywhere, and `peek` only in the feed.
     fn keymap_with_peek(text: &str) -> Result<Keymap, toml::de::Error> {
-        Keymap::load(&mut Config::new(text), &[&QUIT, &TOP, &PEEK], &[&PEEK])
+        let only_in = OnlyIn {
+            feed: &[&PEEK],
+            ..OnlyIn::default()
+        };
+        Keymap::load(&mut Config::new(text), &[&QUIT, &TOP, &PEEK], only_in)
+    }
+
+    type PressIn = fn(&Keymap, &mut Pending, &KeyEvent) -> Option<Fired>;
+
+    /// The action that `keys`, pressed one by one through `press`, end on.
+    fn fires(keymap: &Keymap, press: PressIn, keys: &str) -> Option<&'static Action> {
+        let mut pending = Pending::default();
+        let mut last = None;
+        for event in seq(keys).events() {
+            last = press(keymap, &mut pending, &event);
+        }
+
+        last.map(|fired| fired.action)
     }
 
     #[test]
@@ -895,17 +939,30 @@ mod tests {
         ];
         for case @ (config, keys, in_feed, elsewhere) in cases {
             let keymap = keymap_with_peek(&format!("[keymap]\n{config}\n")).unwrap();
-            let fires = |press: fn(&Keymap, &mut Pending, &KeyEvent) -> Option<Fired>| {
-                let mut pending = Pending::default();
-                let mut last = None;
-                for event in seq(keys).events() {
-                    last = press(&keymap, &mut pending, &event);
-                }
-                last.map(|fired| fired.action)
-            };
+            let fires = |press| fires(&keymap, press, keys);
 
             assert_eq!(fires(Keymap::press_in_feed), in_feed, "{case:?}");
             assert_eq!(fires(Keymap::press), elsewhere, "{case:?}");
+        }
+    }
+
+    #[test]
+    fn a_review_only_action_takes_its_keys_in_a_review_alone() {
+        let only_in = OnlyIn {
+            review: &[&PEEK],
+            ..OnlyIn::default()
+        };
+        let keymap = Keymap::load(&mut Config::new(""), &[&QUIT, &TOP, &PEEK], only_in).unwrap();
+        let cases: [(PressIn, _, _); 5] = [
+            (Keymap::press_in_review, "gg", &PEEK),
+            (Keymap::press_in_review, "q", &QUIT),
+            (Keymap::press_in_feed, "gg", &TOP),
+            (Keymap::press, "gg", &TOP),
+            (Keymap::press, "q", &QUIT),
+        ];
+
+        for (press, keys, expected) in cases {
+            assert_eq!(fires(&keymap, press, keys), Some(expected), "{keys}");
         }
     }
 
@@ -993,7 +1050,7 @@ mod tests {
             description: "quit",
         };
         let again: &'static Action = Box::leak(Box::new(again));
-        let _ = Keymap::load(&mut Config::new(""), &[&QUIT, again], &[]);
+        let _ = Keymap::load(&mut Config::new(""), &[&QUIT, again], OnlyIn::default());
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub(super) const NEXT_CHANGE: Action = Action {
     default_keys: &["]c"],
     description: "next change, then the next changed file",
 };
-const PREV_CHANGE: Action = Action {
+pub(super) const PREV_CHANGE: Action = Action {
     name: "prev_change",
     default_keys: &["[c"],
     description: "previous change, then the file before",

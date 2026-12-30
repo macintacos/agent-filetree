@@ -20,12 +20,12 @@ pub(super) const SEARCH: Action = Action {
     default_keys: &["/"],
     description: "search names",
 };
-const SEARCH_NEXT: Action = Action {
+pub(super) const SEARCH_NEXT: Action = Action {
     name: "search_next",
     default_keys: &["n"],
     description: "next match",
 };
-const SEARCH_PREV: Action = Action {
+pub(super) const SEARCH_PREV: Action = Action {
     name: "search_prev",
     default_keys: &["N"],
     description: "previous match",

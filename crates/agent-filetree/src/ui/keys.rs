@@ -48,7 +48,7 @@ fn gap(app: &App) -> u16 {
 
 /// The hints that fit `room` cells: the most of them that do in full, but the first [`MAIN`] in
 /// short words before one of those is left out.
-fn fit(app: &App, hints: &[Hint], room: u16) -> Vec<(Hint, Line<'static>)> {
+pub(super) fn fit(app: &App, hints: &[Hint], room: u16) -> Vec<(Hint, Line<'static>)> {
     let lines = |words: fn(&Hint) -> &'static str| -> Vec<(Hint, Line<'static>)> {
         hints
             .iter()

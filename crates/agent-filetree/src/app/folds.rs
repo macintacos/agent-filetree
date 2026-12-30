@@ -5,17 +5,17 @@ use agent_filetree::tree::{Fs, Kind, NodeId};
 
 use super::{App, Cause, Flow};
 
-const FOLD_CLOSE: Action = Action {
+pub(super) const FOLD_CLOSE: Action = Action {
     name: "fold_close",
     default_keys: &["zc"],
     description: "close the fold",
 };
-const FOLD_OPEN: Action = Action {
+pub(super) const FOLD_OPEN: Action = Action {
     name: "fold_open",
     default_keys: &["zo"],
     description: "open the fold",
 };
-const FOLD_TOGGLE: Action = Action {
+pub(super) const FOLD_TOGGLE: Action = Action {
     name: "fold_toggle",
     default_keys: &["za"],
     description: "toggle the fold",

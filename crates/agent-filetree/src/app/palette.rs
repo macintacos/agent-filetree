@@ -217,7 +217,7 @@ impl<'a> List<'a> {
 
     /// Moves or scrolls when `action` is a Move action, and says whether it was one. A count
     /// counts only lines the cursor can be on.
-    fn go(&mut self, action: &Action, count: Option<NonZeroUsize>) -> bool {
+    pub(super) fn go(&mut self, action: &Action, count: Option<NonZeroUsize>) -> bool {
         let step = count.map_or(1, NonZeroUsize::get);
         let before = self.view.cursor();
         let nth = self.lines.stops_before(before);
@@ -256,11 +256,21 @@ impl<'a> List<'a> {
         pending: &mut Pending,
         key: &KeyEvent,
     ) -> Pressed {
+        self.press_by(|pending| keymap.press(pending, key), pending, key)
+    }
+
+    /// [`Self::press`] where `fire` reads the key in place of the keymap's keys for the tree.
+    pub(super) fn press_by(
+        &mut self,
+        fire: impl FnOnce(&mut Pending) -> Option<Fired>,
+        pending: &mut Pending,
+        key: &KeyEvent,
+    ) -> Pressed {
         if key.code == KeyCode::Esc && pending.is_empty() {
             return Pressed::Close;
         }
 
-        match keymap.press(pending, key) {
+        match fire(pending) {
             Some(Fired { action, .. }) if action == &HELP || action == &QUIT => Pressed::Close,
             Some(Fired { action, .. }) if action == &SEARCH => Pressed::Filter,
             Some(Fired { action, count }) => {

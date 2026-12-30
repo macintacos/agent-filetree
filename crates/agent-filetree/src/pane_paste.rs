@@ -1,4 +1,5 @@
-//! Pasting paths into the prompt of the agent in the companion's `--pane`, through `rex send`.
+//! Pasting paths and reviews into the prompt of the agent in the companion's `--pane`, through
+//! `rex send`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -8,7 +9,29 @@ use crate::relative_if_below;
 use crate::rex::{self, OwnBlock};
 use crate::worker::Worker;
 
-/// Why no path reached the agent's prompt.
+/// Text for the agent's prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paste {
+    pub kind: PasteKind,
+    /// Within bracketed-paste markers, so that none of it acts as a key press.
+    pub text: String,
+}
+
+/// What a paste adds to the prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteKind {
+    Paths,
+    Review,
+}
+
+/// What became of a paste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pasted {
+    pub kind: PasteKind,
+    pub outcome: Result<(), PasteError>,
+}
+
+/// Why a paste did not reach the agent's prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteError {
     /// The companion started without `--pane`.
@@ -45,6 +68,16 @@ impl AgentPane {
     }
 }
 
+/// `review` as one bracketed paste. It must hold no control character but newlines and tabs, as
+/// [`crate::review::submission`] leaves it.
+#[must_use]
+pub fn paste_review(review: &str) -> Paste {
+    Paste {
+        kind: PasteKind::Review,
+        text: format!("\x1b[200~{review}\x1b[201~"),
+    }
+}
+
 /// One bracketed paste per path, each ` @<path> `: relative to `directory` when below it,
 /// else absolute. Paths never share a paste, because `OpenCode` collapses one over
 /// 150 characters into a `[Pasted ~1 lines]` chip.
@@ -53,8 +86,16 @@ impl AgentPane {
 ///
 /// [`PasteError::UnsafeName`] when any path is not UTF-8, or holds a control character or a
 /// double quote.
-pub fn paste_text(paths: &[PathBuf], directory: Option<&Path>) -> Result<String, PasteError> {
-    paths.iter().map(|path| paste(path, directory)).collect()
+pub fn paste_paths(paths: &[PathBuf], directory: Option<&Path>) -> Result<Paste, PasteError> {
+    let text: String = paths
+        .iter()
+        .map(|path| paste(path, directory))
+        .collect::<Result<_, _>>()?;
+
+    Ok(Paste {
+        kind: PasteKind::Paths,
+        text,
+    })
 }
 
 /// `path` as one bracketed paste, quoted when it holds whitespace.
@@ -94,37 +135,33 @@ fn send(rex: &OsStr, pane: &AgentPane, text: &str) -> Result<(), PasteError> {
 /// One background thread that sends pastes in order. Dropping it joins the thread.
 #[derive(Debug)]
 pub struct Paster {
-    worker: Worker<String>,
+    worker: Worker<Paste>,
 }
 
 impl Paster {
-    /// Starts the thread, which runs `rex`, a name looked up on `PATH` or a path; each paste
-    /// that fails sends its error on the returned receiver.
+    /// Starts the thread, which runs `rex`, a name looked up on `PATH` or a path, and says on the
+    /// returned receiver what became of each paste.
     #[must_use]
-    pub fn spawn(
-        rex: OsString,
-        pane: Result<AgentPane, PasteError>,
-    ) -> (Self, Receiver<PasteError>) {
-        let (results, failures) = mpsc::channel();
+    pub fn spawn(rex: OsString, pane: Result<AgentPane, PasteError>) -> (Self, Receiver<Pasted>) {
+        let (results, pasted) = mpsc::channel();
 
         // Ignores the token: every paste still queued on drop is sent.
-        let worker = Worker::spawn(move |queue: Receiver<String>, _shutdown| {
-            for text in queue {
+        let worker = Worker::spawn(move |queue: Receiver<Paste>, _shutdown| {
+            for Paste { kind, text } in queue {
                 let attached_pane = pane.as_ref().map_err(|&error| error);
-                if let Err(error) = attached_pane.and_then(|pane| send(&rex, pane, &text))
-                    && results.send(error).is_err()
-                {
+                let outcome = attached_pane.and_then(|pane| send(&rex, pane, &text));
+                if results.send(Pasted { kind, outcome }).is_err() {
                     return;
                 }
             }
         });
 
-        (Self { worker }, failures)
+        (Self { worker }, pasted)
     }
 
-    /// Queues `text` behind the pastes already queued.
-    pub fn submit(&self, text: String) {
-        self.worker.submit(text);
+    /// Queues `paste` behind the pastes already queued.
+    pub fn submit(&self, paste: Paste) {
+        self.worker.submit(paste);
     }
 }
 
@@ -149,13 +186,19 @@ mod tests {
         pane: Result<AgentPane, PasteError>,
         texts: &[&str],
     ) -> Vec<PasteError> {
-        let (paster, failures) = Paster::spawn(rex, pane);
+        let (paster, outcomes) = Paster::spawn(rex, pane);
         for &text in texts {
-            paster.submit(text.to_owned());
+            paster.submit(Paste {
+                kind: PasteKind::Paths,
+                text: text.to_owned(),
+            });
         }
         drop(paster);
 
-        failures.iter().collect()
+        outcomes
+            .iter()
+            .filter_map(|delivery| delivery.outcome.err())
+            .collect()
     }
 
     fn pane(pane: &str, own_block: Option<&str>) -> Result<AgentPane, PasteError> {
@@ -164,7 +207,7 @@ mod tests {
     }
 
     fn text(path: &str, directory: Option<&str>) -> Result<String, PasteError> {
-        paste_text(&[PathBuf::from(path)], directory.map(Path::new))
+        paste_paths(&[PathBuf::from(path)], directory.map(Path::new)).map(|paste| paste.text)
     }
 
     #[test]
@@ -195,11 +238,13 @@ mod tests {
         let paths = ["/w/a.rs", "/w/src/b.rs"].map(PathBuf::from);
 
         assert_eq!(
-            paste_text(&paths[..1], Some(Path::new("/w"))).unwrap(),
+            paste_paths(&paths[..1], Some(Path::new("/w")))
+                .unwrap()
+                .text,
             "\x1b[200~ @a.rs \x1b[201~"
         );
         assert_eq!(
-            paste_text(&paths, Some(Path::new("/w"))).unwrap(),
+            paste_paths(&paths, Some(Path::new("/w"))).unwrap().text,
             "\x1b[200~ @a.rs \x1b[201~\x1b[200~ @src/b.rs \x1b[201~"
         );
     }
@@ -243,7 +288,7 @@ mod tests {
             ];
 
             assert_eq!(
-                paste_text(&paths, Some(Path::new("/w"))),
+                paste_paths(&paths, Some(Path::new("/w"))),
                 Err(PasteError::UnsafeName),
                 "{name:?}"
             );
@@ -255,6 +300,31 @@ mod tests {
         let failures = failures_of("rex".into(), Err(PasteError::NoPane), &["a", "b"]);
 
         assert_eq!(failures, [PasteError::NoPane, PasteError::NoPane]);
+    }
+
+    #[test]
+    fn a_paste_that_arrives_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let rex = script(dir.path(), "exit 0");
+        let pane = pane("block:O", Some("block:T"));
+
+        let (paster, outcomes) = Paster::spawn(rex, pane);
+        paster.submit(paste_review("Fix\nthis"));
+        drop(paster);
+
+        let arrived = Pasted {
+            kind: PasteKind::Review,
+            outcome: Ok(()),
+        };
+        assert_eq!(outcomes.iter().collect::<Vec<_>>(), [arrived]);
+    }
+
+    #[test]
+    fn a_review_is_one_paste() {
+        assert_eq!(
+            paste_review("Fix\nthis").text,
+            "\x1b[200~Fix\nthis\x1b[201~"
+        );
     }
 
     #[test]

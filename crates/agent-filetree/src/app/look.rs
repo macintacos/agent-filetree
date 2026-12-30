@@ -129,6 +129,9 @@ enum Asked {
     Directly,
     /// As the rung above the open file: its page gets the keys, and without room nothing changes.
     AsRung,
+    /// To review in: the file keeps showing as it does under the review, and without room nothing
+    /// changes.
+    ForReview,
 }
 
 /// Where a look shows its preview.
@@ -315,7 +318,7 @@ impl App {
         let is_gone = self
             .preview_path()
             .is_some_and(|path| self.row_of(path).is_none());
-        if is_gone && self.is_look_open() {
+        if is_gone && self.is_look_open() && !self.is_reviewing() {
             self.close_look();
             self.close_file();
         }
@@ -377,8 +380,21 @@ impl App {
         self.look.place.is_some()
     }
 
+    /// Asks for a look to review in, unless one is open or on its way, and says whether it did.
+    pub(super) fn ask_for_review_look(&mut self) -> bool {
+        let is_new = !self.is_look_wanted();
+        if is_new {
+            self.ask_for_look(Asked::ForReview);
+        }
+
+        is_new
+    }
+
     fn toggle_look(&mut self) {
         match self.look.stage {
+            Stage::Closed | Stage::Narrowing(_) if self.is_reviewing() => {
+                self.ask_for_look(Asked::ForReview);
+            }
             Stage::Closed | Stage::Narrowing(_) => self.ask_for_look(Asked::Directly),
             Stage::Locating { .. } | Stage::Widening { .. } | Stage::Open { .. } => {
                 self.close_look();
@@ -511,11 +527,22 @@ impl App {
 
     fn open_look(&mut self, spot: Spot, asked: Asked) {
         let before = self.preview.mode;
+        if asked != Asked::ForReview {
+            self.show_across(asked);
+        }
+        if matches!(spot, Spot::Window { .. }) {
+            self.rex_requests.push(Request::WatchAgent);
+        }
+        self.look.stage = Stage::Open { spot, before };
+    }
+
+    /// Shows the file beside the tree, with the keys where `asked` puts them.
+    fn show_across(&mut self, asked: Asked) {
         if self.is_peek_on_cursor() {
             self.land_on_peeks_change();
         }
 
-        let has_keys = asked == Asked::AsRung || matches!(before, Mode::Page { .. });
+        let has_keys = asked == Asked::AsRung || matches!(self.preview.mode, Mode::Page { .. });
         self.show_in(if has_keys {
             let back = Back::BeforeLook;
             Mode::Page { back }
@@ -523,10 +550,6 @@ impl App {
             let back = Back::Look;
             Mode::Beside { back }
         });
-        if matches!(spot, Spot::Window { .. }) {
-            self.rex_requests.push(Request::WatchAgent);
-        }
-        self.look.stage = Stage::Open { spot, before };
     }
 
     /// Lays the look out in `frame`, once per frame before anything is drawn: opens a look that

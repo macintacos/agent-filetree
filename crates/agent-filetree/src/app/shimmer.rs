@@ -350,7 +350,7 @@ impl App {
         now: SystemTime,
         does: impl Fn(Option<theme::shimmer::Shimmer>, u16) -> bool,
     ) -> bool {
-        if !self.is_shimmer_on() || self.is_page_covering() {
+        if !self.is_shimmer_on() || self.is_tree_covered() {
             return false;
         }
         let Some(touches) = self.shown_touches() else {

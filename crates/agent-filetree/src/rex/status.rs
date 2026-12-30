@@ -27,7 +27,9 @@ pub enum ReportedState {
 }
 
 impl ReportedState {
-    fn waits_for_user(self) -> bool {
+    /// Whether a dialog or a question of the agent's waits for the user.
+    #[must_use]
+    pub fn waits_for_user(self) -> bool {
         matches!(self, Self::NeedsPermission | Self::NeedsUser)
     }
 
