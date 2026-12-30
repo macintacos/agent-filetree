@@ -14,6 +14,7 @@ use super::page::Page;
 use super::preview::Region;
 use super::row_lines::RowLines;
 use super::step;
+use super::unfold::Unfold;
 use super::view::{Direction, View};
 use super::watcher_health::WatcherHealth;
 use super::{App, Cause, Flow, Selection};
@@ -327,6 +328,7 @@ impl App {
         self.note_project(fs);
         self.arrival = Some(FrameClock::default());
         self.glide = Glide::default();
+        self.unfold = Unfold::default();
         // Their ids name nodes of the old tree.
         self.rows.clear();
         self.selection = Selection::default();

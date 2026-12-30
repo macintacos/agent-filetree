@@ -22,7 +22,8 @@ use super::{App, Cause, Flow, Notice, ShownTouches, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer, whether a changed file's row moves, whether
 /// a row's menu grows open, whether the tree glides to where a jump goes, whether a fast scroll
-/// slows to its rest, and whether the tree's rows fade in on a new root.
+/// slows to its rest, whether a folder's rows come out of it, and whether the tree's rows fade in on
+/// a new root.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shimmer {
@@ -295,6 +296,7 @@ impl App {
         self.note_named(now);
         // Last, because it measures how far the steps above moved the view.
         self.glide(now);
+        self.unfold(now);
     }
 
     /// The shown family's touches under the root that reveal their file and whose calls run at

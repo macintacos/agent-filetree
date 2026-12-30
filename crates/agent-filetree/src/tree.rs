@@ -123,13 +123,19 @@ impl Row {
 }
 
 /// One row, whatever else shows; see [`Row::key`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RowKey {
     id: NodeId,
     is_rest: bool,
 }
 
 impl RowKey {
+    /// The key of the row that names `id`.
+    #[must_use]
+    pub fn of(id: NodeId) -> Self {
+        Self { id, is_rest: false }
+    }
+
     /// The row's [`Row::id`].
     #[must_use]
     pub fn id(self) -> NodeId {

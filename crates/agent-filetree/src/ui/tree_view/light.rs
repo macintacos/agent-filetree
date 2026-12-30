@@ -1,5 +1,7 @@
 //! What lights a row up: the shimmer of each call that touches it.
 
+use std::path::Path;
+
 use agent_filetree::theme::shimmer::{self, Lighting, Shimmer};
 use agent_filetree::theme::signs::Sign;
 use agent_filetree::theme::{self, Light};
@@ -180,6 +182,37 @@ impl TreeView<'_> {
             }
             let looks = lights.looks(cell).into_iter();
             lay(&mut buf[(x, area.y)], looks, &colours);
+        }
+    }
+
+    /// Lights the icon and name in `cells` of a folder that has just opened, in the colour of the
+    /// newest call at work inside it. A folder the user opens with no agent in it gets none.
+    pub(super) fn draw_opening(&self, subject: &Subject<'_>, cells: Rect, buf: &mut Buffer) {
+        let (Some(strength), Some(touches), true) = (subject.opening, &self.touches, self.shimmers)
+        else {
+            return;
+        };
+        let is_at_work = |path: &Path, touch: &Touch| {
+            let shimmer = self.cascades.shimmer(touch, path, self.now);
+            touches.is_lighting(touch) && shimmer.is_none_or(|light| light.is_lit(cells.width))
+        };
+        let newest = touches
+            .within(&subject.path)
+            .filter(|(path, touch)| !touches.leaves_out(path) && is_at_work(path, touch))
+            .max_by_key(|(_, touch)| touch.at);
+        let Some((_, touch)) = newest else {
+            return;
+        };
+
+        let colour = self.light_colour(subject, touch);
+        let light = [self.shades.light(subject.ground(), colour)];
+        let look = Lighting {
+            tint: strength,
+            glow: strength * 0.5,
+            ..Lighting::default()
+        };
+        for at in cells.positions() {
+            lay(&mut buf[at], [(colour, look)].into_iter(), &light);
         }
     }
 }

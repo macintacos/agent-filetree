@@ -334,7 +334,7 @@ impl App {
             self.place_target(page, Target::Page);
         }
 
-        let lines = self.tree_lines();
+        let lines = self.drawn_lines();
         for (line, area) in (self.drawn_offset()..lines.len()).zip(tree.rows()) {
             let index = match lines.at(line) {
                 Some(LineAt::Row(index)) => index,
@@ -748,7 +748,7 @@ impl App {
             .filter(|&at| !self.is_by_finger() && self.mouse.tree.contains(at))?;
         let line = self.drawn_offset() + usize::from(at.y - self.mouse.tree.y);
 
-        match self.tree_lines().at(line)? {
+        match self.drawn_lines().at(line)? {
             LineAt::Row(row) => Some(row),
             LineAt::Block(_) => None,
         }

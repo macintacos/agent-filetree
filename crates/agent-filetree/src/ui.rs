@@ -161,7 +161,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let (row, below) = if app.is_page_covering() {
         (pane.y, under_header)
     } else {
-        let line = app.tree_lines().line_of(app.cursor());
+        let line = app.drawn_lines().line_of(app.cursor());
         let columns = Rect {
             y: body.y,
             height: body.height,
@@ -296,7 +296,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             tree: app.tree(),
             rows: app.rows(),
             offset: app.drawn_offset(),
-            lines: app.tree_lines(),
+            lines: app.drawn_lines(),
             cursor,
             hovered: app.hovered_row(),
             menu_button: app.menu_button(),
@@ -316,6 +316,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             touches: app.shown_touches(),
             shimmers: app.is_shimmer_on(),
             cascades: app.cascades(),
+            unfold: app.unfolding(),
             shades: app.shades(),
             cursor_state: app.tree_cursor_state(),
         },
@@ -323,6 +324,14 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     );
     if let Some(age) = app.time_arrival(now) {
         raise(frame.buffer_mut(), &app.shades(), area, age);
+    }
+    if !app.unfolding().is_at_rest() {
+        let lines = app.drawn_lines();
+        for (line, cells) in (app.drawn_offset()..).zip(area.rows()) {
+            if let Some(percent) = app.row_unfolded(lines, line) {
+                raise_text(frame.buffer_mut(), &app.shades(), cells, percent);
+            }
+        }
     }
 
     peek::draw(frame, app, area, now);
@@ -1257,6 +1266,45 @@ pub(crate) mod tests {
             row.iter()
                 .any(|cell| cell.fg == theme::call_color(Some(agent_filetree_core::Badge::Read)))
         );
+    }
+
+    #[test]
+    fn a_folder_the_agent_opens_lights_up_and_its_file_slides_out_of_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        app.set_shades(&van_helsing_shades());
+        render_sized(&mut app, 60, 24);
+        app.advance(test_fs::now(), &fs);
+        let read = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
+            at: test_fs::NOW_MS,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Started)
+        }]);
+        for followed in [session(Some("ses_a")), read] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+
+        // Where the file's name starts, and the colour of the folder's.
+        let mut look = |ms| {
+            let waited = Duration::from_millis(ms);
+            app.advance(test_fs::now() + waited, &fs);
+            let terminal = render_after(&mut app, (60, 24), waited);
+            let start = |name: &str| {
+                let rows = (0..24).map(|y| (y, row_text(&terminal, y)));
+                let mut found = rows.filter_map(|(y, row)| Some((row.find(name)?, y)));
+                found.next().unwrap()
+            };
+            let (x, y) = start("docs");
+            let buffer = terminal.backend().buffer();
+            (
+                start("config.md").0,
+                buffer[(u16::try_from(x).unwrap(), y)].fg,
+            )
+        };
+        let [(first, lit), (last, at_rest)] = [look(0), look(400)];
+
+        assert!(first < last, "{first} {last}");
+        assert_ne!(lit, at_rest);
     }
 
     #[test]

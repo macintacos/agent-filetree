@@ -29,8 +29,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    ActivitySection, Cascades, ColumnChoice, CursorState, LineAt, Marks, MenuButton, RepoView,
-    RowLines, ShownTouches, Tallied, epoch_millis, is_searched,
+    ActivitySection, Cascades, ColumnChoice, Coming, CursorState, LineAt, Marks, MenuButton,
+    RepoView, RowLines, ShownTouches, Tallied, Unfold, epoch_millis, is_searched,
 };
 use crate::ui::feed::elapsed;
 use crate::ui::tree_view::light::Lights;
@@ -102,6 +102,8 @@ pub struct TreeView<'a> {
     pub shimmers: bool,
     /// When each light starts and what it does, the file in flight, and the counts that run.
     pub cascades: &'a Cascades,
+    /// The rows coming out of a folder that opens.
+    pub unfold: &'a Unfold,
     pub shades: Shades,
     pub cursor_state: CursorState,
 }
@@ -215,6 +217,10 @@ struct Subject<'a> {
     file: Option<&'a FileBadge>,
     /// Whether it is where a file was before a call moved it within the tree.
     has_moved: bool,
+    /// How far it is on its way out of the folder that holds it.
+    coming: Option<Coming>,
+    /// How strongly it is lit, from 0 to 1, for being a folder that has just opened.
+    opening: Option<f32>,
 }
 
 /// Whether the user is on a row, and how.
@@ -236,9 +242,16 @@ impl Subject<'_> {
             .filter(|_| !self.has_moved)
     }
 
-    /// The column its icon starts in.
+    /// The column its icon starts in. A new row slides there from its folder's.
     fn icon_x(&self, columns: &Columns) -> u16 {
-        columns.indent.saturating_mul(saturate(self.row.depth))
+        let of_depth = |depth: usize| columns.indent.saturating_mul(saturate(depth));
+        let rests = of_depth(self.row.depth);
+
+        self.coming.map_or(rests, |Coming { way, from_depth }| {
+            let from = of_depth(from_depth);
+            let gone = u64::from(rests.saturating_sub(from)) * way;
+            from + u16::try_from((gone + 500) / 1000).unwrap_or(0)
+        })
     }
 
     fn is_folder(&self) -> bool {
@@ -329,6 +342,8 @@ impl<'a> TreeView<'a> {
             file,
             has_moved: row.is_ghost()
                 && moved_to.is_some_and(|to| to.starts_with(self.tree.root())),
+            coming: self.unfold.coming(self.rows, index),
+            opening: self.unfold.opening(index),
             path,
         }
     }
@@ -436,6 +451,7 @@ impl<'a> TreeView<'a> {
         }
 
         self.draw_lights(&lights, subject, &columns, area, buf);
+        self.draw_opening(subject, clamped(area, icon_x..name_end), buf);
         if subject.menu_button == Some(MenuButton::Lit) {
             ground::light_button(buf, button, &self.shades);
         }
@@ -1089,6 +1105,7 @@ mod tests {
         marks: Marks,
         activity: ActivitySection,
         cascades: Cascades,
+        unfold: Unfold,
         tools: ToolSigns,
     }
 
@@ -1124,6 +1141,7 @@ mod tests {
                 marks: Marks::default(),
                 activity: ActivitySection::default(),
                 cascades: Cascades::default(),
+                unfold: Unfold::default(),
                 tools: ToolSigns::default(),
                 tree,
             }
@@ -1238,6 +1256,7 @@ mod tests {
                 }),
                 shimmers: true,
                 cascades: &self.cascades,
+                unfold: &self.unfold,
                 shades: Shades::default(),
                 cursor_state: CursorState::Keys,
             }
