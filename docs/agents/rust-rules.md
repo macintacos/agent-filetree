@@ -41,6 +41,15 @@ and draws each frame.
   `App::light_on_disk` in `app/on_disk.rs` lists each folder under the root that the
   watcher saw change since the last frame, shown or not, to tell files from folders. It
   lists none when there are more than `FOUND_LIMIT` (200).
+- **Reading ignore rules may run on the loop.** `App::note_ignored` in `app/ignored.rs`
+  reads the `.gitignore` in each folder above a path that the agent touched, that changed
+  on disk or that a prompt named, up to its repo's top, and the repo's `info/exclude`.
+  `App::keep_ignored` does the same at each read of git, for the paths it found ignored.
+  `IgnoreRules` reads each file once for each batch of paths, and `note_ignored` judges a
+  path once between two reads of git. Nothing caps the number of folders read. None is
+  needed, because the topmost ignored folder settles the answer for all in it, so a build
+  that fills one adds no reads inside it. Waiting for git instead would let a frame open
+  an ignored folder.
 - **Resolving edited paths may run on the loop.** `OutsideWrites::record` resolves each
   path an edit names, up to 2,000 calls each time a session's history loads, and `follow`
   looks for a `.git` in each folder above a new session's directory. When a session starts

@@ -32,8 +32,8 @@ must also hold from 28 to 48 columns and at 16 rows.
 - **Show every operation as it happens.** The lights are what the user watches, so each
   call gets one. It starts once the harness has named the file and the row shows, and a
   quick call after another never swallows the first one's light.
-- **Let what git ignores stay in the background.** Work on it opens nothing and lights
-  quietly.
+- **Let what git ignores stay in the background.** Work on it opens nothing, and lights
+  quietly on ignored rows alone.
 - **Take every hue from the terminal's ANSI slots, and work out the greys.** The
   terminal's theme then supplies every colour, in dark and light, unless the user's
   `[theme.palette]` replaces a slot's, and agent-filetree ships no theme of its own. The

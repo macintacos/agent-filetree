@@ -17,13 +17,15 @@ Each release has a section here, which becomes its GitHub release notes.
 
 - **Draws every diff itself.** A page of 60 columns or more used to show a diff as the pager in your git config drew it, such as delta. It now looks as it does in a narrow pane, with line numbers. `]c` steps through its changes one by one, and `42G` goes to line 42.
 - **Keeps the icon of a file's type and of a folder.** What the agent does now changes the icon's colour, and its sign stands at the right end of the row. The sign used to take the icon's place.
-- Lights files that git ignores, more faintly than others, when their row or a folder above them already shows. These files used to stay dark. The agent's work on them still opens no folder.
+- Lights files that git ignores, more faintly than others, when their row or an ignored folder above them already shows. These files used to stay dark. The agent's work on them still opens no folder. Naming a file that git ignores with `@` in a prompt no longer opens its folder. Press `zg`, or set `gitignored = true` under `[activity]`, to open it.
+- Greys a folder whose own `.gitignore` ignores everything in it, such as `.ruff_cache`, like any other folder that git ignores.
 - Draws a peek on your terminal's own background, beside a thin line, in place of a grey block.
 - Gives code the colours your terminal's theme picks for it, such as strings in yellow, functions in green and comments in its comment colour, so a peek and a page look closer to your editor.
 - Works with a mouse or a trackpad on an iPad as on a computer. In Rex's iPad app, a click acts on the row under the pointer, a right-click opens that row's menu, a drag marks rows or resizes the feed, and scrolling moves the rows and not the highlight. It used to treat a mouse there as a finger. Rex's app doesn't report where the pointer goes until you click or scroll, so nothing lights as you point at it, and scrolling moves the highlight until your first click. Taps and swipes work as before.
 
 ### Fixed
 
+- Keeps a folder that git ignores closed when a command has just made it. A `.venv` or a build folder used to open to all its files.
 - Shows a light for every call on a file. When the agent read a file and then edited it, or edited it twice in quick succession, the second call used to cut the first one's light short, and a quick edit often showed no light at all.
 - Puts out a file's light as soon as you interrupt Claude Code or its turn fails. It used to stay lit until your next prompt, or for two minutes. This needs the plugin of this release.
 

@@ -6,6 +6,21 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2026-12-30: What git ignores never opens by itself, and lights ignored rows alone
+
+- **Asked:** "only the folder itself should animate if it's currently visible, and only
+  the ignored files that are *already visible* should animate. we should not be opening
+  these folders automatically in any situation".
+- **Won:** a call on an ignored file opens no folder, and lights only its own row or the
+  nearest ignored folder's that shows. A closed folder that git doesn't ignore stays dark.
+  The companion reads git's ignore rules on disk before each frame decides.
+- **Why they opened:** the tree knew only what its last read of git had named, so a
+  `.venv` that a command had just made passed for a folder the user cares about.
+- **Replaces:** the light on the nearest row of any kind, below, and `@` in a prompt
+  opening the folders above a file that git ignores.
+- **Costs:** work on an ignored file inside a closed folder that git doesn't ignore shows
+  only in the feed and the corner. `zg` still shows it all.
+
 ## 2026-12-30: A mode to review a branch in
 
 - **Asked:** "put the agent-filetree into a 'mode' where I can actually review the code

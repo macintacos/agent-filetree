@@ -123,6 +123,7 @@ The tree stays where it is when:
 
 - The file doesn't exist, or is outside the tree's root.
 - The tree [hides the file by its name](config.md#config-keys). The footer says nothing.
+- Git ignores the file, unless [`zg`](#shimmer) or `activity.gitignored` is on.
 - You pressed a key or used the mouse in the companion in the last 5 seconds.
 - A palette or the search prompt is open, or the feed or a page has the keys.
 - You sent the prompt more than 10 seconds ago, as when the companion opens later.
@@ -190,9 +191,11 @@ marks a merge conflict and a broken link.
 `I` adds the age of every row, its lines from 44 columns and its size from 52, until you
 press it again or quit. [`tree.columns`](config.md#config-keys) picks which it may add.
 While a call runs on a file, or inside a closed folder, the row that would show an age
-shows how long the call has run instead, as in `14s`, in cyan. A name too long for the
-pane loses its middle. What doesn't fit beside a whole name goes: the older signs first,
-then the counts, then the newest sign.
+shows how long the call has run instead, as in `14s`, in cyan. A closed folder that git
+doesn't ignore says nothing of a call on an ignored file inside it, unless
+[`zg`](#shimmer) or `activity.gitignored` is on. A name too long for the pane loses its
+middle. What doesn't fit beside a whole name goes: the older signs first, then the counts,
+then the newest sign.
 
 `H` shows or hides the files and folders whose names start with a dot, until you quit, and
 the footer says which. [`tree.show_dotfiles`](config.md#config-keys) sets how they start.
@@ -407,18 +410,29 @@ it names without a wildcard, and whose delete the exit status proves, lights and
 badge. When the agent's own search tool finds more than 200 files, the folder it searched
 lights instead.
 
-A call on something inside a folder that stays closed lights the folder's row.
+A call on something inside a folder that stays closed lights the folder's row, unless git
+ignores the file and not the folder.
 
 A file that git ignores opens no folder, so a build doesn't fill the tree. A call on one
-lights the file's own row when that already shows, or else the closest folder above it
-that does. When one command's changes would light more than 200 such rows, they light the
-topmost ignored folder above each file instead. They light nothing more where no folder
-above is ignored, or when there are more than 200 such folders. The light of a call on an
-ignored file is half as strong as others, whichever row it falls on, and so is its glow.
-The signs on an ignored row are fainter too, and its name keeps no colour. `zg` treats
-these files like any other until you quit: they open folders and light at full strength.
-[`activity.gitignored`](config.md#config-keys) sets how it starts. The feed lists their
-calls either way.
+lights the file's own row when that already shows, or else the closest ignored folder
+above it that does. That light is half as strong as others, and so is its glow. The signs
+on an ignored row are fainter too, and its name keeps no colour.
+
+- **A folder a tool has just made**, such as `.venv`, stays closed from the start when git
+  ignores it.
+- **A folder whose own `.gitignore` ignores everything in it**, such as `.ruff_cache`,
+  counts as ignored.
+- **A file that git tracks** opens its folder even when a line in `.gitignore` matches it,
+  except in a repository below the tree's root.
+- **When neither row shows**, nothing lights: a closed folder that git doesn't ignore
+  doesn't light for the ignored files in it.
+- **When one command's changes to ignored files would light more than 200 rows**, they
+  light the topmost ignored folder above each file instead. They light nothing more where
+  no folder above is ignored, or when there are more than 200 such folders.
+
+`zg` treats these files like any other until you quit: they open folders and light at full
+strength. [`activity.gitignored`](config.md#config-keys) sets how it starts. The feed
+lists their calls either way.
 
 Once its light has gone, a touched name keeps a soft glow in the call's colour that fades
 over eight seconds, and the icon's colour fades with it. So the files of the agent's last
