@@ -1082,6 +1082,7 @@ mod tests {
                 at: changed_at,
                 changed_at: Some(changed_at),
                 moved_to: None,
+                done: agent_filetree_core::Done::default(),
             };
             self.badges.insert(at(path), file);
             self.refresh();
@@ -1101,6 +1102,7 @@ mod tests {
                 at: read_at,
                 changed_at: None,
                 moved_to: None,
+                done: agent_filetree_core::Done::default(),
             };
             self.badges.insert(at(path), file);
             self

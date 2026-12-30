@@ -32,6 +32,14 @@ pub const FOUND_REVEALED: usize = 10;
 pub const RUN_CAP: Duration = Duration::from_millis(RUN_CAP_MS);
 const RUN_CAP_MS: u64 = 120_000;
 
+/// How long a row holds an ended touch once newer calls start on it. The companion asserts as it
+/// compiles that no light's glow outlasts this, so a quick next call never cuts one short.
+pub const LIT_FOR: Duration = Duration::from_millis(LIT_FOR_MS);
+const LIT_FOR_MS: u64 = 12_000;
+
+/// The most ended touches a row holds, however quickly its calls come.
+pub const ENDED_TOUCHES: usize = 8;
+
 /// Every session family's state, keyed by root session id.
 #[derive(Debug, Default)]
 pub struct Store {
@@ -47,10 +55,10 @@ pub struct Store {
 // past [`RUN_CAP`] if that ever matters.
 #[derive(Debug)]
 pub struct Family {
-    /// Each file's one badge.
+    /// What the family did to each file.
     pub badges: BTreeMap<PathBuf, FileBadge>,
-    /// Each row's touches, one per call: one touch at its newest start (the earliest held),
-    /// and every older call's still running when the newest started.
+    /// Each row's touches, one per call: every one still running when the newest started, and the
+    /// last [`ENDED_TOUCHES`] of those that ended at most [`LIT_FOR`] before.
     pub touches: BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
@@ -154,8 +162,7 @@ fn redelivers(held: &Activity, again: &Activity) -> bool {
                 }
 }
 
-/// The one mark a file keeps for what the family did to it. A read never replaces another
-/// badge, and an edit keeps a created file `Created`.
+/// A kind of thing the family did to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Badge {
     Read,
@@ -166,9 +173,12 @@ pub enum Badge {
     Pushed,
 }
 
-/// A file's badge, and when succeeded calls last touched it. Times are epoch milliseconds.
+/// What succeeded calls did to a file, and when they last touched it. Times are epoch
+/// milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileBadge {
+    /// The one badge that sums up the file. A read never replaces another, and an edit keeps a
+    /// created file `Created`; `done` has them all.
     pub badge: Badge,
     /// The last touch, a read included.
     pub at: u64,
@@ -176,6 +186,37 @@ pub struct FileBadge {
     pub changed_at: Option<u64>,
     /// Where the last touch moved the file; `None` when it did anything else.
     pub moved_to: Option<PathBuf>,
+    /// Each kind of thing calls did to the file. A push takes the place of the commit it sends.
+    pub done: Done,
+}
+
+/// Each kind of thing done, once, with when it was last done in epoch milliseconds, the last one
+/// last.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Done(Vec<(Badge, u64)>);
+
+impl Done {
+    /// Notes that `badge` was done at `at`, after what was noted at the same time.
+    pub fn note(&mut self, badge: Badge, at: u64) {
+        let known = self.0.iter().position(|&(known, _)| known == badge);
+        let at = known.map_or(at, |index| self.0.remove(index).1.max(at));
+
+        let end = self.0.partition_point(|&(_, noted)| noted <= at);
+        self.0.insert(end, (badge, at));
+    }
+
+    /// Puts a push at `at` in the place of the commit it sends, if there is one by then.
+    fn push_commit(&mut self, at: u64) {
+        let is_sent = |&(badge, noted): &(Badge, u64)| badge == Badge::Committed && noted <= at;
+        if let Some(index) = self.0.iter().position(is_sent) {
+            self.0.remove(index);
+            self.note(Badge::Pushed, at);
+        }
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (Badge, u64)> + '_ {
+        self.0.iter().copied()
+    }
 }
 
 /// One call's touch of a row, from the call's first record of the row to its end. Times are
@@ -191,7 +232,7 @@ pub struct Touch {
     /// runs the files it names, or a push, switch, checkout or PR call.
     pub badge: Option<Badge>,
     /// Whether a closed folder opens to show the row: the call read, changed or committed the file,
-    /// even if it failed, or the file changed on disk while the call ran, or it is among the first
+    /// even if it failed, or [`Store::files_changed`] added it, or it is among the first
     /// [`FOUND_REVEALED`] the call found or named.
     pub reveals: bool,
     /// Where the call moved the file; `None` when it did anything else.
@@ -240,8 +281,7 @@ pub struct FeedLine {
     pub tool: String,
     /// From the call's first record.
     pub kind: Kind,
-    /// From the call's first record: the subagent's type, such as `explore`, when its agent
-    /// reports one.
+    /// The first subagent type any phase reported, such as `explore`.
     pub agent_type: Option<String>,
     /// From the call's first record: the subagent that made the call — its agent id, or its
     /// session id when it ran in a child session; `None` for the root session's own calls.
@@ -342,6 +382,15 @@ impl Store {
         let shown = self.shown.as_ref();
         if let Some(family) = shown.and_then(|root| self.families.get_mut(root)) {
             family.files_changed(call_id, files, at);
+        }
+    }
+
+    /// Adds a change at or below each of `paths`, seen as [`Store::files_changed`]'s are, to the
+    /// call `call_id`: a touch that opens no folder, and that the call's line does not name.
+    pub fn changed_below(&mut self, call_id: &str, paths: &BTreeSet<PathBuf>, at: u64) {
+        let shown = self.shown.as_ref();
+        if let Some(family) = shown.and_then(|root| self.families.get_mut(root)) {
+            family.changed_below(call_id, paths, at);
         }
     }
 
@@ -544,6 +593,9 @@ impl Family {
         line.at = line.at.max(activity.at);
 
         line.write_kind = line.write_kind.or(activity.write_kind);
+        if line.agent_type.is_none() {
+            line.agent_type.clone_from(&activity.agent_type);
+        }
         if line.commit.is_none() {
             line.commit.clone_from(&activity.commit);
         }
@@ -558,7 +610,7 @@ impl Family {
     /// an empty one, and only while the touch runs. Another call's record adds its own touch,
     /// unless it starts a call that already finished, as a replayed start does. A succeeded,
     /// failed or denied record then ends every touch of its call, and each row the record names
-    /// drops the touches that ended by its newest touch's start.
+    /// drops the touches [too old to be lit](drop_dark).
     fn light(&mut self, activity: &Activity) {
         let replayed_start =
             activity.phase == Phase::Started && self.has_finished(&activity.call_id);
@@ -605,18 +657,18 @@ impl Family {
 
         for path in &activity.paths {
             if let Some(row) = self.touches.get_mut(path) {
-                drop_ended(row);
+                drop_dark(row);
             }
         }
     }
 
     /// See [`Store::files_changed`].
     fn files_changed(&mut self, call_id: &str, files: &[PathBuf], at: u64) {
-        let mut newest_first = self.feed.iter_mut().rev();
-        let Some(line) = newest_first.find(|line| line.call_id == call_id) else {
+        let Some(line) = newest_line(&mut self.feed, call_id) else {
             return;
         };
 
+        let ended = late_end(line, at);
         for file in files {
             if line.paths.contains(file) {
                 continue;
@@ -626,10 +678,30 @@ impl Family {
             let row = self.touches.entry(file.clone()).or_default();
             row.push(Touch {
                 reveals: true,
-                ended: (line.outcome != Outcome::InProgress).then_some(at),
+                ended,
                 ..Touch::started(at, call_id.to_owned())
             });
-            drop_ended(row);
+            drop_dark(row);
+        }
+    }
+
+    /// See [`Store::changed_below`].
+    fn changed_below(&mut self, call_id: &str, paths: &BTreeSet<PathBuf>, at: u64) {
+        let Some(line) = newest_line(&mut self.feed, call_id) else {
+            return;
+        };
+
+        let ended = late_end(line, at);
+        for path in paths {
+            let row = self.touches.entry(path.clone()).or_default();
+            if row.iter().any(|touch| touch.call_id == call_id) {
+                continue;
+            }
+            row.push(Touch {
+                ended,
+                ..Touch::started(at, call_id.to_owned())
+            });
+            drop_dark(row);
         }
     }
 
@@ -709,11 +781,24 @@ impl Family {
     }
 }
 
+/// The newest line of the call `call_id`. It takes the feed alone, so a caller can still change the
+/// family's touches while it holds the line.
+fn newest_line<'a>(feed: &'a mut VecDeque<FeedLine>, call_id: &str) -> Option<&'a mut FeedLine> {
+    feed.iter_mut().rev().find(|line| line.call_id == call_id)
+}
+
+/// When a touch seen at `at` ends if its call, whose line is `line`, is already over: at once.
+/// `None` while the call runs.
+fn late_end(line: &FeedLine, at: u64) -> Option<u64> {
+    (line.outcome != Outcome::InProgress).then_some(at)
+}
+
 /// Applies a succeeded record to the badges it changes: its own paths, or every committed
 /// file for a push. A record older than a badge leaves it.
 fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
     if is_push(activity) {
         for file in badges.values_mut() {
+            file.done.push_commit(activity.at);
             if file.badge == Badge::Committed && file.at <= activity.at {
                 file.badge = Badge::Pushed;
                 file.at = activity.at;
@@ -790,7 +875,7 @@ fn call_badge(old: Option<Badge>, activity: &Activity) -> Option<Badge> {
         .fold(old, |old, new| Some(kept(old, new)))
 }
 
-/// The badge a file keeps when a record leaves `new` on it, by [`Badge`]'s precedence.
+/// The badge a file keeps when a record leaves `new` on it, by [`FileBadge::badge`]'s precedence.
 fn kept(old: Option<Badge>, new: Badge) -> Badge {
     match (old, new) {
         (Some(old), Badge::Read) => old,
@@ -811,7 +896,7 @@ fn set(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity, index: us
         return;
     }
 
-    let file = FileBadge {
+    let mut file = FileBadge {
         badge: kept(old.map(|old| old.badge), new),
         at,
         changed_at: match new {
@@ -819,18 +904,34 @@ fn set(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity, index: us
             Badge::Read | Badge::Committed | Badge::Pushed => old.and_then(|old| old.changed_at),
         },
         moved_to: moved_to(activity, index).cloned(),
+        done: old.map_or_default(|old| old.done.clone()),
     };
+    file.done.note(new, at);
     badges.insert(path.clone(), file);
 }
 
-/// Keeps a row's earliest-held touch at the newest start, and every touch still running then.
-fn drop_ended(row: &mut Vec<Touch>) {
+/// Drops the touches of a row that can no longer be lit once its newest call starts: those that
+/// ended more than [`LIT_FOR`] before, and all but the last [`ENDED_TOUCHES`] of the rest.
+fn drop_dark(row: &mut Vec<Touch>) {
     let newest = row.iter().map(|touch| touch.at).max().unwrap_or_default();
-    let mut kept_newest = false;
+    row.retain(|touch| newest <= touch.ended_at().saturating_add(LIT_FOR_MS));
+
+    // By end and then call, so a record delivered again never changes which ones stay.
+    let mut ended: Vec<(u64, &str)> = row
+        .iter()
+        .filter(|touch| !touch.is_running(newest))
+        .map(|touch| (touch.ended_at(), touch.call_id.as_str()))
+        .collect();
+    let Some(last_dropped) = ended.len().checked_sub(ENDED_TOUCHES + 1) else {
+        return;
+    };
+    ended.sort_unstable();
+
+    let (at, call_id) = ended[last_dropped];
+    let call_id = call_id.to_owned();
     row.retain(|touch| {
-        let first_newest = touch.at == newest && !kept_newest;
-        kept_newest |= first_newest;
-        first_newest || touch.is_running(newest)
+        touch.is_running(newest)
+            || (touch.ended_at(), touch.call_id.as_str()) > (at, call_id.as_str())
     });
 }
 

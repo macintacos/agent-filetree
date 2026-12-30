@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree_core::{
-    Activity, Agent, Badge, FAMILIES, FEED_LINES, FOUND_REVEALED, FileBadge, GitAction, Kind,
-    MARKS, Outcome, Phase, RUN_CAP, Store, Touch, WriteKind,
+    Activity, Agent, Badge, ENDED_TOUCHES, FAMILIES, FEED_LINES, FOUND_REVEALED, FileBadge,
+    GitAction, Kind, LIT_FOR, MARKS, Outcome, Phase, RUN_CAP, Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -147,6 +147,73 @@ fn touch_of<'a>(store: &'a Store, root: &str, path: &str) -> &'a Touch {
 fn badge_of(store: &Store, path: &str) -> (Badge, u64) {
     let file = &family(store).badges[Path::new(path)];
     (file.badge, file.at)
+}
+
+/// What was done to `path` in family `r`, the last thing last.
+#[track_caller]
+fn done_to(store: &Store, path: &str) -> Vec<Badge> {
+    let file = &family(store).badges[Path::new(path)];
+    file.done.iter().map(|(badge, _)| badge).collect()
+}
+
+#[test]
+fn a_file_keeps_each_kind_of_thing_done_to_it_in_the_order_last_done() {
+    use Badge::{Committed, Created, Edited, Pushed, Read};
+    let created = written(WriteKind::Created, &["/w/a"], 1);
+    let edited = written(WriteKind::Modified, &["/w/a"], 3);
+    let records = [
+        created,
+        read("/w/a", 2),
+        edited,
+        read("/w/a", 4),
+        commit(&["/w/a"], 5),
+    ];
+
+    for (count, expected) in [
+        (1, &[Created][..]),
+        (2, &[Created, Read]),
+        (3, &[Created, Read, Edited]),
+        (4, &[Created, Edited, Read]),
+        (5, &[Created, Edited, Read, Committed]),
+    ] {
+        assert_eq!(done_to(&fold(&records[..count]), "/w/a"), expected);
+    }
+
+    let mut store = fold(&records);
+    store.apply(&push(6));
+    assert_eq!(done_to(&store, "/w/a"), [Created, Edited, Read, Pushed]);
+
+    // Hooks can hand their records over in another order than the calls had.
+    let mut late = records.to_vec();
+    late.swap(1, 4);
+    assert_eq!(
+        done_to(&fold(&late), "/w/a"),
+        [Created, Edited, Read, Committed]
+    );
+}
+
+#[test]
+fn a_push_sends_a_files_last_commit_whatever_was_done_to_it_since() {
+    use Badge::{Committed, Edited, Pushed, Read};
+    let a = "/w/a";
+    let edited_since = vec![commit(&[a], 1), write(a, 2), push(3)];
+    // A push that arrives behind a full window of newer records folds after all of them.
+    let then_a_late_push = |mut records: Vec<Activity>| {
+        records.extend((10..).take(MARKS).map(|at| read("/w/b", at)));
+        records.push(push(5));
+        records
+    };
+
+    for (records, expected) in [
+        (edited_since, &[Edited, Pushed][..]),
+        (
+            then_a_late_push(vec![commit(&[a], 1), read(a, 9)]),
+            &[Pushed, Read],
+        ),
+        (then_a_late_push(vec![commit(&[a], 9)]), &[Committed]),
+    ] {
+        assert_eq!(done_to(&fold(&records), a), expected);
+    }
 }
 
 #[test]
@@ -505,6 +572,25 @@ fn every_file_a_command_changes_on_disk_is_revealed() {
     for name in &names {
         assert!(touch_of(&store, "r", name).reveals, "{name}");
     }
+}
+
+#[test]
+fn a_change_below_a_path_ends_with_its_call_and_reveals_nothing() {
+    let shell = |phase, at| Activity {
+        kind: Kind::Shell,
+        at,
+        ..record("r", "c1", phase)
+    };
+    let mut store = fold(&[shell(Phase::Started, 0)]);
+    store.show("r");
+
+    for at in [1, 2] {
+        store.changed_below("c1", &[PathBuf::from("/w/target")].into(), at);
+    }
+    store.apply(&shell(Phase::Succeeded, 5));
+
+    let touch = touch_of(&store, "r", "/w/target");
+    assert_eq!((touch.at, touch.ended_at(), touch.reveals), (1, 5, false));
 }
 
 /// The start of a call that deletes `list`, at 1.
@@ -1230,22 +1316,50 @@ fn overlapping_calls_keep_a_row_running_until_the_last_ends() {
     assert_eq!(latest, Some(5));
 }
 
-#[test]
-fn a_touch_that_ended_before_a_newer_call_starts_is_dropped() {
-    let store = fold(&drop_sequence());
+fn calls_on_a(store: &Store) -> Vec<&str> {
+    let row = row(store, "/w/a").iter();
+    row.map(|touch| touch.call_id.as_str()).collect()
+}
 
-    let calls: Vec<&str> = row(&store, "/w/a")
-        .iter()
-        .map(|touch| touch.call_id.as_str())
-        .collect();
-    assert_eq!(calls, ["c2"]);
+#[test]
+fn a_touch_outlives_the_calls_that_start_while_it_can_still_be_lit() {
+    let lit_for = u64::try_from(LIT_FOR.as_millis()).unwrap();
+    let c1 = started_on_a("c1", 1);
+
+    for (starts, expected) in [
+        (3, &["c1", "c2"][..]),
+        (2 + lit_for, &["c1", "c2"]),
+        (3 + lit_for, &["c2"]),
+    ] {
+        let store = fold(&[c1.clone(), ended(&c1, 2), started_on_a("c2", starts)]);
+        assert_eq!(calls_on_a(&store), expected, "c2 starts at {starts}");
+    }
+}
+
+#[test]
+fn a_row_holds_the_last_of_many_quick_calls() {
+    let names: Vec<String> = (10..40).map(|call| format!("c{call}")).collect();
+    let mut records = Vec::new();
+    for (name, at) in names.iter().zip(1..) {
+        let start = started_on_a(name, at);
+        records.extend([start.clone(), ended(&start, at)]);
+    }
+
+    let store = fold(&records);
+
+    let last = &names[names.len() - ENDED_TOUCHES..];
+    assert_eq!(calls_on_a(&store), last);
 }
 
 #[test]
 fn a_replayed_record_changes_no_touch() {
     let c1 = started_on_a("c1", 1);
     let same_ms_handoff = vec![c1.clone(), ended(&c1, 2), started_on_a("c2", 2)];
-    for records in [overlap(), drop_sequence(), same_ms_handoff] {
+    let many: Vec<_> = (0..20)
+        .map(|call| started_on_a(&format!("m{call}"), 1))
+        .flat_map(|start| [start.clone(), ended(&start, 2)])
+        .collect();
+    for records in [overlap(), drop_sequence(), same_ms_handoff, many] {
         let mut store = fold(&records);
         let folded = row(&store, "/w/a").clone();
 
@@ -1297,7 +1411,7 @@ fn the_feed_stays_bounded_over_a_long_session() {
     assert_eq!(fam.feed.back().expect("line").call_id, "c49999");
     assert_eq!(fam.badges.len(), 50);
     assert_eq!(fam.touches.len(), 50);
-    assert!(fam.touches.values().all(|row| row.len() == 1));
+    assert!(fam.touches.values().all(|row| row.len() == ENDED_TOUCHES));
 
     for i in 0..10_000 {
         store.apply(&record("r", &format!("u{i}"), Phase::Started));
@@ -1559,6 +1673,25 @@ fn a_subagent_line_names_its_subagent() {
     assert_eq!(feed[0].agent_type.as_deref(), Some("explore"));
     assert_eq!(feed[1].subagent.as_deref(), Some("child"));
     assert_eq!(feed[2].subagent, None);
+}
+
+#[test]
+fn a_call_reported_while_it_is_written_takes_its_agents_type_from_a_later_record() {
+    let started = Activity {
+        agent_id: Some("a1".into()),
+        ..record("r", "call_1", Phase::Started)
+    };
+    let typed = Activity {
+        agent_type: Some("explore".into()),
+        ..started.clone()
+    };
+
+    let store = fold(&[started, typed]);
+
+    assert_eq!(
+        family(&store).feed[0].agent_type.as_deref(),
+        Some("explore")
+    );
 }
 
 #[test]

@@ -11,6 +11,18 @@ expression: "badges_by_family(&store, &roots)"
                 1796585503857,
             ),
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Read,
+                        1796585502317,
+                    ),
+                    (
+                        Edited,
+                        1796585503857,
+                    ),
+                ],
+            ),
         },
     },
     "ses_db3297924ffeWC96RoA7FhAJf5": {
@@ -21,12 +33,32 @@ expression: "badges_by_family(&store, &roots)"
                 1796585470189,
             ),
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Read,
+                        1796585467129,
+                    ),
+                    (
+                        Edited,
+                        1796585470189,
+                    ),
+                ],
+            ),
         },
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Read,
             at: 1796585461647,
             changed_at: None,
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Read,
+                        1796585461647,
+                    ),
+                ],
+            ),
         },
     },
     "ses_db329bd8fffe8knbXSeMYkX3rj": {},
@@ -36,6 +68,14 @@ expression: "badges_by_family(&store, &roots)"
             at: 1796585415119,
             changed_at: None,
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Read,
+                        1796585415119,
+                    ),
+                ],
+            ),
         },
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Edited,
@@ -44,6 +84,14 @@ expression: "badges_by_family(&store, &roots)"
                 1796585424613,
             ),
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Edited,
+                        1796585424613,
+                    ),
+                ],
+            ),
         },
     },
 }

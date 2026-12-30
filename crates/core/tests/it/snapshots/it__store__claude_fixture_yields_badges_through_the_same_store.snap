@@ -11,6 +11,18 @@ expression: "badges_by_family(&store, &roots)"
                 1796585434437,
             ),
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Created,
+                        1796585434381,
+                    ),
+                    (
+                        Edited,
+                        1796585434437,
+                    ),
+                ],
+            ),
         },
         "/work/claude/sandbox/notes.md": FileBadge {
             badge: Edited,
@@ -19,12 +31,32 @@ expression: "badges_by_family(&store, &roots)"
                 1796585440721,
             ),
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Read,
+                        1796585438646,
+                    ),
+                    (
+                        Edited,
+                        1796585440721,
+                    ),
+                ],
+            ),
         },
         "/work/claude/sandbox/src/a.txt": FileBadge {
             badge: Read,
             at: 1796585431659,
             changed_at: None,
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Read,
+                        1796585431659,
+                    ),
+                ],
+            ),
         },
         "/work/claude/sandbox/src/b.txt": FileBadge {
             badge: Edited,
@@ -33,6 +65,18 @@ expression: "badges_by_family(&store, &roots)"
                 1796585434143,
             ),
             moved_to: None,
+            done: Done(
+                [
+                    (
+                        Edited,
+                        1796585434143,
+                    ),
+                    (
+                        Read,
+                        1796585439134,
+                    ),
+                ],
+            ),
         },
     },
     "9607c579-385f-4a40-aa7b-476ca61272aa": {},
