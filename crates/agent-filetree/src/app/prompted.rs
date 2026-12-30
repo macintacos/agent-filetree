@@ -26,8 +26,9 @@ impl App {
         Flow::Redraw
     }
 
-    /// Reveals the files the newest prompt named, leaving the cursor where it is. Drops the prompt
-    /// instead when it is stale or the user is busy in the companion.
+    /// Reveals the files the newest prompt named, less the gitignored ones while activity on such
+    /// files opens no folder, leaving the cursor where it is. Drops the prompt instead when it is
+    /// stale or the user is busy in the companion.
     pub(super) fn reveal_prompted(&mut self, now: SystemTime, fs: &impl Fs) {
         let Some(prompted) = self.prompted.take() else {
             return;
@@ -39,6 +40,9 @@ impl App {
         }
 
         for path in &prompted.paths {
+            if self.leaves_out(path) {
+                continue;
+            }
             if let Err(error) = self.tree.sift(path, fs) {
                 tracing::warn!(path = %path.display(), %error, "listing a folder failed");
             }
@@ -188,6 +192,21 @@ mod tests {
 
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(cursor_path(&app), under_root(".git"));
+    }
+
+    #[test]
+    fn a_file_git_ignores_opens_its_folder_only_when_asked_for() {
+        let fs = test_fs::fs_ignoring_docs();
+        for (keys, opens) in [("gg", false), ("zg", true)] {
+            let mut app = following();
+            press(&mut app, keys, &fs);
+
+            prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
+            // Past the time that the user's own key keeps folders closed for.
+            app.advance(test_fs::now() + 6 * SECOND, &fs);
+
+            assert_eq!(is_open(&app, "docs"), opens, "{keys}");
+        }
     }
 
     #[test]

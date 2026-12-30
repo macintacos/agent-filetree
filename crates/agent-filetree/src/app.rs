@@ -20,6 +20,7 @@ mod grep;
 pub(crate) mod hands;
 mod help;
 mod hidden;
+mod ignored;
 mod indent;
 mod insert_path;
 mod inspect;
@@ -236,6 +237,7 @@ pub struct App {
     prompted: Option<Prompted>,
     /// What changed on disk since the last `App::advance` that a command may light.
     on_disk: on_disk::OnDisk,
+    ignored: ignored::Ignored,
     references: references::References,
     git_need: GitNeed,
     watcher_health: watcher_health::WatcherHealth,
@@ -458,6 +460,7 @@ impl App {
             agent_directory: None,
             prompted: None,
             on_disk: on_disk::OnDisk::default(),
+            ignored: ignored::Ignored::default(),
             references: references::References::default(),
             git_need: GitNeed::Read,
             watcher_health: watcher_health::WatcherHealth::default(),

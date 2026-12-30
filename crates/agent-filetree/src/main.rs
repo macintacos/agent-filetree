@@ -24,6 +24,7 @@ use agent_filetree::focus::{self, PaneChannel};
 use agent_filetree::follow::BACKFILL_CAP;
 use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
+use agent_filetree::ignore_rules::global_rules;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{Follow, StreamLimits};
@@ -245,6 +246,7 @@ fn run(cli: &Cli) -> anyhow::Result<End> {
 
     let mut app = App::new(tree, glyphs, sections);
     app.set_version(Version::OWN);
+    app.set_global_ignore_rules(global_rules());
     app.note_project(&RealFs);
 
     let result = run_tui(

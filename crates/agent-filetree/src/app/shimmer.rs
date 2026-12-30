@@ -285,6 +285,8 @@ impl App {
     /// below it ends.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         self.end_hover(now);
+        // First, because each step below asks what git ignores.
+        self.note_ignored(fs);
         self.cut_to_touched(fs);
         self.reveal_prompted(now, fs);
         self.light_on_disk(now, fs);
@@ -549,7 +551,7 @@ pub(super) mod tests {
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::tests::{feed, relative_cursor_path};
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
-    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT, fs_ignoring_docs};
 
     fn app() -> App {
         app_with_config("")
@@ -677,6 +679,31 @@ pub(super) mod tests {
             let has_file = app.notice() != Some(Notice::NoAgentFile);
             assert_eq!(has_file, shows, "{case}");
         }
+    }
+
+    #[test]
+    fn a_call_in_a_folder_git_has_yet_to_see_opens_it_only_when_no_rule_ignores_it() {
+        for (fs, shows) in [(fs_ignoring_docs(), false), (test_fs::fixture_fs(), true)] {
+            let mut app = app();
+            touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
+
+            app.advance(test_fs::now(), &fs);
+
+            assert_eq!(docs_expanded(&app), shows);
+            assert!(app.is_animating(test_fs::now()));
+        }
+    }
+
+    #[test]
+    fn showing_only_touched_files_leaves_out_one_in_a_folder_git_has_yet_to_see() {
+        let fs = fs_ignoring_docs();
+        let mut app = app();
+        feed(&mut app, "T", &fs);
+        touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
+
+        app.advance(test_fs::now(), &fs);
+
+        assert_eq!(row_of(&app, "docs/config.md"), None);
     }
 
     #[test]

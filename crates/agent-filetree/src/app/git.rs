@@ -1,7 +1,7 @@
 //! Git status reads landing in the tree and refreshing a shown diff. Also finds and names the
 //! project that holds the root, and holds the `[branch_row]` section.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
@@ -80,16 +80,18 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
         return Flow::Continue;
     }
 
-    let (statuses, repo) = match read.repo {
+    let (mut statuses, tracked_ignored, repo) = match read.repo {
         Some(repo) => (
             repo.statuses,
+            repo.tracked_ignored,
             Some(RepoView {
                 counted_root: Some(read.root),
                 ..RepoView::new(repo.branch, repo.line_counts)
             }),
         ),
-        None => (HashMap::new(), None),
+        None => (HashMap::new(), HashSet::new(), None),
     };
+    app.keep_ignored(&mut statuses, tracked_ignored, fs);
     // Both, with no short circuit.
     let queued = app.refresh_diff() | app.reread_review();
     if repo == app.repo && &statuses == app.tree.git_statuses() {
@@ -137,7 +139,7 @@ pub(crate) mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
-    fn repo_of(statuses: &[(&str, GitStatus)], counts: &[(&str, LineCounts)]) -> Repo {
+    pub(crate) fn repo_of(statuses: &[(&str, GitStatus)], counts: &[(&str, LineCounts)]) -> Repo {
         Repo {
             branch: Branch {
                 head: Head::Branch("main".into()),

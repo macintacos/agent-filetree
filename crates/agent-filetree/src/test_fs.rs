@@ -50,6 +50,9 @@ impl MemFs {
 impl Fs for MemFs {
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
         self.canonicalize(dir)?;
+        if self.files.contains_key(dir) {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
 
         Ok(self.dirs.get(dir).cloned().unwrap_or_default())
     }
@@ -278,6 +281,15 @@ pub fn fixture_fs() -> MemFs {
         ]),
         ..MemFs::default()
     }
+}
+
+/// [`fixture_fs`], with a rule that ignores `docs`.
+pub fn fs_ignoring_docs() -> MemFs {
+    let mut fs = fixture_fs();
+    fs.files
+        .insert(Path::new(ROOT).join(".gitignore"), "docs/\n".into());
+
+    fs
 }
 
 /// The settings `text` holds. Unless it says which names the tree hides, the tree hides none, so
