@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::path::Path;
 
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::highlight::{Highlighter, inert};
@@ -12,6 +13,30 @@ use super::scope;
 use crate::git_diff::{Body, Change, DiffLine, FileDiff};
 use crate::theme;
 use crate::tree::GitStatus;
+
+/// How the code of a [`Patch`] is coloured.
+#[derive(Debug, Clone, Copy)]
+pub enum Colours<'a> {
+    /// In the terminal's text colour: quick to make, and every line has the text that
+    /// [`Colours::Syntax`] gives it.
+    Plain,
+    Syntax(&'a Highlighter),
+}
+
+impl Colours<'_> {
+    /// The lines of `text`, a part of the file `name`; `None` once `stop` returns true.
+    fn lines(self, name: &str, text: &str, stop: &dyn Fn() -> bool) -> Option<Vec<Line<'static>>> {
+        match self {
+            Colours::Syntax(highlighter) => highlighter.highlight(name, text, stop),
+            Colours::Plain => {
+                let lines = text
+                    .lines()
+                    .map(|line| Line::from(inert(line, Style::new())));
+                Some(lines.collect())
+            }
+        }
+    }
+}
 
 /// The diff of a file, or of every changed file in a folder.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -60,8 +85,22 @@ impl Patch {
     ) -> Option<Patch> {
         let mut lines = Vec::new();
         for file in files {
-            push_file(file, highlighter, stop, &mut lines)?;
+            lines.push(unnumbered(LineKind::File, header(file)));
+            push_file(file, Colours::Syntax(highlighter), stop, &mut lines)?;
         }
+
+        Some(Patch { lines })
+    }
+
+    /// The diff of `file` alone, with no line that names it; `None` once `stop` returns true.
+    #[must_use]
+    pub fn of_file(
+        file: &FileDiff,
+        colours: Colours<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Patch> {
+        let mut lines = Vec::new();
+        push_file(file, colours, stop, &mut lines)?;
 
         Some(Patch { lines })
     }
@@ -133,21 +172,24 @@ impl Patch {
     }
 }
 
-/// Pushes `file`'s header, its rename source, then its body.
-fn push_file(
-    file: &FileDiff,
-    highlighter: &Highlighter,
-    stop: &dyn Fn() -> bool,
-    lines: &mut Vec<PatchLine>,
-) -> Option<()> {
-    let unnumbered = |kind, text| PatchLine {
+/// A line that has no number in the file.
+fn unnumbered(kind: LineKind, text: Line<'static>) -> PatchLine {
+    PatchLine {
         kind,
         number: None,
         text,
-    };
+    }
+}
+
+/// Pushes `file`'s rename source, then its body.
+fn push_file(
+    file: &FileDiff,
+    colours: Colours<'_>,
+    stop: &dyn Fn() -> bool,
+    lines: &mut Vec<PatchLine>,
+) -> Option<()> {
     let note = |text: &str| unnumbered(LineKind::Note, Line::from(inert(text, theme::MUTED)));
 
-    lines.push(unnumbered(LineKind::File, header(file)));
     if let Change::Renamed { from } = &file.change {
         lines.push(note(&format!("renamed from {}", from.to_string_lossy())));
     }
@@ -164,7 +206,7 @@ fn push_file(
                 .enumerate()
             {
                 if let [DiffLine::Hunk(header), body @ ..] = chunk {
-                    push_hunk(header, body, &name, highlighter, stop, lines)?;
+                    push_hunk(header, body, &name, colours, stop, lines)?;
                 } else {
                     // What git says before the first hunk.
                     debug_assert_eq!(index, 0, "every later chunk starts with a hunk");
@@ -216,7 +258,7 @@ fn push_hunk(
     header: &str,
     body: &[DiffLine],
     name: &str,
-    highlighter: &Highlighter,
+    colours: Colours<'_>,
     stop: &dyn Fn() -> bool,
     lines: &mut Vec<PatchLine>,
 ) -> Option<()> {
@@ -226,7 +268,7 @@ fn push_hunk(
             .filter(|line| is_shown(line))
             .flat_map(|line| [said(line), "\n"])
             .collect();
-        highlighter.highlight(name, &text, stop)
+        colours.lines(name, &text, stop)
     };
     let mut now =
         highlight(|line| matches!(line, DiffLine::Context(_) | DiffLine::Added(_)))?.into_iter();
@@ -344,6 +386,22 @@ pub(super) mod tests {
             DiffLine::Added("let more = 3;".into()),
             DiffLine::Context("id".into()),
         ]
+    }
+
+    #[test]
+    fn a_plain_patch_differs_from_a_coloured_one_only_in_colour() {
+        let mut lines = edit();
+        lines.push(DiffLine::Added("\tlet \x1b = \"\";\r".into()));
+        lines.push(DiffLine::Added(String::new()));
+        let file = file("src/main.rs", Change::Modified, Body::Lines(lines));
+        let patch = |colours| Patch::of_file(&file, colours, &|| false).unwrap();
+
+        let plain = patch(Colours::Plain);
+        let coloured = patch(Colours::Syntax(&HIGHLIGHTER));
+
+        assert_eq!(shown(&plain), shown(&coloured));
+        assert_ne!(plain, coloured);
+        assert_eq!(plain.lines[0].kind, LineKind::Hunk);
     }
 
     #[test]

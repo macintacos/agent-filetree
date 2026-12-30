@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 pub use diff::{DiffConfig, load_diff};
 pub use highlight::Highlighter;
-pub use patch::{LineKind, Patch, PatchLine};
+pub use patch::{Colours, LineKind, Patch, PatchLine};
 pub use picture::{MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, Picture};
 pub use worker::{PreviewDone, PreviewJob, Previewer, Reading, load};
 

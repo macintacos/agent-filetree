@@ -1,13 +1,20 @@
-//! Reads a file's or folder's git diff against HEAD, with plumbing only so the index stays
-//! untouched.
+//! Reads a file's or folder's git diff against HEAD, or a work tree's against any commit, with
+//! plumbing only so the index stays untouched.
 
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::git_status::{GitRunner, path_from, show_prefix};
 use crate::preview::{DiffGroups, MAX_BYTES, Start, read_start};
+
+/// What [`read`] diffs against.
+const HEAD: &str = "HEAD";
 
 /// The changes to read: those at or under `path`, a file or a folder, in the order `groups`
 /// gives.
@@ -118,16 +125,13 @@ pub fn read(
             return Ok(None);
         }
 
-        let (mut body, cut) = if change == Change::Untracked {
-            let rel = path.strip_prefix(&prefix).unwrap_or(&path);
-            untracked_body(&dir.join(rel))
-        } else {
-            let from = match &change {
-                Change::Renamed { from } => Some(from.as_path()),
-                _ => None,
-            };
-            (tracked_body(dir, git, &path, from)?, false)
+        let source = Source {
+            dir,
+            prefix: &prefix,
+            base: HEAD,
+            git,
         };
+        let (mut body, cut) = body_of(source, &path, &change)?;
         if change == Change::Modified && body == Body::Lines(Vec::new()) {
             // Only the stat changed.
             continue;
@@ -143,6 +147,251 @@ pub fn read(
     }
 
     Ok(Some(RepoDiff::Files { files, truncated }))
+}
+
+/// The diff of the whole work tree at `root` against the commit `base`, whether committed since or
+/// not, with untracked files as wholly added, in path order; `Ok(None)` once `stop` returns true.
+/// Each file is read up to [`MAX_BYTES`] of lines, then ends in a note that says so.
+///
+/// Costs two git calls, and one more for each file that left the index but not the disk, or whose
+/// name git quotes.
+///
+/// # Errors
+///
+/// When `git diff-index` or `git ls-files` fails.
+pub fn read_since(
+    root: &Path,
+    base: &str,
+    git: GitRunner,
+    stop: &dyn Fn() -> bool,
+) -> anyhow::Result<Option<Vec<ChangedFile>>> {
+    let source = Source {
+        dir: root,
+        prefix: Path::new(""),
+        base,
+        git,
+    };
+    let output = git(
+        root,
+        &[
+            "--no-optional-locks",
+            "-c",
+            "core.quotePath=false",
+            "diff-index",
+            "-p",
+            "--raw",
+            "-z",
+            "-M",
+            "--full-index",
+            "--no-ext-diff",
+            "--color=never",
+            base,
+            "--",
+        ],
+    )?;
+    let (entries, sections) = split_raw_and_patch(&output);
+    let mut untracked: BTreeSet<_> = untracked(root, git, Path::new(""), None)?
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+
+    let mut files = Vec::new();
+    for (mut change, path) in entries {
+        if stop() {
+            return Ok(None);
+        }
+
+        let patch = if change == Change::Deleted && untracked.contains(&path) {
+            let Some(patch) = rewritten_patch(source, &path) else {
+                continue;
+            };
+            untracked.remove(&path);
+            change = Change::Modified;
+            Some(patch)
+        } else {
+            patch_since(source, &path, &change, &sections)?
+        };
+        files.extend(tracked_since(path, change, patch.as_deref()));
+    }
+    for path in untracked {
+        if stop() {
+            return Ok(None);
+        }
+
+        files.push(untracked_since(root, path));
+    }
+    if stop() {
+        return Ok(None);
+    }
+    files.sort_by(|a, b| a.diff.path.cmp(&b.diff.path));
+
+    Ok(Some(files))
+}
+
+/// One file [`read_since`] found changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub diff: FileDiff,
+    /// Tells the file's content from its next when the diff has no lines to: the blob IDs git
+    /// gives, or an untracked file's size and time of change.
+    pub version: String,
+}
+
+/// Where a diff is read from, and against what.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    /// The folder git runs in.
+    dir: &'a Path,
+    /// `dir`'s path from the work tree's root.
+    prefix: &'a Path,
+    /// The commit to diff against.
+    base: &'a str,
+    git: GitRunner,
+}
+
+/// The sections of a patch by their `diff --git` line, those of one file together.
+type Sections<'a> = HashMap<&'a [u8], Vec<u8>>;
+
+/// What `git diff-index --raw -p -z` prints: the changed files, and their patch's sections. A file
+/// of which only the stat changed has no section, so the two don't pair up in order.
+fn split_raw_and_patch(output: &[u8]) -> (Vec<(Change, PathBuf)>, Sections<'_>) {
+    // An empty record ends the list.
+    let end = output.windows(2).position(|pair| pair == b"\0\0");
+    let (raw, patch) = end.map_or((output, &[][..]), |end| {
+        (&output[..end], &output[end + 2..])
+    });
+
+    let mut sections = Sections::new();
+    let mut section: Option<&mut Vec<u8>> = None;
+    // A line of content starts with a space, `+`, `-` or `\`.
+    for line in patch.split_inclusive(|&byte| byte == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            section = Some(sections.entry(line).or_default());
+        }
+        if let Some(section) = &mut section {
+            section.extend_from_slice(line);
+        }
+    }
+
+    (parse_name_status(raw), sections)
+}
+
+/// The patch of a tracked file: its own of `sections`, or read by itself when git quotes its name.
+/// `None` for a path `GitRunner`'s `&str` arguments cannot carry.
+fn patch_since<'a>(
+    source: Source<'_>,
+    path: &Path,
+    change: &Change,
+    sections: &'a Sections<'_>,
+) -> anyhow::Result<Option<Cow<'a, [u8]>>> {
+    let from = match change {
+        Change::Renamed { from } => Some(from.as_path()),
+        _ => None,
+    };
+    let [old, new] = [from.unwrap_or(path), path].map(|path| path.as_os_str().as_bytes());
+
+    let is_quoted = |byte: &u8| byte.is_ascii_control() || matches!(byte, b'"' | b'\\');
+    if old.iter().chain(new).any(is_quoted) {
+        return Ok(tracked_patch(source, path, from)?.map(Cow::Owned));
+    }
+
+    let header = [b"diff --git a/", old, b" b/", new, b"\n"].concat();
+    let own = sections.get(&*header).map_or(&[][..], Vec::as_slice);
+    Ok(Some(Cow::Borrowed(own)))
+}
+
+/// The patch from the base's file to the one at `path` on disk, which the index doesn't have;
+/// `None` when git can't read either.
+fn rewritten_patch<'a>(source: Source<'_>, path: &Path) -> Option<Cow<'a, [u8]>> {
+    let path = path.to_str()?;
+    let blob = format!("{}:{path}", source.base);
+    let pathspec = format!(":(top,literal){path}");
+
+    // Porcelain, which reads the user's config: each flag overrides a setting that would change
+    // what is parsed. A changed prefix is dropped with the file's meta.
+    let printed = (source.git)(
+        source.dir,
+        &[
+            "--no-optional-locks",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--full-index",
+            "-U3",
+            &blob,
+            "--",
+            &pathspec,
+        ],
+    )
+    .inspect_err(|error| {
+        tracing::debug!(
+            error = format!("{error:#}"),
+            "file not compared with its base"
+        );
+    });
+
+    printed.ok().map(Cow::Owned)
+}
+
+/// The tracked file that git `printed` the patch of, or could not be asked for by its path; `None`
+/// when only its stat changed.
+fn tracked_since(path: PathBuf, change: Change, printed: Option<&[u8]>) -> Option<ChangedFile> {
+    let body = printed.map_or(Body::NotUtf8, parse_patch);
+    if change == Change::Modified && body == Body::Lines(Vec::new()) {
+        return None;
+    }
+
+    let blobs = printed
+        .unwrap_or_default()
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| line.strip_prefix(b"index "))
+        .map(String::from_utf8_lossy)
+        .collect();
+
+    Some(ChangedFile {
+        diff: whole_file(path, change, body, false),
+        version: blobs,
+    })
+}
+
+/// The untracked file at `path` under `root`.
+fn untracked_since(root: &Path, path: PathBuf) -> ChangedFile {
+    let file = root.join(&path);
+    let version = fs::symlink_metadata(&file).map_or_else(
+        |_| String::new(),
+        |meta| format!("{} {}.{}", meta.len(), meta.mtime(), meta.mtime_nsec()),
+    );
+    let (body, was_cut) = untracked_body(&file);
+
+    ChangedFile {
+        diff: whole_file(path, Change::Untracked, body, was_cut),
+        version,
+    }
+}
+
+/// The diff of one file, cut at [`MAX_BYTES`], with a note when that or its reading cut it.
+fn whole_file(path: PathBuf, change: Change, mut body: Body, was_cut: bool) -> FileDiff {
+    let fits = fit_to_budget(&mut body, MAX_BYTES).is_some() && !was_cut;
+    if !fits && let Body::Lines(lines) = &mut body {
+        lines.push(DiffLine::Note("the rest is over 1 MiB".into()));
+    }
+
+    FileDiff { path, change, body }
+}
+
+/// What changed in one file, and whether it was cut.
+fn body_of(source: Source<'_>, path: &Path, change: &Change) -> anyhow::Result<(Body, bool)> {
+    if change == &Change::Untracked {
+        let rel = path.strip_prefix(source.prefix).unwrap_or(path);
+        return Ok(untracked_body(&source.dir.join(rel)));
+    }
+
+    let from = match change {
+        Change::Renamed { from } => Some(from.as_path()),
+        _ => None,
+    };
+    Ok((tracked_body(source, path, from)?, false))
 }
 
 /// The changed files at or under a path, or why it has none to list.
@@ -203,7 +452,13 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
         return Ok(Listing::NoCommits);
     }
 
-    let mut entries = tracked(dir, git, &target)?;
+    let source = Source {
+        dir,
+        prefix: &prefix,
+        base: HEAD,
+        git,
+    };
+    let mut entries = tracked(source, &target)?;
     entries.extend(untracked(dir, git, &prefix, below)?);
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if groups == DiffGroups::Kind {
@@ -245,19 +500,19 @@ fn is_test_or_generated(path: &Path) -> bool {
     in_test_or_build_folder || has_generated_extension || is_lockfile || has_test_or_minified_infix
 }
 
-/// The changed tracked files at or under `target`, or renamed from under it.
-fn tracked(dir: &Path, git: GitRunner, target: &Path) -> anyhow::Result<Vec<(PathBuf, Change)>> {
+/// The tracked files at or under `target`, or renamed from under it, that changed.
+fn tracked(source: Source<'_>, target: &Path) -> anyhow::Result<Vec<(PathBuf, Change)>> {
     // Repo-wide, then filtered: a pathspec would hide a rename's other side from -M.
     // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
-    let name_status = git(
-        dir,
+    let name_status = (source.git)(
+        source.dir,
         &[
             "--no-optional-locks",
             "diff-index",
             "-z",
             "--name-status",
             "-M",
-            "HEAD",
+            source.base,
             "--",
         ],
     )?;
@@ -303,14 +558,16 @@ fn untracked(
         .collect())
 }
 
-/// `git diff-index -z --name-status -M` output, repo-relative; statuses other than
-/// modified, type-changed, added, deleted and renamed are skipped.
+/// `git diff-index -z -M` output with `--name-status` or `--raw`, repo-relative; statuses other
+/// than modified, type-changed, added, deleted and renamed are skipped.
 #[must_use]
 pub fn parse_name_status(output: &[u8]) -> Vec<(Change, PathBuf)> {
     let mut entries = Vec::new();
 
     let mut fields = output.split(|&b| b == 0);
-    while let Some(status) = fields.next() {
+    while let Some(record) = fields.next() {
+        // `--raw` puts the modes and the blobs before the status.
+        let status = record.rsplit(|&b| b == b' ').next().unwrap_or_default();
         let change = match status.first() {
             None => continue,
             Some(b'R') => Change::Renamed {
@@ -378,26 +635,32 @@ pub fn parse_patch(patch: &[u8]) -> Body {
     Body::Lines(lines)
 }
 
-/// The patch of one changed tracked file.
-fn tracked_body(
-    dir: &Path,
-    git: GitRunner,
+/// The diff of one changed tracked file.
+fn tracked_body(source: Source<'_>, path: &Path, from: Option<&Path>) -> anyhow::Result<Body> {
+    let printed = tracked_patch(source, path, from)?;
+    Ok(printed.map_or(Body::NotUtf8, |patch| parse_patch(&patch)))
+}
+
+/// The patch of one changed tracked file. `None` for a path `GitRunner`'s `&str` arguments cannot
+/// carry.
+fn tracked_patch(
+    source: Source<'_>,
     path: &Path,
     from: Option<&Path>,
-) -> anyhow::Result<Body> {
-    let Some(args) = diff_index_args(path, from) else {
-        return Ok(Body::NotUtf8);
+) -> anyhow::Result<Option<Vec<u8>>> {
+    let Some(args) = diff_index_args(source.base, path, from) else {
+        return Ok(None);
     };
 
     // ponytail: run_git buffers the whole patch before the budget cuts it; stream it if one
     // huge file's diff matters.
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    Ok(parse_patch(&git(dir, &args)?))
+    (source.git)(source.dir, &args).map(Some)
 }
 
-/// `git diff-index -p` arguments for one changed tracked file; a rename names both paths so
-/// git pairs them. `None` for a path `GitRunner`'s `&str` arguments cannot carry.
-fn diff_index_args(path: &Path, from: Option<&Path>) -> Option<Vec<String>> {
+/// `git diff-index -p` arguments for one tracked file changed since `base`; a rename names both
+/// paths so git pairs them. `None` for a path `GitRunner`'s `&str` arguments cannot carry.
+fn diff_index_args(base: &str, path: &Path, from: Option<&Path>) -> Option<Vec<String>> {
     // ponytail: GitRunner takes &str arguments; widen it to OsStr if non-UTF-8 paths matter.
     let pathspecs = std::iter::once(path)
         .chain(from)
@@ -410,7 +673,7 @@ fn diff_index_args(path: &Path, from: Option<&Path>) -> Option<Vec<String>> {
         "-p",
         "-M",
         "--color=never",
-        "HEAD",
+        base,
         "--",
     ]
     .map(String::from)
