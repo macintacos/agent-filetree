@@ -2,19 +2,23 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
-## Unreleased
+## 0.3.0
+
+agent-filetree 0.3.0 adds a review of everything a branch changed, which puts your comments in the agent's prompt, names the most useful keys on screen, and shows only the files the agent touched when you press `T`. After you upgrade, run `agent-filetree setup` again, because some of the new lights in Claude Code need this release's plugin.
 
 ### Added
 
-- **Reviews a branch.** Press `r` to see everything the branch changed as one diff, beside a list of its files. Press `c` on a line, or on lines you selected with `v`, to comment. `S` then pastes your comments into the prompt of Claude Code or OpenCode, each with its file and lines. In Rex the review takes the whole window. Comments and drafts are still there after you close the tree. `?` lists the review's keys, and the user guide walks through a review: https://github.com/macintacos/agent-filetree/blob/main/docs/guide.md#comment-on-a-branchs-changes
+- **Reviews a branch.** Press `r` to see everything the branch changed as one diff, beside a list of its files. Press `c` on a line, or on lines you selected with `v`, to comment. `S` then pastes your comments into the prompt of Claude Code or OpenCode, each with its file and lines. `x` marks a file viewed and goes to the next one. In Rex the review takes the whole window. Comments and drafts are still there after you close the tree. `?` lists the review's keys, and the user guide walks through a review: https://github.com/macintacos/agent-filetree/blob/v0.3.0/docs/guide.md#comment-on-a-branchs-changes
+- Puts your own text above or below the comments that a review hands over. Set `header` or `footer` under `[review]`, such as `header = "Fix these, then run the tests."`.
 - **Names the most useful keys on screen**: above the bottom row, in a peek, and under a file that fills the window. They change with what the cursor is on, and a click on one runs it. To hide the first two, set `key_hint = false` under `[footer]`.
 - **Shows only the files the agent touched** when you press `T`, or click `touched` under the project's name. `T` again shows every file, with your folders as they were.
-- **Lights a file while Claude Code is still writing the call.** A read, an edit or a new file lights up as soon as Claude has named it, not when the call runs. For a long file, that is several seconds sooner. This needs the plugin of this release, so run `agent-filetree setup` again.
+- **Lights a file while Claude Code is still writing the call.** A read, an edit or a new file lights up as soon as Claude has named it, not when the call runs. For a long file, that is several seconds sooner, and the call's running time counts from then too. This needs the plugin of this release, so run `agent-filetree setup` again.
 - **Shows more than one sign on a file**, at the right end of its row: an eye and a pencil for a file the agent read and then edited. The newest is at the edge, and a closed folder shows what was done inside it.
 - **Opens folders with a short animation.** The files slide out from under the folder, whether you or the agent opens it. When the agent does, the folder lights up too. To turn off this and every other animation, set `enabled = false` under `[shimmer]`.
 
 ### Changed
 
+- **Takes the keys `r` and `T`**, for the review and for the touched files. If your `[keymap]` already gives one of them to another action, the tree doesn't start until you change that. The error names both actions and says how to fix it.
 - **Draws every diff itself.** A page of 60 columns or more used to show a diff as the pager in your git config drew it, such as delta. It now looks as it does in a narrow pane, with line numbers. `]c` steps through its changes one by one, and `42G` goes to line 42.
 - **Keeps the icon of a file's type and of a folder.** What the agent does now changes the icon's colour, and its sign stands at the right end of the row. The sign used to take the icon's place.
 - Lights files that git ignores, more faintly than others, when their row or an ignored folder above them already shows. These files used to stay dark. The agent's work on them still opens no folder. Naming a file that git ignores with `@` in a prompt no longer opens its folder. Press `zg`, or set `gitignored = true` under `[activity]`, to open it.
@@ -28,6 +32,8 @@ Each release has a section here, which becomes its GitHub release notes.
 - Keeps a folder that git ignores closed when a command has just made it. A `.venv` or a build folder used to open to all its files.
 - Shows a light for every call on a file. When the agent read a file and then edited it, or edited it twice in quick succession, the second call used to cut the first one's light short, and a quick edit often showed no light at all.
 - Puts out a file's light as soon as you interrupt Claude Code or its turn fails. It used to stay lit until your next prompt, or for two minutes. This needs the plugin of this release.
+
+**Full Changelog**: https://github.com/macintacos/agent-filetree/compare/v0.2.0...v0.3.0
 
 ## 0.2.0
 
