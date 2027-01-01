@@ -143,8 +143,8 @@ terminal last reported. Without them both draw in reverse video. _Avoid_: Highli
 selection, cursor bar
 
 **Inspect**: The page of the call under the feed's cursor: its details, then the current
-git diff of its first file or folder. _Avoid_: Details pane (Pane is already a term),
-popup
+git diff of its first file or folder, or of the one it moved a file to. _Avoid_: Details
+pane (Pane is already a term), popup
 
 **Peek**: The block that unfolds under a file's row: the calls on the file, the lines
 around one change, or its first lines, and where they are. The tree cursor passes over it,
@@ -161,13 +161,19 @@ is dismissed. _Avoid_: Zoom, full screen, Quick Look (a macOS launch)
 beside a list of the files, for the user to comment on. Its comments go to the agent
 together. _Avoid_: Diff mode, code review (what the user does in it)
 
-**Base**: The commit a review compares the work tree with: where the branch left the one
-it was created from, or the default branch, else the last commit. _Avoid_: Target, merge
-base (one of the ways to find it)
+**Base**: The commit a review and a diff view compare the work tree with: where the branch
+left the one it was created from, or the default branch, else the last commit. _Avoid_:
+Target, merge base (one of the ways to find it)
 
 **Comment**: What the user wrote in a review about a line, a range of lines or a whole
 file. It is a **draft** until saved, and a submission takes only the saved ones. _Avoid_:
 Note, annotation
+
+**Comment type**: What a comment asks of the agent: feedback, an issue, a question or a
+nit. The user picks it, and the submission names it. _Avoid_: Label, severity
+
+**Suggestion**: Code that a comment holds beside its words, for the agent to put in place
+of the lines the comment is about. Empty code asks it to delete them. _Avoid_: Patch, edit
 
 **Submission**: Pasting every saved comment, with its file and lines, into the agent's
 prompt, which takes them out of the review. The user still sends the prompt. _Avoid_:
@@ -179,10 +185,11 @@ the same. _Avoid_: Reviewed, done
 **Trail**: The calls the agent made on one file, oldest first, each as a glyph and an age,
 on the first row of its peek and in its page's header. _Avoid_: History, log
 
-**Diff view**: A peek or a page showing the git diff against HEAD of its node — a file's,
-or every changed file's under a folder — in place of its contents. A node git reports
-changed opens in it, and any other node in the file view. `d` switches the node on screen
-between the two. _Avoid_: Diff mode, diff pane (Pane is already a term), git view
+**Diff view**: A peek or a page showing the git diff against the base of its node — a
+file's, or every changed file's under a folder — in place of its contents. A node that
+changed since the base opens in it, and any other node in the file view. `d` switches the
+node on screen between the two. _Avoid_: Diff mode, diff pane (Pane is already a term),
+git view
 
 **Active region**: The tree, a page or the entered feed, whichever the Move keys act on.
 _Avoid_: Focus (Focus is already a term), active pane, current window
