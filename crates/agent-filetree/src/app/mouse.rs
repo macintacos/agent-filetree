@@ -1289,12 +1289,21 @@ impl App {
     /// The row that stands for `path`: its own, else the one for what a folder leaves out when it is
     /// among that, else the nearest folder's.
     pub(super) fn row_standing_for(&self, path: &Path) -> Option<usize> {
-        self.row_of(path)
+        self.row_standing_by(path, |path| self.row_of(path))
+    }
+
+    /// [`App::row_standing_for`], with `row_of` in place of [`App::row_of`], which walks the rows.
+    pub(super) fn row_standing_by(
+        &self,
+        path: &Path,
+        row_of: impl Fn(&Path) -> Option<usize>,
+    ) -> Option<usize> {
+        row_of(path)
             .or_else(|| {
                 let mut rows = self.rows.iter();
                 rows.position(|row| self.tree.is_in_rest(row, path))
             })
-            .or_else(|| path.ancestors().find_map(|folder| self.row_of(folder)))
+            .or_else(|| path.ancestors().find_map(row_of))
     }
 
     /// The index of the row showing `path`, if one does.
