@@ -4,7 +4,9 @@
 use std::iter::Peekable;
 use std::ops::Range;
 
-use agent_filetree::preview::LineKind;
+use agent_filetree::preview::{LineKind, TAB_WIDTH};
+use ratatui::style::Style;
+use ratatui::text::Span;
 
 use crate::app::page::{PageRow, Part};
 use crate::app::wrap::wrap;
@@ -308,17 +310,105 @@ pub(super) fn is_code(kind: LineKind) -> bool {
     )
 }
 
+/// A line of a text as it is drawn: a tab as spaces to its next stop, as the diff draws one, and any
+/// other control character as a sign.
+#[derive(Debug)]
+struct DrawnLine {
+    text: String,
+    /// For each byte of `text`, where in the line the character it draws starts; then the line's end.
+    sources: Vec<usize>,
+}
+
+impl DrawnLine {
+    fn new(line: &str) -> Self {
+        let mut text = String::with_capacity(line.len());
+        let mut sources = Vec::with_capacity(line.len() + 1);
+        let mut column = 0;
+
+        for (at, c) in line.char_indices() {
+            let width = match c {
+                '\t' => TAB_WIDTH - column % TAB_WIDTH,
+                _ => 1,
+            };
+            match c {
+                '\t' => text.extend(std::iter::repeat_n(' ', width)),
+                _ if c.is_control() => text.push(char::REPLACEMENT_CHARACTER),
+                _ => text.push(c),
+            }
+            column += width;
+            sources.resize(text.len(), at);
+        }
+        sources.push(line.len());
+
+        Self { text, sources }
+    }
+
+    /// Where `text` draws the character that starts at the byte `at` of the line.
+    fn drawn_at(&self, at: usize) -> usize {
+        self.sources.partition_point(|source| *source < at)
+    }
+}
+
 /// The byte ranges of the rows `text` takes in `width` columns, at least one.
 pub(super) fn text_rows(text: &str, width: usize) -> Vec<Range<usize>> {
     let mut start = 0;
     let mut rows = Vec::new();
     for paragraph in text.split('\n') {
-        let wrapped = wrap(paragraph, width, width).into_iter();
-        rows.extend(wrapped.map(|row| start + row.start..start + row.end));
+        let line = DrawnLine::new(paragraph);
+        let wrapped = wrap(&line.text, width, width).into_iter();
+        rows.extend(
+            wrapped.map(|row| start + line.sources[row.start]..start + line.sources[row.end]),
+        );
         start += paragraph.len() + 1;
     }
 
     rows
+}
+
+/// What the bytes of `text` in `row`, all of one line, draw.
+pub(super) fn drawn_row(text: &str, row: &Range<usize>) -> String {
+    let start = line_start(text, row.start);
+    let line = DrawnLine::new(&text[start..row.end]);
+
+    line.text[line.drawn_at(row.start - start)..].to_owned()
+}
+
+/// The byte of `text` that is drawn at `column` of `row`, or the row's end.
+pub(super) fn byte_at(text: &str, row: &Range<usize>, column: usize) -> usize {
+    let start = line_start(text, row.start);
+    let line = DrawnLine::new(&text[start..row.end]);
+    let drawn = line.drawn_at(row.start - start);
+
+    start + line.sources[drawn + bytes_before(&line.text[drawn..], column)]
+}
+
+/// Where the line of `text` that the byte `at` is in starts.
+pub(super) fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |newline| newline + 1)
+}
+
+/// How many bytes of `row` come before its `column`, or all of them.
+fn bytes_before(row: &str, column: usize) -> usize {
+    let mut len = 0;
+    for grapheme in graphemes(row) {
+        if Span::raw(&row[..len + grapheme]).width() > column {
+            break;
+        }
+        len += grapheme;
+    }
+
+    len
+}
+
+/// The lengths of the graphemes of `text`, less those that are control characters.
+pub(super) fn graphemes(text: &str) -> impl Iterator<Item = usize> {
+    let span = Span::raw(text);
+    let lengths: Vec<usize> = span
+        .styled_graphemes(Style::new())
+        .map(|grapheme| grapheme.symbol.len())
+        .collect();
+
+    lengths.into_iter()
 }
 
 #[cfg(test)]
@@ -476,5 +566,20 @@ mod tests {
             .map(|row| &text[row])
             .collect();
         assert_eq!(rows, ["keep the", "lock out", "", "of here"]);
+    }
+
+    #[test]
+    fn a_tab_takes_the_columns_to_its_next_stop() {
+        let text = "x\n\tab\tc\x1b\td";
+        let drawn: Vec<_> = text_rows(text, 10)
+            .iter()
+            .map(|row| drawn_row(text, row))
+            .collect();
+        assert_eq!(drawn, ["x", "    ab  c\u{fffd}", "d"]);
+
+        let row = 2..6;
+        for (column, at) in [(0, 2), (3, 2), (4, 3), (6, 5), (7, 5), (8, 6), (99, 6)] {
+            assert_eq!(byte_at(text, &row, column), at, "column {column}");
+        }
     }
 }

@@ -13,7 +13,7 @@ use two_face::theme::EmbeddedThemeName;
 use crate::theme;
 
 /// Columns between tab stops.
-const TAB_WIDTH: usize = 4;
+pub const TAB_WIDTH: usize = 4;
 
 /// Bytes of a line the preview highlights; far wider than any pane, which never scrolls
 /// sideways.

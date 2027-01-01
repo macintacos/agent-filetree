@@ -4,10 +4,9 @@
 use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::document::text_rows;
+use super::document::{byte_at, drawn_row, graphemes, line_start, text_rows};
 
 /// What a tab types.
 const TAB: &str = "    ";
@@ -112,11 +111,17 @@ impl TextBox {
             .iter()
             .rposition(|row| row.start <= self.caret)
             .unwrap_or(0);
-        let Range { start, end } = rows[row].clone();
-        let past = self.caret.saturating_sub(end);
-        let column = Span::raw(&self.text[start..self.caret.min(end)]).width() + past;
+        let before = drawn_row(&self.text, &(rows[row].start..self.caret));
 
-        (row, column.min(width))
+        (row, Span::raw(before).width().min(width))
+    }
+
+    /// Puts the caret at `column` of `row`, or at that row's end, for text that wraps at `width`
+    /// columns. A `row` past the last stands for that.
+    pub(super) fn put_caret(&mut self, row: usize, column: usize, width: usize) {
+        let rows = text_rows(&self.text, width);
+        self.caret = byte_at(&self.text, &rows[row.min(rows.len() - 1)], column);
+        self.goal = None;
     }
 
     fn insert(&mut self, text: &str) {
@@ -144,45 +149,48 @@ impl TextBox {
         self.caret = match to(row).map(|row| rows.get(row)) {
             None => 0,
             Some(None) => self.text.len(),
-            Some(Some(row)) => row.start + bytes_before(&self.text[row.clone()], goal),
+            Some(Some(row)) => byte_at(&self.text, row, goal),
         };
         self.goal = Some(goal);
     }
 
     /// The caret's line, without the newlines around it.
     fn line(&self) -> Range<usize> {
-        let (before, after) = self.text.split_at(self.caret);
-        let start = before.rfind('\n').map_or(0, |at| at + 1);
-        let end = after
+        let end = self.text[self.caret..]
             .find('\n')
             .map_or(self.text.len(), |at| self.caret + at);
 
-        start..end
+        line_start(&self.text, self.caret)..end
     }
 
     /// Where the character before the caret starts.
     fn before(&self) -> usize {
-        let before = &self.text[self.line().start..self.caret];
-        let last = graphemes(before).last();
+        let before = &self.text[line_start(&self.text, self.caret)..self.caret];
+        let last = self.text[..self.caret].chars().next_back();
+        let len = match last {
+            // A newline or a tab is no grapheme to ratatui.
+            Some(c) if c.is_control() => c.len_utf8(),
+            _ => graphemes(before).last().unwrap_or_default(),
+        };
 
-        last.map_or(self.caret.saturating_sub(1), |len| self.caret - len)
+        self.caret - len
     }
 
     /// Where the character after the caret ends.
     fn after(&self) -> usize {
         let after = &self.text[self.caret..self.line().end];
-        let next = graphemes(after).next();
+        let next = self.text[self.caret..].chars().next();
+        let len = match next {
+            Some(c) if c.is_control() => c.len_utf8(),
+            _ => graphemes(after).next().unwrap_or_default(),
+        };
 
-        next.map_or((self.caret + 1).min(self.text.len()), |len| {
-            self.caret + len
-        })
+        self.caret + len
     }
 
     fn word_before(&self) -> usize {
         let before = self.text[..self.caret].trim_end();
-        before
-            .rfind(char::is_whitespace)
-            .map_or(0, |space| space + 1)
+        before.trim_end_matches(|c: char| !c.is_whitespace()).len()
     }
 
     fn word_after(&self) -> usize {
@@ -194,28 +202,10 @@ impl TextBox {
     }
 }
 
-/// The lengths of the graphemes of `text`, which holds no newline.
-fn graphemes(text: &str) -> impl Iterator<Item = usize> {
-    let span = Span::raw(text);
-    let lengths: Vec<usize> = span
-        .styled_graphemes(Style::new())
-        .map(|grapheme| grapheme.symbol.len())
-        .collect();
-
-    lengths.into_iter()
-}
-
-/// How many bytes of `row` come before its column `goal`, or all of them.
-fn bytes_before(row: &str, goal: usize) -> usize {
-    let mut len = 0;
-    for grapheme in graphemes(row) {
-        if Span::raw(&row[..len + grapheme]).width() > goal {
-            break;
-        }
-        len += grapheme;
-    }
-
-    len
+/// Whether `key` stops typing.
+pub(super) fn is_leaving(key: &KeyEvent) -> bool {
+    let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
+    key.code == KeyCode::Esc || (is_control && key.code == KeyCode::Char('c'))
 }
 
 #[cfg(test)]
@@ -261,6 +251,9 @@ mod tests {
             ("a\none two", "<C-a><C-k>", "a\n|"),
             ("é👩‍🚀", "<BS>", "é|"),
             ("é👩‍🚀", "<Left><Left>x", "x|é👩‍🚀"),
+            ("é\t", "<BS>", "é|"),
+            ("\té", "<Home><Right>x", "\tx|é"),
+            ("é\u{a0}b", "<C-w>", "é\u{a0}|"),
             ("", "<BS><Del><Left><Right><C-w>", "|"),
         ] {
             assert_eq!(shown(&typed(text, keys)), expected, "{text:?} {keys}");
@@ -305,6 +298,7 @@ mod tests {
             ("a few words ", (0, 12)),
             ("a few words h", (1, 1)),
             ("a\n", (1, 0)),
+            ("\ta\tb", (0, 9)),
         ] {
             assert_eq!(
                 TextBox::new(text.to_owned()).caret_at(WIDTH),
@@ -335,12 +329,15 @@ mod tests {
     proptest! {
         /// Any keys leave the caret between two characters, on a row the text has.
         #[test]
-        fn the_caret_stays_in_the_text(keys in prop::collection::vec(0usize..18, 0..60)) {
+        fn the_caret_stays_in_the_text(
+            text in prop::sample::select(vec!["", "\tlet é = 1;\n\t\tb\tc\u{a0}\n"]),
+            keys in prop::collection::vec(0usize..18, 0..60),
+        ) {
             const KEYS: [&str; 18] = [
                 "a", "é", "👩‍🚀", "<Space>", "<CR>", "<BS>", "<Del>", "<Left>", "<Right>", "<Up>",
                 "<Down>", "<C-w>", "<C-u>", "<C-k>", "<A-b>", "<A-f>", "<Tab>", "w",
             ];
-            let mut text_box = TextBox::default();
+            let mut text_box = TextBox::new(text.to_owned());
             for key in keys {
                 let event = match KEYS[key].parse::<KeySequence>() {
                     Ok(keys) => keys.events().next().unwrap(),
