@@ -474,7 +474,7 @@ mod tests {
         let fs = tall_fs();
         let mut app = tall_app_with_big_open(&fs);
 
-        agent_edits(&mut app, &fs, "big/f07");
+        touch(&mut app, ended_edit_of("big/f07", NOW_MS));
         feed(&mut app, "f", &fs);
         app.advance(test_fs::now(), &fs);
 

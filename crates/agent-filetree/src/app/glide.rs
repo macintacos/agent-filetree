@@ -243,6 +243,21 @@ impl App {
         lines.line_of(row) == self.offset() + line
     }
 
+    /// [`App::hold_row`] for a row that goes before the cursor's, which it leaves where that puts it,
+    /// with its peek cut off or off screen.
+    pub(super) fn scroll_row_to(&mut self, row: usize, line: usize) -> bool {
+        let lines = self.tree_lines();
+        let (from, to) = (self.offset(), lines.line_of(row).saturating_sub(line));
+        let direction = if to < from {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
+        self.view.wheel(direction, to.abs_diff(from), lines);
+
+        lines.line_of(row) == self.offset() + line
+    }
+
     /// The first of [`App::drawn_lines`] that the frame being drawn shows.
     pub fn drawn_offset(&self) -> usize {
         self.offset()

@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent_directory;
+mod agent_scroll;
 mod arrival;
 mod cascade;
 mod changed;
@@ -827,11 +828,11 @@ impl App {
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// the tree's due move to the agent's directory, a folder that waits to open, the next frame of
-    /// rows that cool, the end of a resting pointer's hover, the end of a tap's wait for a second, a
-    /// change in what the corner or a running call's row says, or a page saying that it is loading;
-    /// `None` while none waits, and off screen, where all of them wait for the pane to show again or
-    /// for an event.
+    /// the tree's due move to the agent's directory, a folder that waits to open, the view's due
+    /// scroll to the agent's work, the next frame of rows that cool, the end of a resting pointer's
+    /// hover, the end of a tap's wait for a second, a change in what the corner or a running call's
+    /// row says, or a page saying that it is loading; `None` while none waits, and off screen, where
+    /// all of them wait for the pane to show again or for an event.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         if !self.is_shown() {
             return None;
@@ -841,6 +842,7 @@ impl App {
             self.next_collapse(now),
             self.next_agent_move(now),
             self.next_reveal(now),
+            self.next_scroll(now),
             self.next_cooling(now),
             self.next_hover_end(now),
             self.next_tap_end(now),

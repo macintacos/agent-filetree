@@ -1,6 +1,6 @@
-//! When the agent may move the tree: it opens folders to its files and takes the tree to its
-//! directory, but it never moves the cursor. Only the user's input does, `f` among it, which goes to
-//! the agent's file.
+//! When the agent may move the tree: it opens folders to its files, scrolls to them and takes the
+//! tree to its directory, but it never moves the cursor. Only the user's input does, `f` among it,
+//! which goes to the agent's file.
 
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
@@ -39,12 +39,12 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 }
 
 /// How many rows show above and below the agent's file.
-const CONTEXT: usize = 2;
+pub(super) const CONTEXT: usize = 2;
 /// How long the tree waits after the user's last input or the pointer's last move over it, so no row
 /// slides away from a user who is aiming at it.
 const AIM_HOLD: Duration = Duration::from_secs(2);
-/// How long after the last input the agent may take the tree to another folder when the terminal
-/// can't say that the user left the pane.
+/// How long after the last input the agent may scroll the tree or take it to another folder when the
+/// terminal can't say that the user left the pane.
 const IDLE: Duration = Duration::from_secs(30);
 
 /// Whose the tree is, and what the user last did.
@@ -119,12 +119,12 @@ impl App {
         Some(now.duration_since(last_input).unwrap_or_default())
     }
 
-    /// Makes the tree the user's: the agent leaves it at its root.
+    /// Makes the tree the user's: the agent leaves its root and its scroll alone.
     pub(super) fn give_to_user(&mut self) {
         self.hands.holder = Holder::User;
     }
 
-    /// Makes the tree the agent's, which may take it to its own directory.
+    /// Makes the tree the agent's, which may scroll it and take it to its own directory.
     pub(super) fn give_to_agent(&mut self) {
         self.hands.holder = Holder::Agent;
     }
@@ -141,7 +141,7 @@ impl App {
     }
 
     /// Whether something the user opened or marked still shows.
-    fn has_users_view(&self) -> bool {
+    pub(super) fn has_users_view(&self) -> bool {
         self.is_file_opened()
             || self.is_feed_active()
             || self.is_palette_open()
@@ -157,9 +157,9 @@ impl App {
         }
     }
 
-    /// How long until the agent may take the tree to another folder, zero when it may now; `None`
-    /// while only input can let it: the tree is the user's, a list or a prompt has the keys, or a
-    /// button is down.
+    /// How long until the agent may scroll the tree or take it to another folder, zero when it may
+    /// now; `None` while only input can let it: the tree is the user's, a list or a prompt has the
+    /// keys, or a button is down.
     pub(super) fn agent_turn_in(&self, now: SystemTime) -> Option<Duration> {
         self.reveals_in(now).filter(|_| !self.is_tree_users())
     }
@@ -289,7 +289,7 @@ impl App {
     }
 
     /// Which way `row` is off the tree's screen; `None` while it shows.
-    fn way_off_screen(&self, row: usize) -> Option<Direction> {
+    pub(super) fn way_off_screen(&self, row: usize) -> Option<Direction> {
         let line = self.tree_lines().line_of(row);
 
         if line < self.offset() {
@@ -394,7 +394,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_agents_work_leaves_the_cursor_on_its_row_and_that_row_where_it_shows() {
+    fn the_cursor_stays_on_its_row_and_that_row_where_it_shows_while_the_tree_is_the_users() {
         for file in [
             "crates/Cargo.toml",
             "docs/config.md",
@@ -414,6 +414,7 @@ pub(crate) mod tests {
                     (ended_edit_of(file, NOW_MS + 11_000), 11_000),
                 ] {
                     touch(&mut app, call);
+                    app.give_to_user();
                     advance(&mut app, millis);
 
                     assert_eq!(place(&app), before, "{file} at {millis} after {keys:?}");
@@ -456,6 +457,7 @@ pub(crate) mod tests {
         let (cursor, line) = (app.cursor(), app.cursor() - app.offset());
 
         touch(&mut app, read_of("docs/config.md", NOW_MS + 10_000));
+        app.give_to_user();
         advance(&mut app, 10_000);
 
         assert_eq!(app.cursor(), cursor + 1);

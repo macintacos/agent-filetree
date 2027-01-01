@@ -1,0 +1,499 @@
+//! When the view goes to the files the agent works on.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use agent_filetree::theme::shimmer::AFTERGLOW;
+use agent_filetree::tree::NodeId;
+use agent_filetree_core::Touch;
+
+use super::hands::CONTEXT;
+use super::shimmer::{due_in, late_touches};
+use super::{App, ShownTouches};
+
+impl App {
+    /// How long until the view goes to work that is out of it, zero when it goes now; `None` while
+    /// there is none, or while only input can let it.
+    pub(super) fn next_scroll(&self, now: SystemTime) -> Option<Duration> {
+        let wait = self
+            .agent_turn_in(now)
+            .filter(|_| !self.has_users_view() && !self.is_tree_covered())?;
+
+        // Finding the rows costs too much for every frame of a wait.
+        let has_work = if wait.is_zero() {
+            !self.work_out_of_view(now).is_empty()
+        } else {
+            self.may_have_work_out_of_view(now)
+        };
+        has_work.then_some(wait)
+    }
+
+    /// Scrolls to the agent's newest work when none of it is in view and the tree is the agent's. The
+    /// cursor stays on its row.
+    pub(super) fn scroll_to_work(&mut self, now: SystemTime) {
+        if self.next_scroll(now) == Some(Duration::ZERO) {
+            self.center_on(&self.work_out_of_view(now));
+        }
+    }
+
+    /// The agent's work at `now`, the newest first: what it works on, or what still glows from it.
+    fn work<'a>(touches: &'a ShownTouches<'a>, now: SystemTime) -> Vec<(&'a PathBuf, &'a Touch)> {
+        let mut work: Vec<_> = late_touches(touches, touches.root, now)
+            .filter(|(_, touch)| !due_in(touch.ended_at(), AFTERGLOW, now).is_zero())
+            .collect();
+        // A call that runs has yet to end, so it comes before every one that has.
+        work.sort_by_key(|(_, touch)| Reverse(touch.ended_at()));
+
+        work
+    }
+
+    /// Whether the view goes to the file at `path` for `touch`, once the file has a row.
+    fn draws_view(&self, touches: &ShownTouches<'_>, path: &Path, touch: &Touch) -> bool {
+        touches.shows(touch)
+            && touches.is_lighting(touch)
+            && !touches.leaves_out(path)
+            && !self.lacks_row(path)
+    }
+
+    /// Whether the agent has work and no row in view shows any of the newest. It looks at the rows
+    /// in view alone, so the work may still turn out to have no row out of it.
+    fn may_have_work_out_of_view(&self, now: SystemTime) -> bool {
+        let Some(touches) = self.shown_touches() else {
+            return false;
+        };
+        let work = Self::work(&touches, now);
+        let newest = work
+            .iter()
+            .find(|(path, touch)| self.draws_view(&touches, path, touch));
+        let Some(newest) = newest.map(|(_, touch)| touch.ended_at()) else {
+            return false;
+        };
+
+        !self.rows_on_screen().any(|row| {
+            let path = self.tree.path(row.id);
+            touches
+                .on_row(row, &path)
+                .filter(|(_, touch)| touch.ended_at() == newest)
+                .any(|(path, touch)| self.draws_view(&touches, path, touch))
+        })
+    }
+
+    /// The rows out of view of the files that the agent works on at `now`, or that still glow from
+    /// it, the newest work first; empty while any of the newest is in view.
+    fn work_out_of_view(&self, now: SystemTime) -> Vec<usize> {
+        let Some(touches) = self.shown_touches() else {
+            return Vec::new();
+        };
+        if !self.may_have_work_out_of_view(now) {
+            return Vec::new();
+        }
+
+        let rows_by_node: HashMap<NodeId, usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !row.is_rest())
+            .flat_map(|(index, row)| self.tree.nodes_on(row).map(move |id| (id, index)))
+            .collect();
+        let row_of = |path: &Path| match self.tree.find(path) {
+            Some(id) => rows_by_node.get(&id).copied(),
+            None => self.row_of(path),
+        };
+        let mut work: Vec<_> = Self::work(&touches, now)
+            .into_iter()
+            .filter(|(path, touch)| self.draws_view(&touches, path, touch))
+            .filter_map(|(path, touch)| {
+                Some((touch.ended_at(), self.row_standing_by(path, row_of)?))
+            })
+            .collect();
+        work.sort_by_key(|&(ended_at, row)| (Reverse(ended_at), row));
+
+        let newest = work.first().map(|&(ended_at, _)| ended_at);
+        let is_newest_in_view = work
+            .iter()
+            .take_while(|&&(ended_at, _)| Some(ended_at) == newest)
+            .any(|&(_, row)| self.way_off_screen(row).is_none());
+        if is_newest_in_view {
+            return Vec::new();
+        }
+
+        work.into_iter()
+            .map(|(_, row)| row)
+            .filter(|&row| self.way_off_screen(row).is_some())
+            .collect()
+    }
+
+    /// Scrolls so that the first of `rows` is in view, with its folder and as many of the others as
+    /// fit with `CONTEXT` around them, and the room left over is the same above and below them.
+    fn center_on(&mut self, rows: &[usize]) {
+        let Some((&first, others)) = rows.split_first() else {
+            return;
+        };
+        let (lines, height) = (self.tree_lines(), self.view.height().get());
+
+        let (top, bottom) = self
+            .folder_row(first)
+            .into_iter()
+            .chain(others.iter().copied())
+            .fold((first, first), |(top, bottom), row| {
+                let (up, down) = (top.min(row), bottom.max(row));
+                let fits = lines.end_of(down) - lines.line_of(up) + 2 * CONTEXT <= height;
+                if fits { (up, down) } else { (top, bottom) }
+            });
+
+        let room = height.saturating_sub(lines.end_of(bottom) - lines.line_of(top));
+        self.scroll_row_to(top, room / 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use agent_filetree::follow::Followed;
+    use agent_filetree::theme::GlyphSet;
+    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree_core::{Activity, Kind, Phase};
+    use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+
+    use super::*;
+    use crate::app::hands::tests::{blur, mouse, rescan};
+    use crate::app::preview::tests::done;
+    use crate::app::{AppEvent, flow_for_event, flow_for_mouse};
+    use crate::test_fs::{self, MemFs, NOW_MS};
+
+    const HEIGHT: usize = 10;
+    /// How many milliseconds apart a test draws the frames of a long wait.
+    const FRAME_STEP: usize = 50;
+
+    /// `/w`, which holds a folder of nine files, `docs`, above sixty files.
+    fn fs() -> MemFs {
+        let mut fs = test_fs::flat_fs(60);
+        let root = fs.dirs.get_mut(Path::new("/w")).unwrap();
+        root.push(test_fs::dir("docs", 0));
+        let docs = ('a'..='i').map(|name| test_fs::file(&format!("{name}.md"), 1, 1));
+        fs.dirs.insert("/w/docs".into(), docs.collect());
+        fs
+    }
+
+    /// An app on `/w` that shows ten rows and follows a session there, with the cursor on the first.
+    fn app_with(config: &str) -> App {
+        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs()).unwrap();
+        let mut app = App::new(tree, GlyphSet::Nerd, test_fs::sections(config));
+        app.set_viewport(HEIGHT);
+        app.set_areas(Rect::new(0, 0, 40, 10), None);
+        let session = AppEvent::Followed(test_fs::shows("ses_a", "/w"));
+        flow_for_event(&mut app, session, &fs());
+        draw(&mut app, 0);
+        app
+    }
+
+    fn app() -> App {
+        app_with("")
+    }
+
+    /// Brings `app` up to the frame `millis` after the fixture's now.
+    fn draw(app: &mut App, millis: u64) {
+        app.advance(test_fs::now() + Duration::from_millis(millis), &fs());
+    }
+
+    /// Hears that the read `id` of `files` reached `phase`, `millis` after the fixture's now.
+    fn hear(app: &mut App, id: &str, files: &[&str], phase: Phase, millis: u64) {
+        let activity = Activity {
+            paths: files
+                .iter()
+                .map(|file| Path::new("/w").join(file))
+                .collect(),
+            location: "/w".into(),
+            at: NOW_MS + millis,
+            ..test_fs::activity(id, Kind::Read, phase)
+        };
+        let heard = AppEvent::Followed(Followed::Activity(vec![activity]));
+        flow_for_event(app, heard, &fs());
+    }
+
+    /// Hears a quick read of `file`.
+    fn read(app: &mut App, file: &str, millis: u64) {
+        hear(app, file, &[file], Phase::Succeeded, millis);
+    }
+
+    fn press(app: &mut App, keys: &str) {
+        crate::app::tests::feed(app, keys, &fs());
+    }
+
+    /// Brings `app` up to each frame from `from` until `to`.
+    fn play(app: &mut App, from: u64, to: u64) {
+        for millis in (from..to).step_by(FRAME_STEP) {
+            draw(app, millis);
+        }
+    }
+
+    fn is_in_view(app: &App, file: &str) -> bool {
+        line(app, file).is_some_and(|line| line < app.view.height().get())
+    }
+
+    /// How many lines below the first on screen `file` is; `None` when it is above it.
+    fn line(app: &App, file: &str) -> Option<usize> {
+        let row = app.row_of(&Path::new("/w").join(file)).unwrap();
+        app.tree_lines().line_of(row).checked_sub(app.offset())
+    }
+
+    /// Draws every frame from `from` until `file` is in view, and returns when that is, in
+    /// milliseconds after the fixture's now; `None` when it isn't by `to`.
+    fn comes_into_view(app: &mut App, file: &str, from: u64, to: u64) -> Option<u64> {
+        (from..=to).step_by(FRAME_STEP).find(|&millis| {
+            draw(app, millis);
+            is_in_view(app, file)
+        })
+    }
+
+    #[test]
+    fn a_file_out_of_view_comes_into_it_as_the_agent_starts_on_it() {
+        for file in ["f030", "f059", "docs/b.md"] {
+            let mut app = app();
+            press(&mut app, if file == "docs/b.md" { "G" } else { "gg" });
+            blur(&mut app);
+            draw(&mut app, 1_000);
+            let cursor = app.cursor_node();
+
+            hear(&mut app, "1", &[file], Phase::Started, 5_000);
+            draw(&mut app, 5_000);
+
+            assert!(is_in_view(&app, file), "{file}");
+            assert_eq!(app.cursor_node(), cursor, "{file}");
+        }
+    }
+
+    #[test]
+    fn the_view_centres_all_files_of_a_call_that_fit_in_it() {
+        let mut app = app();
+
+        hear(&mut app, "1", &["f030", "f035", "f037"], Phase::Started, 0);
+        draw(&mut app, 0);
+
+        // `docs` is above `f000`, so the six rows from `f030` on start at 31, and four are left.
+        // With `f037` only two would be, too few to see what is around the files.
+        assert_eq!(app.offset(), 29);
+    }
+
+    #[test]
+    fn a_pane_of_any_height_gets_to_the_agents_file_at_once() {
+        for height in 1..=HEIGHT {
+            for file in ["f030", "f059", "docs/b.md"] {
+                let mut app = app();
+                press(&mut app, if file == "docs/b.md" { "G" } else { "gg" });
+                blur(&mut app);
+                app.set_viewport(height);
+                draw(&mut app, 1_000);
+
+                read(&mut app, file, 5_000);
+                draw(&mut app, 5_000);
+
+                let now = test_fs::now() + Duration::from_millis(5_000);
+                assert_eq!(app.next_scroll(now), None, "{file} in {height}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_files_folder_comes_into_view_with_it() {
+        let mut app = app();
+        press(&mut app, "lG");
+        blur(&mut app);
+        draw(&mut app, 1_000);
+
+        read(&mut app, "docs/e.md", 5_000);
+        draw(&mut app, 5_000);
+
+        assert!(is_in_view(&app, "docs") && is_in_view(&app, "docs/e.md"));
+    }
+
+    #[test]
+    fn the_view_stays_on_the_newest_work_while_older_work_still_glows_elsewhere() {
+        let mut app = app();
+        read(&mut app, "f050", 0);
+        read(&mut app, "f020", 300);
+        draw(&mut app, 300);
+        assert!(is_in_view(&app, "f020"));
+        let offset = app.offset();
+
+        assert_eq!(comes_into_view(&mut app, "f050", 300, 20_000), None);
+        assert_eq!(app.offset(), offset);
+    }
+
+    #[test]
+    fn the_view_goes_to_what_still_glows_once_the_user_leaves() {
+        for (left_at, goes) in [(7_900, true), (8_100, false)] {
+            let mut app = app();
+            press(&mut app, "j");
+            read(&mut app, "f040", 0);
+            draw(&mut app, 0);
+
+            blur(&mut app);
+            draw(&mut app, left_at);
+
+            assert_eq!(is_in_view(&app, "f040"), goes, "{left_at}");
+        }
+    }
+
+    #[test]
+    fn the_view_waits_for_the_row_of_a_file_that_the_agent_makes() {
+        let mut app = app();
+        hear(&mut app, "1", &["docs/z.md"], Phase::Started, 0);
+        hear(&mut app, "2", &["f0300"], Phase::Started, 0);
+        draw(&mut app, 0);
+        assert_eq!(app.offset(), 0);
+
+        let mut made = fs();
+        let root = made.dirs.get_mut(Path::new("/w")).unwrap();
+        root.push(test_fs::file("f0300", 1, 1));
+        rescan(&mut app, &made, 100);
+
+        assert!(is_in_view(&app, "f0300"));
+    }
+
+    #[test]
+    fn a_call_that_lights_no_file_leaves_the_view_where_it_is() {
+        for (config, phase) in [
+            ("", Phase::Denied),
+            ("[activity]\nkinds = [\"write\"]\n", Phase::Started),
+        ] {
+            let mut app = app_with(config);
+
+            hear(&mut app, "1", &["f040"], phase, 0);
+
+            assert_eq!(comes_into_view(&mut app, "f040", 0, 5_000), None);
+        }
+    }
+
+    #[test]
+    fn the_view_stays_where_the_user_took_it_until_they_leave() {
+        type Act = fn(&mut App);
+        let wheel: Act = |app| {
+            let turn = MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 20,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            };
+            flow_for_mouse(app, turn, &fs(), test_fs::now());
+        };
+        let acts: [(&str, Act); 2] = [("a key", |app| press(app, "j")), ("the wheel", wheel)];
+        for (name, act) in acts {
+            let mut app = app();
+            act(&mut app);
+
+            hear(&mut app, "1", &["f040"], Phase::Started, 10_000);
+            let moved = comes_into_view(&mut app, "f040", 10_000, 20_000);
+            assert_eq!(moved, None, "{name}");
+
+            blur(&mut app);
+            draw(&mut app, 20_050);
+            assert!(is_in_view(&app, "f040"), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_view_stays_while_something_the_user_opened_shows() {
+        for keys in ["jl", "<C-w>j", "v", "/f01<CR>", "vf", "/f01<CR>f"] {
+            let mut app = app();
+            read(&mut app, "f003", 0);
+            draw(&mut app, 0);
+            press(&mut app, keys);
+            blur(&mut app);
+            draw(&mut app, 5_000);
+
+            hear(&mut app, "1", &["f040"], Phase::Started, 10_000);
+
+            let moved = comes_into_view(&mut app, "f040", 10_000, 15_000);
+            assert_eq!(moved, None, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_key_takes_the_view_back_to_a_cursor_it_left() {
+        let mut app = app();
+        read(&mut app, "f040", 0);
+        draw(&mut app, 0);
+        assert!(!is_in_view(&app, "f000"));
+
+        press(&mut app, "j");
+
+        assert_eq!((app.cursor(), app.offset()), (1, 1));
+    }
+
+    #[test]
+    fn the_view_waits_two_seconds_after_the_pointer_moves_over_the_tree() {
+        let mut app = app();
+        mouse(&mut app, MouseEventKind::Moved, (20, 5), 500);
+
+        hear(&mut app, "1", &["f050"], Phase::Started, 1_000);
+
+        let moved = comes_into_view(&mut app, "f050", 1_000, 10_000);
+        assert_eq!(moved, Some(2_500));
+    }
+
+    #[test]
+    fn the_view_stays_where_it_is_behind_an_open_review() {
+        let mut app = app();
+        hear(&mut app, "1", &["f020"], Phase::Started, 0);
+        draw(&mut app, 0);
+        press(&mut app, "r");
+        assert!(app.is_reviewing());
+        blur(&mut app);
+
+        hear(&mut app, "2", &["f050"], Phase::Started, 100);
+
+        assert_eq!(comes_into_view(&mut app, "f050", 100, 3_000), None);
+        hear(&mut app, "1", &["f020"], Phase::Succeeded, 3_000);
+        assert_eq!(comes_into_view(&mut app, "f050", 3_000, 8_000), None);
+        assert!(is_in_view(&app, "f020"));
+    }
+
+    #[test]
+    fn the_agents_file_comes_into_view_past_a_kept_peek() {
+        for height in 1..=HEIGHT {
+            for file in ["f008", "f012", "f015", "f016", "f017", "f018", "f022"] {
+                let mut app = app();
+                press(&mut app, "P20j");
+                app.set_viewport(height);
+                let job = app.take_preview_request().unwrap();
+                app.apply_preview(done(job.path, 100));
+                app.set_viewport(height);
+                for _ in 0..30 {
+                    mouse(&mut app, MouseEventKind::ScrollDown, (20, 0), 0);
+                }
+                blur(&mut app);
+                play(&mut app, 0, 3_000);
+
+                hear(&mut app, "1", &[file], Phase::Started, 3_000);
+                draw(&mut app, 3_000);
+                assert!(is_in_view(&app, file), "{file} in {height}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_light_on_a_file_starts_as_the_view_comes_to_it() {
+        let mut app = app();
+        press(&mut app, "j");
+        hear(&mut app, "1", &["f040"], Phase::Started, 0);
+        draw(&mut app, 0);
+        blur(&mut app);
+
+        draw(&mut app, 5_000);
+
+        let (now, file) = (
+            test_fs::now() + Duration::from_secs(5),
+            Path::new("/w/f040"),
+        );
+        let touches = app.shown_touches().unwrap();
+        let (_, touch) = touches.within(file).next().unwrap();
+        let light = app.cascades.shimmer(touch, file, now).unwrap();
+        assert!(is_in_view(&app, "f040"));
+        assert_eq!(light.age, Duration::ZERO);
+    }
+}

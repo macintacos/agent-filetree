@@ -524,6 +524,7 @@ mod tests {
         app.set_shades(&van_helsing_shades());
         read_git(&mut app, &[], 0);
         touch(&mut app, read_of("README.md", NOW_MS - 600_000));
+        app.give_to_user();
         hear(&mut app, ended_edit_of("modified.rs", NOW_MS));
 
         read_git(&mut app, &[("modified.rs", lines(180, 42))], 300);
