@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::comment::{Anchor, Comment, Remark, Suggestion};
+use crate::relative_if_below;
 
 /// The fewest backticks that open or close a block of code.
 const SHORTEST_FENCE: usize = 3;
@@ -14,11 +15,20 @@ pub struct Framing<'a> {
     pub footer: &'a str,
 }
 
+/// What the files of a review's comments are named from.
+#[derive(Debug, Clone, Copy)]
+pub struct Folders<'a> {
+    /// The top of the repo under review.
+    pub root: &'a Path,
+    /// The folder the agent works in, if known. A file outside it is named by its absolute path.
+    pub agent: Option<&'a Path>,
+}
+
 /// `comments` as one text for the agent: a block for each, by file and line, that names the place,
 /// then says what it asks and the type of that. A blank line parts the blocks.
 #[must_use]
 pub fn submission<'a>(
-    root: &Path,
+    folders: Folders<'_>,
     comments: impl IntoIterator<Item = &'a Comment>,
     framing: Framing<'_>,
 ) -> String {
@@ -29,7 +39,7 @@ pub fn submission<'a>(
     });
     let blocks: Vec<_> = comments
         .into_iter()
-        .map(|comment| block(root, comment))
+        .map(|comment| block(folders, comment))
         .collect();
 
     let parts = [
@@ -64,8 +74,11 @@ pub fn reference(path: &str, anchor: Option<&Anchor>) -> String {
 
 /// One comment: its place, the lines it is about when the file no longer reads so, then what it
 /// says.
-fn block(root: &Path, comment: &Comment) -> String {
-    let path = root.join(&comment.path);
+fn block(folders: Folders<'_>, comment: &Comment) -> String {
+    let path = folders.root.join(&comment.path);
+    let path = folders
+        .agent
+        .map_or(&*path, |folder| relative_if_below(&path, folder));
     let place = reference(&path.to_string_lossy(), comment.anchor.as_ref());
     let says = says(comment);
     let Some(anchor) = &comment.anchor else {
@@ -133,6 +146,14 @@ mod tests {
 
     const ROOT: &str = "/work/app";
 
+    /// Folders that name each file by its absolute path.
+    fn absolute() -> Folders<'static> {
+        Folders {
+            root: Path::new(ROOT),
+            agent: None,
+        }
+    }
+
     fn line(side: Side, number: usize, text: &str) -> AnchorLine {
         AnchorLine {
             side,
@@ -173,7 +194,7 @@ mod tests {
     }
 
     fn text(comments: &[Comment]) -> String {
-        submission(Path::new(ROOT), comments, Framing::default())
+        submission(absolute(), comments, Framing::default())
     }
 
     #[test]
@@ -204,6 +225,28 @@ mod tests {
         `/work/app/src/b.rs:L12-L13`
         Feedback: Say why.
         ");
+    }
+
+    #[test]
+    fn a_file_in_the_agents_folder_is_named_from_there() {
+        let comments = [
+            comment("src/a.rs", vec![], "Split it."),
+            comment("docs/b.md", vec![], "Cut it."),
+        ];
+        for (agent, named) in [
+            ("/work/app", ["`docs/b.md`", "`src/a.rs`"]),
+            ("/work/app/src", ["`/work/app/docs/b.md`", "`a.rs`"]),
+        ] {
+            let folders = Folders {
+                agent: Some(Path::new(agent)),
+                ..absolute()
+            };
+
+            let text = submission(folders, &comments, Framing::default());
+
+            let places: Vec<_> = text.lines().filter(|it| it.starts_with('`')).collect();
+            assert_eq!(places, named, "{agent}");
+        }
     }
 
     #[test]
@@ -305,7 +348,7 @@ mod tests {
         let comments = [comment("a.rs", vec![], "Split it.")];
 
         assert_eq!(
-            submission(Path::new(ROOT), &comments, framing),
+            submission(absolute(), &comments, framing),
             "Fix these.\n\n`/work/app/a.rs`\nFeedback: Split it."
         );
     }

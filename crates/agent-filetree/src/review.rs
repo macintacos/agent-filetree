@@ -17,7 +17,7 @@ pub use comment::{
 };
 pub use notes::{Notes, NotesFile};
 pub use section::Section;
-pub use text::{Framing, reference, submission};
+pub use text::{Folders, Framing, reference, submission};
 pub use worker::{ReviewError, ReviewFile, ReviewNews, ReviewOf, Reviewer, Snapshot};
 
 use crate::config;

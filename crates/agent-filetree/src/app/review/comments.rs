@@ -4,7 +4,8 @@
 use agent_filetree::pane_paste::{PasteError, paste_review};
 use agent_filetree::preview::TAB_WIDTH;
 use agent_filetree::review::{
-    Anchor, Comment, CommentKind, Framing, Remark, Stage, Suggestion, reference, submission,
+    Anchor, Comment, CommentKind, Folders, Framing, Remark, Stage, Suggestion, reference,
+    submission,
 };
 use agent_filetree::rex::Request;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -608,11 +609,12 @@ pub(super) fn saved_text(app: &App) -> Option<String> {
         footer: &section.footer,
     };
 
-    Some(submission(
-        &review.held.as_ref()?.root,
-        review.notes.saved(),
-        framing,
-    ))
+    let folders = Folders {
+        root: &review.held.as_ref()?.root,
+        agent: app.session.as_ref().map(|it| it.directory.as_path()),
+    };
+
+    Some(submission(folders, review.notes.saved(), framing))
 }
 
 /// Takes the comments that reached the agent out of the review and goes to the agent, or says why
