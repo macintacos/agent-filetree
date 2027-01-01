@@ -6,6 +6,34 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2027-01-01: The tree scrolls to the agent's work
+
+- **Asked:** "shift the viewport to reveal the files that are being acted on as the agent
+  acts on them", "smoothly" but "quickly". It should "move to the first batch of files",
+  "stop there to show the animation", and move on only when "a certain amount of time has
+  passed" with no animation. "I want it to be that the viewport isn't shifting around
+  erratically."
+- **Won:** the view glides to the agent's newest work when none of it shows. It stays
+  until the last light on screen has been out for a second, and for as long as a call runs
+  on a file there.
+- **To the newest work,** not through each batch it missed. Those files keep their signs,
+  and the view would fall further behind a fast agent with each one.
+- **A light keeps the view, a glow doesn't.** The glow lasts eight seconds, so if it kept
+  the view too, the view would hardly ever move.
+- **The agent's file keeps its line** before the cursor's row as folders open, until the
+  user takes the tree. This follows from what was asked, that the view stay with the files
+  being worked on. The maintainer has not been asked about it by itself.
+- **The user comes first:** after a key, a click or a scroll the view is theirs until they
+  leave the pane or press `f`. The agent's directory already worked that way.
+- **No setting of its own:** `[shimmer] enabled = false` takes away the glide, as it does
+  every other. The view still goes to the work.
+- **Speed:** the maintainer compared 150, 240 and 360 ms on the preview board and picked
+  240.
+- **Replaces:** the cost in "The selection stays where the user left it", below, that
+  folders opening above the cursor can push the agent's files off screen.
+- **Costs:** the cursor can end up off screen. The next key that moves it brings the view
+  back to it.
+
 ## 2027-01-01: The editor's key is named on every file
 
 - **Asked:** "anywhere where the current "selection" is a file in the project, I should be

@@ -46,28 +46,31 @@ must also hold from 28 to 48 columns and at 16 rows.
   git ignores, a file deleted in an earlier turn, a key that can't run and a search option
   that is off. Shapes keep 3:1. Each holds on whatever ground it lies.
 - **Move only to show state, where a menu or a folder's rows came from, where a jump or a
-  fast scroll went, or that the tree went to another folder.** While a call runs, a soft
-  light crosses the touched row's icon and name again and again. It takes the colour of
-  the badge the call leaves, else the tool's own colour, else cyan, the working colour. No
-  bar crosses the row. When the call ends, the same light shows what it did: it writes a
-  new name, strikes a deleted one, carries a moved one to its new row, and glows stronger
-  for a bigger edit. A folder's files come out from under it, and it lights up when the
-  agent's call opened it. A jump glides the view and the cursor to where it went. The
-  wheel moves the view with the hand that turns it, and a fast scroll slows to its rest. A
-  tree in another folder fades its rows in once, from the top down. What is new in the
-  footer's corner comes up in place.
+  scroll went, or that the tree went to another folder.** While a call runs, a soft light
+  crosses the touched row's icon and name again and again. It takes the colour of the
+  badge the call leaves, else the tool's own colour, else cyan, the working colour. No bar
+  crosses the row. When the call ends, the same light shows what it did: it writes a new
+  name, strikes a deleted one, carries a moved one to its new row, and glows stronger for
+  a bigger edit. A folder's files come out from under it, and it lights up when the
+  agent's call opened it. A jump glides the view and the cursor to where it went. The view
+  glides to the agent's newest work when none of it shows, then stays until that work has
+  been still for a second. The wheel moves the view with the hand that turns it, and a
+  fast scroll slows to its rest. A tree in another folder fades its rows in once, from the
+  top down. What is new in the footer's corner comes up in place.
 - **Keep the last few calls lit.** A touched name glows where the light has been, and the
   glow fades over eight seconds, so a glance shows where the agent has just worked.
-- **Leave the selection to the user.** Only their own input moves the cursor. Folders that
-  open for the agent leave the cursor's row on its line of the screen.
+- **Leave the selection to the user.** Only their own input moves the cursor. As folders
+  open for the agent, a file it works on keeps its line of the screen first while the tree
+  is the agent's, and the cursor's row does otherwise. The view scrolls to the agent's
+  work only while the user leaves the tree alone.
 - **Open a folder no further than the agent went.** It shows the touched files, and one
   quiet row counts the rest. Folders that lead to one place share a row.
 - **Let a tool's shape say which tool it is, and its colour what it did.** A sign takes
   the colour of the badge its call leaves.
 - **Never let a press land on a row the user didn't aim at.** A loss of focus leaves what
-  the user is about to press alone. A new call keeps the cursor's row on its line, so
-  other rows can move under the pointer, and a press just after that goes to the row the
-  user saw.
+  the user is about to press alone. A new call keeps one row on its line: the agent's file
+  first while the tree is the agent's, and the cursor's row otherwise. Other rows can move
+  under the pointer, so a press just after that goes to the row the user saw.
 - **Show a control where the pointer is.** The header's toggles appear under the pointer
   and leave with it, so a narrow pane rests on content.
 - **On a touchscreen, show each control and make it look like a button.** A finger has no

@@ -238,6 +238,28 @@ tree is drawn.
 - **A click** goes to the row drawn under the pointer, even during a glide.
 - **With `[shimmer] enabled = false`,** nothing glides.
 
+## Scrolling to the agent's work
+
+When none of the agent's newest work is on screen, `app/agent_scroll.rs` scrolls the view
+to it. `app/glide.rs` draws it on its way over 240 ms, on a jump's curve. The cursor stays
+on its row, off screen if need be.
+
+- **It stays with the files it shows** until their lights have been out for a second. The
+  glow that is left doesn't keep it.
+- **A file being worked on keeps its line** as folders open around it, before the cursor's
+  row does, because the view is to stay with the files being worked on. Once the tree is
+  the user's, the cursor's row goes first.
+- **It goes to the newest work,** and never back to files it missed.
+- **It puts the files in the middle,** under their folder's row, with at least two rows
+  around them where they fit. Files it has already shown have no part in where it goes.
+- **The user comes first.** Once they press a key, click or scroll in the tree, it waits
+  until they leave the pane or press `f`, as a move to the agent's directory does. It also
+  waits until two seconds after the pointer last moved over the tree.
+- **The corner points the way** to work off screen in the meantime.
+- **What git ignores** neither moves the view nor keeps it.
+- **With `[shimmer] enabled = false`,** the view goes there in one step, and stays until
+  four seconds after the last call on a file it shows.
+
 ## A scroll
 
 A turn of the wheel scrolls one row, because Rex sends one for each row that a trackpad's
@@ -260,9 +282,9 @@ turn, fast and then slower.
 - **With `[shimmer] enabled = false`,** every scroll shows each row at once.
 
 The light on a row the agent touches, what it does to a changed file's row, a folder or a
-menu opening, a tree on a new root, a jump's glide, a fast scroll's slowing and a change
-in the corner are the only animations. Nothing else moves unless the user moves it, apart
-from counts of seconds.
+menu opening, a tree on a new root, a jump's glide, a scroll to the agent's work, a fast
+scroll's slowing and a change in the corner are the only animations. Nothing else moves
+unless the user moves it, apart from counts of seconds.
 
 ## Header
 
