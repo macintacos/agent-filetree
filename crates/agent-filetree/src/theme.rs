@@ -1215,6 +1215,10 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
 /// change.
 pub const GLIDES: Duration = Duration::from_millis(150);
 
+/// How long the tree takes to scroll to the agent's work. Longer than a jump, because the user
+/// didn't ask for it and has to follow it with their eyes.
+pub const AGENT_SCROLLS: Duration = Duration::from_millis(240);
+
 /// How much of its way a glide that takes `takes` has gone at `age`, in thousandths.
 #[must_use]
 pub fn glided(age: Duration, takes: Duration) -> u64 {

@@ -56,7 +56,9 @@ impl App {
             return;
         }
 
+        let rested_at = self.offset();
         self.center_on(&self.work_out_of_view(now));
+        self.glide_from(rested_at, now);
         self.agent_scroll.last_live = Some(now);
     }
 
@@ -205,7 +207,7 @@ mod tests {
     use std::path::Path;
 
     use agent_filetree::follow::Followed;
-    use agent_filetree::theme::GlyphSet;
+    use agent_filetree::theme::{AGENT_SCROLLS, GLIDES, GlyphSet};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, Kind, Phase};
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
@@ -644,6 +646,65 @@ mod tests {
         }
     }
 
+    /// The first line that each frame draws, from `from` on.
+    fn drawn_offsets(app: &mut App, from: u64) -> Vec<usize> {
+        (0..30)
+            .map(|frame| {
+                draw(app, from + 16 * frame);
+                app.drawn_offset()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_view_glides_to_the_agents_work_from_its_first_frame() {
+        let mut app = app();
+
+        hear(&mut app, "1", &["f040"], Phase::Started, 1_000);
+        let offsets = drawn_offsets(&mut app, 1_000);
+
+        let rest = app.offset();
+        assert!(offsets.is_sorted(), "{offsets:?}");
+        assert!((rest - HEIGHT..rest).contains(&offsets[0]), "{offsets:?}");
+        assert_eq!(offsets[29], rest, "{offsets:?}");
+        assert!(!app.is_gliding());
+    }
+
+    #[test]
+    fn the_view_takes_longer_to_the_agents_work_than_a_jump_does() {
+        let mut app = app();
+        // So tall that the end of the slowing still moves by whole rows.
+        app.set_viewport(30);
+        let start = test_fs::now() + Duration::from_secs(1);
+        hear(&mut app, "1", &["f059"], Phase::Started, 1_000);
+        app.advance(start, &fs());
+
+        // The first frame is already 16 ms on its way, so a jump would be over by then.
+        app.advance(start + GLIDES - Duration::from_millis(10), &fs());
+        assert!(app.is_gliding());
+
+        app.advance(start + AGENT_SCROLLS, &fs());
+        assert!(!app.is_gliding());
+    }
+
+    #[test]
+    fn the_view_carries_on_from_a_jump_still_on_its_way() {
+        let mut app = app();
+        press(&mut app, "G");
+        draw(&mut app, 1_000);
+        assert!(app.is_gliding());
+        let before = app.drawn_offset();
+        blur(&mut app);
+
+        // Seven rows above where the jump goes.
+        hear(&mut app, "1", &["f046"], Phase::Started, 1_016);
+        draw(&mut app, 1_016);
+
+        let drawn = app.drawn_offset();
+        assert!(drawn.abs_diff(before) <= 2, "{before}, {drawn}");
+        assert!(is_in_view(&app, "f046"));
+    }
+
     #[test]
     fn the_light_on_a_file_starts_as_the_view_comes_to_it() {
         let mut app = app();
@@ -663,5 +724,39 @@ mod tests {
         let light = app.cascades.shimmer(touch, file, now).unwrap();
         assert!(is_in_view(&app, "f040"));
         assert_eq!(light.age, Duration::ZERO);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_row_as_the_view_glides_away_and_back() {
+        let mut app = app();
+
+        hear(&mut app, "1", &["f012"], Phase::Started, 1_000);
+        for millis in (1_000..1_500).step_by(16) {
+            draw(&mut app, millis);
+            assert_eq!(app.drawn_cursor(), 0, "{millis}");
+        }
+
+        hear(&mut app, "1", &["f012"], Phase::Succeeded, 1_500);
+        hear(&mut app, "2", &["f000"], Phase::Started, 1_600);
+        for millis in (1_600..8_000).step_by(16) {
+            draw(&mut app, millis);
+            assert_eq!(app.drawn_cursor(), 0, "{millis}");
+        }
+        assert!(is_in_view(&app, "f000"));
+    }
+
+    #[test]
+    fn the_view_goes_to_the_agents_work_at_once_with_motion_off() {
+        let mut app = app_with("[shimmer]\nenabled = false\n");
+        hear(&mut app, "1", &["f020"], Phase::Started, 0);
+        draw(&mut app, 0);
+        assert!(is_in_view(&app, "f020"));
+        assert_eq!(app.drawn_offset(), app.offset());
+
+        hear(&mut app, "2", &["f050"], Phase::Started, 100);
+        assert_eq!(comes_into_view(&mut app, "f050", 100, 10_000), None);
+
+        hear(&mut app, "1", &["f020"], Phase::Succeeded, 10_000);
+        assert!(comes_into_view(&mut app, "f050", 10_000, 15_000).is_some());
     }
 }

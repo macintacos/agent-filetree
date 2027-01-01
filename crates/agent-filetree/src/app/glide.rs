@@ -1,11 +1,11 @@
-//! The tree's scroll and its cursor gliding to where a jump sent them, and the tree or a page
-//! slowing to where the wheel sent it.
+//! The tree's scroll and its cursor gliding to where a jump or the agent's work sent them, and the
+//! tree or a page slowing to where the wheel sent it.
 
 use std::num::NonZeroUsize;
 use std::ops::Add;
 use std::time::{Duration, SystemTime};
 
-use agent_filetree::theme::{self, GLIDES};
+use agent_filetree::theme::{self, AGENT_SCROLLS, GLIDES};
 use agent_filetree::tree::RowKey;
 
 use super::App;
@@ -160,6 +160,25 @@ impl App {
         if self.glide.coast_of_tree.rows_to_go() != last_to_go {
             self.rest_pointer();
         }
+    }
+
+    /// Glides from where the view is drawn to where it rests now, after the agent's work scrolled it
+    /// from `rested_at`. The cursor stays on its row all the way.
+    pub(super) fn glide_from(&mut self, rested_at: usize, now: SystemTime) {
+        if self.glide.rest.is_none() || !self.is_shimmer_on() {
+            return;
+        }
+
+        let to_go = self.glide.to_go_at(now) + self.tree_coast();
+        let moved = rested_at.cast_signed() - self.offset().cast_signed();
+        let height = self.view.height().get().cast_signed();
+        let scroll = (to_go.scroll + moved).clamp(-height, height);
+        let from = Distance {
+            scroll,
+            cursor: -scroll,
+        };
+        self.start_glide(from, AGENT_SCROLLS, now);
+        self.keep_rest();
     }
 
     fn start_glide(&mut self, from: Distance, takes: Duration, now: SystemTime) {
