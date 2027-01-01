@@ -25,15 +25,38 @@ pub struct Comment {
 pub struct Remark {
     #[serde(default)]
     pub kind: CommentKind,
-    /// Its words.
+    /// Its words, which may be none when it suggests code.
     pub body: String,
+    #[serde(default)]
+    pub suggestion: Option<Suggestion>,
 }
 
 impl Remark {
-    /// Whether it has no words.
+    /// Whether it has neither words nor a suggestion.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.body.is_empty()
+        self.body.is_empty() && self.suggestion.is_none()
+    }
+}
+
+/// What a comment would do with its lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Suggestion {
+    /// Put this code in their place, as the file should have it, with no newline at its end: one blank
+    /// line when it is empty.
+    Replace(String),
+    Delete,
+}
+
+impl Suggestion {
+    /// The code to put in place of the lines; `None` to delete them.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Replace(code) => Some(code),
+            Self::Delete => None,
+        }
     }
 }
 
@@ -150,16 +173,37 @@ impl Anchor {
         })
     }
 
+    /// The lines its numbers count: those the file still had, or those it removed when there are no
+    /// others.
+    fn numbered(&self) -> impl DoubleEndedIterator<Item = &AnchorLine> {
+        let is_removed = self.is_removed();
+        let lines = self.lines.iter();
+        lines.filter(move |line| is_removed || line.side == Side::Now)
+    }
+
+    /// The code a suggestion takes the place of; `None` when the change removed all of it, or when the
+    /// diff leaves out lines between its lines, which would go too.
+    #[must_use]
+    pub fn replaced_code(&self) -> Option<String> {
+        if self.is_removed() {
+            return None;
+        }
+        let (numbers, code): (Vec<_>, Vec<_>) = self
+            .numbered()
+            .map(|line| (line.number, &*line.text))
+            .unzip();
+
+        numbers
+            .array_windows()
+            .all(|[above, below]| *below == above + 1)
+            .then(|| code.join("\n"))
+    }
+
     /// The numbers of its first and last line that the file still had; of those it removed when it
     /// has no others.
     #[must_use]
     pub fn numbers(&self) -> (usize, usize) {
-        let is_removed = self.is_removed();
-        let mut numbers = self
-            .lines
-            .iter()
-            .filter(|line| is_removed || line.side == Side::Now)
-            .map(|line| line.number);
+        let mut numbers = self.numbered().map(|line| line.number);
         let first = numbers.next().unwrap_or_default();
 
         (first, numbers.next_back().unwrap_or(first))
@@ -297,6 +341,37 @@ mod tests {
 
         assert_eq!(anchor.numbers(), (4, 6));
         assert!(!anchor.is_removed());
+    }
+
+    #[test]
+    fn a_suggestion_replaces_the_lines_the_file_has_when_none_are_left_out() {
+        let replaced = |patch: &Patch, range| Anchor::new(patch, range).unwrap().replaced_code();
+        assert_eq!(
+            replaced(&close(), 1..5).as_deref(),
+            Some("fn close() {\n    end();\n}")
+        );
+        assert_eq!(replaced(&close(), 2..3), None, "the file has it no more");
+
+        let two_hunks = patch(&[
+            HUNK,
+            (LineKind::Context, 4, "}"),
+            HUNK,
+            (LineKind::Context, 40, "}"),
+        ]);
+        assert_eq!(replaced(&two_hunks, 0..4), None);
+    }
+
+    #[test]
+    fn holds_its_lines_as_the_file_has_them_however_they_were_kept() {
+        let mut tabbed = patch(&[HUNK, (LineKind::Added, 5, "    end();")]);
+        tabbed.lines[1].source = Some("\tend();".into());
+        let found = Anchor::new(&tabbed, 1..2).unwrap();
+        assert_eq!(found.replaced_code().as_deref(), Some("\tend();"));
+        assert_eq!(found.find(&tabbed), Place::Lines(1..2));
+
+        let mut kept_as_shown = Anchor::new(&close(), 3..4).unwrap();
+        assert_eq!(kept_as_shown.follow(&tabbed), Place::Lines(1..2));
+        assert_eq!(kept_as_shown, found);
     }
 
     #[test]

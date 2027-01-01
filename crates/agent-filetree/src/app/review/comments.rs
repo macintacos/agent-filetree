@@ -50,6 +50,7 @@ impl Editor {
         Remark {
             kind: self.kind,
             body: self.text().trim_end().to_owned(),
+            suggestion: None,
         }
     }
 }

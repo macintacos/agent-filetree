@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use super::comment::{Anchor, Comment, Remark};
+use super::comment::{Anchor, Comment, Remark, Suggestion};
+
+/// The fewest backticks that open or close a block of code.
+const SHORTEST_FENCE: usize = 3;
 
 /// What the text opens and closes with; a blank one adds nothing.
 #[derive(Debug, Clone, Copy, Default)]
@@ -34,11 +37,15 @@ pub fn submission<'a>(
         &blocks.join("\n\n"),
         framing.footer.trim(),
     ];
-    let text = parts
+    let mut text = parts
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
+    // What the user types next would join the fence, which then closes nothing.
+    if text.lines().next_back().is_some_and(is_fence) {
+        text.push('\n');
+    }
 
     // An ESC could end the paste early and turn the rest into key presses.
     text.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")
@@ -83,13 +90,45 @@ fn block(root: &Path, comment: &Comment) -> String {
 
 /// The comment's type and its words, then the code it suggests.
 fn says(comment: &Comment) -> String {
-    let Remark { kind, body } = &comment.remark;
-    format!("{}: {}", kind.name(), body.trim_end())
+    let Remark {
+        kind,
+        body,
+        suggestion,
+    } = &comment.remark;
+    let words = body.trim_end();
+    let says = format!("{}: {words}", kind.name());
+
+    match suggestion {
+        None => says,
+        Some(Suggestion::Delete) if words.is_empty() => says + "Delete these lines.",
+        Some(Suggestion::Delete) => says + "\nDelete these lines.",
+        // A fence opens a block only at the start of a line.
+        Some(Suggestion::Replace(code)) => format!("{}\n{}", says.trim_end(), fenced(code)),
+    }
+}
+
+/// `code` as a block that agents know how to put in place of a comment's lines, fenced as GitHub
+/// fences one.
+fn fenced(code: &str) -> String {
+    let backticks = |line: &str| {
+        let line = line.trim_start().bytes();
+        line.take_while(|it| *it == b'`').count()
+    };
+    let longest = code.lines().map(backticks).max().unwrap_or_default();
+    let fence = "`".repeat(SHORTEST_FENCE.max(longest + 1));
+
+    format!("{fence}suggestion\n{code}\n{fence}")
+}
+
+fn is_fence(line: &str) -> bool {
+    line.len() >= SHORTEST_FENCE && line.bytes().all(|it| it == b'`')
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::comment::{AnchorLine, Side, Stage};
+    use proptest::prelude::*;
+
+    use super::super::comment::{AnchorLine, CommentKind, Side, Stage};
     use super::*;
 
     const ROOT: &str = "/work/app";
@@ -118,6 +157,19 @@ mod tests {
             },
             stage: Stage::Saved,
         }
+    }
+
+    /// A comment on two lines of `path` that says `body` and makes this `suggestion`.
+    fn suggesting(path: &str, body: &str, suggestion: Suggestion) -> Comment {
+        let lines = vec![line(Side::Now, 4, "\tx(1)"), line(Side::Now, 5, "")];
+        let mut comment = comment(path, lines, body);
+        comment.remark.suggestion = Some(suggestion);
+
+        comment
+    }
+
+    fn replace(code: &str) -> Suggestion {
+        Suggestion::Replace(code.into())
     }
 
     fn text(comments: &[Comment]) -> String {
@@ -173,6 +225,75 @@ mod tests {
         > drop(guard);
         Feedback: Why?
         ");
+    }
+
+    #[test]
+    fn a_suggestion_follows_what_the_comment_says() {
+        let mut nit = suggesting("b.go", "Tidier:", replace("\tx(2)\n      y()"));
+        nit.remark.kind = CommentKind::Nit;
+        let text = text(&[
+            suggesting("a.rs", "", replace("    x(2)\ty()")),
+            nit,
+            suggesting("c.rs", "", Suggestion::Delete),
+            suggesting("d.rs", "Unused.\n", Suggestion::Delete),
+            suggesting("e.rs", "One blank:", replace("")),
+        ]);
+
+        insta::assert_snapshot!(text.replace('\t', "<tab>"), @r"
+        `/work/app/a.rs:L4-L5`
+        Feedback:
+        ```suggestion
+            x(2)<tab>y()
+        ```
+
+        `/work/app/b.go:L4-L5`
+        Nit: Tidier:
+        ```suggestion
+        <tab>x(2)
+              y()
+        ```
+
+        `/work/app/c.rs:L4-L5`
+        Feedback: Delete these lines.
+
+        `/work/app/d.rs:L4-L5`
+        Feedback: Unused.
+        Delete these lines.
+
+        `/work/app/e.rs:L4-L5`
+        Feedback: One blank:
+        ```suggestion
+
+        ```
+        ");
+    }
+
+    #[test]
+    fn what_is_typed_after_a_closing_fence_starts_a_line() {
+        let suggested = text(&[suggesting("a.rs", "", replace("x(2)"))]);
+        assert!(suggested.ends_with("\n```\n"), "{suggested:?}");
+
+        let words = text(&[comment("a.rs", vec![], "Split it.")]);
+        assert!(words.ends_with("Split it."), "{words:?}");
+    }
+
+    proptest! {
+        /// Whatever the code, the first line that could close its block is the block's last.
+        #[test]
+        fn nothing_in_the_code_closes_its_block(code in "([`a \n]|```){0,24}") {
+            let block = fenced(&code);
+            let mut lines = block.lines();
+            let fence = lines.next().unwrap().strip_suffix("suggestion").unwrap();
+            let closes = |line: &str| {
+                let line = line.trim();
+                line.len() >= fence.len() && line.bytes().all(|it| it == b'`')
+            };
+
+            let inside: Vec<_> = lines.by_ref().take_while(|line| !closes(line)).collect();
+
+            prop_assert_eq!(inside.join("\n"), code);
+            prop_assert_eq!(lines.next(), None);
+        }
     }
 
     #[test]

@@ -197,7 +197,7 @@ pub(super) fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    use super::super::comment::CommentKind;
+    use super::super::comment::{CommentKind, Suggestion};
     use super::*;
 
     fn add(notes: &mut Notes, body: &str, stage: Stage) -> u64 {
@@ -244,6 +244,7 @@ mod tests {
 
         assert_eq!(comment.remark.kind, CommentKind::Feedback);
         assert_eq!(comment.remark.body, "b");
+        assert_eq!(comment.remark.suggestion, None);
     }
 
     #[test]
@@ -302,7 +303,14 @@ mod tests {
     fn a_branch_gets_back_its_own_notes() {
         let dir = tempfile::tempdir().unwrap();
         let file = |branch| NotesFile::new(dir.path(), Path::new("/work/app"), branch);
-        let notes = notes_with(&[("a", Stage::Draft)]);
+        let mut notes = notes_with(&[("a", Stage::Draft)]);
+        for suggestion in [Suggestion::Replace(String::new()), Suggestion::Delete] {
+            let remark = Remark {
+                suggestion: Some(suggestion),
+                ..Remark::default()
+            };
+            notes.add("src/a.rs".into(), None, remark, Stage::Saved);
+        }
 
         file("one").write(&notes).unwrap();
 

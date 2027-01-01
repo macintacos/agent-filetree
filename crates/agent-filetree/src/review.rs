@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 pub use base::{Base, find_base};
 pub use comment::{
-    Anchor, AnchorLine, Comment, CommentKind, Place, Remark, Side, Stage,
+    Anchor, AnchorLine, Comment, CommentKind, Place, Remark, Side, Stage, Suggestion,
 };
 pub use notes::{Notes, NotesFile};
 pub use section::Section;
