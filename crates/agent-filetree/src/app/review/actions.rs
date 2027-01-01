@@ -198,7 +198,7 @@ impl App {
         };
 
         let line = self.review.line_number();
-        let editor = &self.sections.editor.command;
+        let editor = &self.sections.editor;
         if let Some(float) = editor_float(editor, &path, line, self.root()) {
             self.rex_requests.push(Request::Float(float));
         }

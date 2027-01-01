@@ -74,7 +74,7 @@ impl App {
         let Some(path) = self.row_or_folder_path(self.cursor()) else {
             return;
         };
-        let editor = &self.sections.editor.command;
+        let editor = &self.sections.editor;
         let line = self.preview_line(&path);
         let Some(float) = editor_float(editor, &path, line, self.root()) else {
             tracing::warn!(path = %path.display(), "can't edit a path that is not UTF-8");
