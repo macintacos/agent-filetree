@@ -192,7 +192,7 @@ impl Review {
         self.show_block();
     }
 
-    /// Takes the comment out, leaving the cursor on the line it stood under.
+    /// Takes the comment out.
     pub(super) fn delete(&mut self, id: u64) {
         let Some(file) = self.file_of(id) else {
             return;
@@ -213,7 +213,17 @@ impl Review {
         self.set_aside(&[id]);
     }
 
+    /// Takes the comments with these `ids` out, leaving the cursor on the line that one of them stood
+    /// under.
     fn set_aside(&mut self, ids: &[u64]) {
+        if let Spot::Comment(id) = self.at
+            && ids.contains(&id)
+            && let Some(file) = self.file_of(id)
+        {
+            let line = self.line_above(id);
+            self.at = line.map_or(Spot::Name(file), |line| Spot::Line { file, line });
+        }
+
         self.notes.set_aside(ids);
         for id in ids {
             self.under.remove(id);

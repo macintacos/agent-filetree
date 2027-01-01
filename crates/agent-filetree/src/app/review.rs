@@ -922,6 +922,7 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::assert_matches;
     use std::hash::{DefaultHasher, Hash, Hasher};
     use std::sync::Arc;
 
@@ -1384,6 +1385,17 @@ pub(crate) mod tests {
         assert_eq!(app.notice(), Some(Notice::Submitted(1)));
         assert!(!app.is_reviewing());
         assert_eq!(app.rex_requests.last(), Some(&Request::GoToAgent));
+    }
+
+    #[test]
+    fn a_submitted_comment_leaves_the_cursor_on_its_line() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "jcfix it<C-s>S");
+        assert_matches!(app.review().at, Spot::Comment(_));
+
+        flow_for_event(&mut app, pasted(Ok(())), &test_fs::fixture_fs());
+
+        assert_matches!(app.review().at, Spot::Line { file: 0, .. });
     }
 
     #[test]
