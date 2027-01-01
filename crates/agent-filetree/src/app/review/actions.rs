@@ -2,9 +2,8 @@
 
 use std::num::NonZeroUsize;
 
+use agent_filetree::git_diff::Change;
 use agent_filetree::keymap::{Action, Fired};
-use agent_filetree::launch::editor_float;
-use agent_filetree::rex::Request;
 use agent_filetree::tree::Fs;
 use crossterm::event::KeyEvent;
 
@@ -13,7 +12,7 @@ use super::document::Spot;
 use super::{Fold, Group, Lines, List, Review, ReviewPart, SideRow, Stale};
 use crate::app::changed::{NEXT_CHANGE, NEXT_CHANGED, PREV_CHANGE, PREV_CHANGED};
 use crate::app::folds::{COLLAPSE_ALL, EXPAND_ALL, FOLD_CLOSE, FOLD_OPEN, FOLD_TOGGLE};
-use crate::app::launch::EDIT;
+use crate::app::launch::{EDIT, ToEdit, ToEditKind};
 use crate::app::look::{self, GO_TO_AGENT, LOOK};
 use crate::app::marks::{CLEAR_MARKS, EXTEND_DOWN, EXTEND_UP, MARK, MARK_RANGE};
 use crate::app::navigate::{CLOSE_NODE, DOWN, NEXT_SIBLING, OPEN, OPEN_PAGE, PREV_SIBLING, UP};
@@ -165,7 +164,7 @@ pub(in crate::app) fn perform_open(app: &mut App, fired: &Fired) -> Flow {
             copy_place(app, spot);
         }
     } else if action == &EDIT {
-        app.edit_reviewed();
+        app.edit();
     } else if !app.review.perform(action, count) {
         return Flow::Continue;
     }
@@ -187,21 +186,26 @@ fn copy_comments(app: &mut App) {
 }
 
 impl App {
-    /// Asks Rex for an editor on the file under the review's cursor, at its line.
-    fn edit_reviewed(&mut self) {
-        let Some(path) = self
-            .review
-            .subject_file()
-            .and_then(|file| self.reviewed_path(file))
-        else {
-            return;
+    /// The file under the review's cursor, at its line or at the first one its comment is about.
+    pub(in crate::app) fn reviewed_to_edit(&self) -> Option<ToEdit> {
+        let review = &self.review;
+        let index = review.subject_file()?;
+        let (line, kind) = match review.subject()? {
+            Spot::Comment(id) => {
+                let anchor = review.comment(id)?.anchor.as_ref();
+                let line = anchor.and_then(|anchor| NonZeroUsize::new(anchor.numbers().0));
+                // `edit` there names the key that changes the comment.
+                (line, ToEditKind::Other)
+            }
+            Spot::Name(_) | Spot::Line { .. } => (review.line_number(), ToEditKind::File),
         };
+        let is_gone = review.file(index).change == Change::Deleted;
 
-        let line = self.review.line_number();
-        let editor = &self.sections.editor;
-        if let Some(float) = editor_float(editor, &path, line, self.root()) {
-            self.rex_requests.push(Request::Float(float));
-        }
+        Some(ToEdit {
+            path: self.reviewed_path(index)?,
+            line,
+            kind: if is_gone { ToEditKind::Gone } else { kind },
+        })
     }
 }
 

@@ -1148,6 +1148,8 @@ pub enum Notice {
     NoAgentPane,
     /// Rex did not open the editor's floating pane.
     FloatFailed,
+    /// The edit key was pressed on a file that is no longer there.
+    FileIsGone,
     /// `zi` has no folder to offer.
     NoRecentFolders,
     /// `go` has no file to offer.
