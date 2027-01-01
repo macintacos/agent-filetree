@@ -6,6 +6,71 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, if anything, what
 won, and why. Add new entries at the top, dated.
 
+## 2027-01-01: The editor's key is named on every file
+
+- **Asked:** "anywhere where the current "selection" is a file in the project, I should be
+  able to open it with `e` and the shortcut should be shown for me".
+- **Won:** `e` opens the file the keys are on, in the tree, a peek, a page, a look, the
+  feed, a call's page, a text search's hits and a review. The hints name it in each.
+- **The key was there and nobody knew:** only a page over a narrow pane named it, last in
+  its row. In the feed it opened the tree's file, not the call's.
+- **Four hints take short words, not three,** so a 34-column pane still names `next file`
+  after it.
+- **On a page, `fullscreen` stays ahead of `next change`,** because it is the way to read
+  a file that a narrow pane wraps.
+- **`$EDITOR` is the default,** and `[editor] command` overrides it. Not `$VISUAL`, which
+  can name a program with a window of its own.
+- **Only in Rex,** which floats the editor. Outside it, `e` can't work, so nothing names
+  it.
+- **In a review, `edit` comes before `back` and `next change`,** because someone who taps
+  finds the small thing to fix in the diff. `next change` shortens to `next`, so a
+  34-column pane names all four.
+- **Nothing opens for a file that is gone,** because saving in the editor would create it
+  again. The footer says `this file is gone`.
+- **Costs:** a 34-column pane no longer names `fullscreen` in the tree. The peek and the
+  page still do. In a review's diff with a comment saved, it names neither `back` nor
+  `next change`. The `‹` at the top goes to the list, which names `back`.
+
+## 2027-01-01: A review starts from what the user is reading
+
+- **Asked:** "switch to the "touched" view, open the agent filetree in a zoomed in pane,
+  and then start commenting / drafting comments / making code suggestions" that end up
+  "submitting" to the agent. The prompt should be "concise but clear about what line or
+  line ranges i commented on" and "what type of feedback it is (i should be able to choose
+  the type of comment im submitting)".
+- **Won:** `c` works on a page and in the tree too. It opens the review on the same line
+  with the box ready, and keeps what the user types before the box is there. `r` goes to
+  the same line without a box. On a phone, the words `comment` and `review` do both.
+- **Not a second place to comment:** a box on the page would need its own list, drafts and
+  submit. The review has those, so the page leads there.
+- **Four types, one key:** `Feedback`, `Issue`, `Question` and `Nit`, which `<Tab>` goes
+  through while the user types. A menu before the box would ask for the type before the
+  user knows it. `Feedback` is what a comment starts as, so the type costs nothing to
+  someone who doesn't pick one.
+- **A suggestion is kept apart from the comment's words.** The box shows it as code under
+  `suggests`, with no backticks, because a caret that could reach the backticks broke the
+  block as the user typed. The prompt writes it as a `suggestion` block, because agents
+  know that form from GitHub. It starts as the lines it replaces, so a small fix is a
+  small edit.
+- **Types aren't told apart by colour.** Each card and row names its type in words. A hue
+  for each would compete with the diff's green and red.
+- **Short paths:** the prompt names a file from the session's directory, as `@` does. The
+  absolute path took most of the line.
+
+## 2027-01-01: A file's diff starts where the branch did
+
+- **Asked:** "the view should show a diff between the current file contents and the
+  contents of the file at the beginning of the branch - not compared to the last commit.
+  that way i can always see what an agent changed".
+- **Won:** a peek, a page and a call's page compare with the commit the review compares
+  with, and say so: `diff since main`. A file that the branch committed opens on its diff,
+  where it used to open on its lines.
+- **The tree's counts stay those since the last commit,** as its colours do, because they
+  say what is left to commit. So a row can count fewer lines than the page beside it, and
+  the page's `since main` is what tells them apart.
+- **Replaces:** `changes since the last commit` and `unchanged since the last commit`,
+  which now show only without a branch to compare with.
+
 ## 2026-12-30: What git ignores never opens by itself, and lights ignored rows alone
 
 - **Asked:** "only the folder itself should animate if it's currently visible, and only
