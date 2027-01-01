@@ -211,6 +211,7 @@ impl App {
             self.view.move_near(row, CONTEXT, self.tree_lines());
             self.note_selection();
             self.show_folder();
+            self.agent_scroll.note_asked(now);
         } else {
             self.notice = Some(Notice::NoAgentFile);
         }

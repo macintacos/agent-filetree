@@ -11,7 +11,7 @@ use agent_filetree_core::Touch;
 
 use super::hands::CONTEXT;
 use super::shimmer::{due_in, is_followed, late_touches, widest_name};
-use super::{App, ShownTouches};
+use super::{App, ShownTouches, epoch_millis};
 
 /// How long the view stays once the last light in it stops moving, so that it doesn't chase an agent
 /// that goes from file to file.
@@ -22,11 +22,19 @@ const QUIET: Duration = Duration::from_secs(1);
 pub(super) struct AgentScroll {
     /// When a file in view was last being worked on, or the view last came to one.
     last_live: Option<SystemTime>,
+    /// When `f` last went to a file. The view doesn't leave it for work that had ended by then.
+    asked_at: Option<SystemTime>,
     /// The rows in view that the agent worked on at the last frame, the one to keep first.
     rows_at_work: Vec<RowKey>,
 }
 
 impl AgentScroll {
+    /// Notes that `f` went to a file at `now`.
+    pub(super) fn note_asked(&mut self, now: SystemTime) {
+        self.last_live = Some(now);
+        self.asked_at = Some(now);
+    }
+
     /// Forgets the rows at work, whose keys name nodes of a tree that is gone.
     pub(super) fn forget_rows(&mut self) {
         self.rows_at_work.clear();
@@ -123,9 +131,16 @@ impl App {
         rows.into_iter().rev().map(|(_, key)| key).collect()
     }
 
-    /// The agent's work at `now`, the newest first: what it works on, or what still glows from it.
-    fn work<'a>(touches: &'a ShownTouches<'a>, now: SystemTime) -> Vec<(&'a PathBuf, &'a Touch)> {
+    /// The agent's work at `now`, the newest first: what it works on, or what still glows from it,
+    /// less what had ended when `f` last went to a file.
+    fn work<'a>(
+        &self,
+        touches: &'a ShownTouches<'a>,
+        now: SystemTime,
+    ) -> Vec<(&'a PathBuf, &'a Touch)> {
+        let asked_at = self.agent_scroll.asked_at.map_or(0, epoch_millis);
         let mut work: Vec<_> = late_touches(touches, touches.root, now)
+            .filter(|(_, touch)| touch.ended_at() > asked_at)
             .filter(|(_, touch)| !due_in(touch.ended_at(), AFTERGLOW, now).is_zero())
             .collect();
         // A call that runs has yet to end, so it comes before every one that has.
@@ -148,7 +163,7 @@ impl App {
         let Some(touches) = self.shown_touches() else {
             return false;
         };
-        let work = Self::work(&touches, now);
+        let work = self.work(&touches, now);
         let newest = work
             .iter()
             .find(|(path, touch)| self.draws_view(&touches, path, touch));
@@ -186,7 +201,8 @@ impl App {
             Some(id) => rows_by_node.get(&id).copied(),
             None => self.row_of(path),
         };
-        let mut work: Vec<_> = Self::work(&touches, now)
+        let mut work: Vec<_> = self
+            .work(&touches, now)
             .into_iter()
             .filter(|(path, touch)| self.draws_view(&touches, path, touch))
             .filter_map(|(path, touch)| {
@@ -418,6 +434,57 @@ mod tests {
 
         let moved = comes_into_view(&mut app, "f010", 5_100, 10_000);
         assert_eq!(moved, Some(6_000));
+    }
+
+    #[test]
+    fn f_stays_on_its_file_and_not_on_one_whose_later_work_had_ended() {
+        for (newer, kind) in [
+            ("a read that took longer", Kind::Read),
+            ("a search", Kind::Search),
+        ] {
+            let mut app = app();
+            press(&mut app, "j");
+            let elsewhere = |phase, millis| Activity {
+                paths: vec!["/w/f050".into()],
+                location: "/w".into(),
+                at: NOW_MS + millis,
+                ..test_fs::activity("elsewhere", kind, phase)
+            };
+            let calls = [
+                elsewhere(Phase::Started, 0),
+                elsewhere(Phase::Succeeded, 3_000),
+            ];
+            let [started, ended] = calls.map(|call| Followed::Activity(vec![call]));
+            flow_for_event(&mut app, AppEvent::Followed(started), &fs());
+            hear(&mut app, "1", &["f020"], Phase::Started, 1_000);
+            hear(&mut app, "1", &["f020"], Phase::Succeeded, 1_100);
+            flow_for_event(&mut app, AppEvent::Followed(ended), &fs());
+            play(&mut app, 0, 7_000);
+
+            press(&mut app, "f");
+
+            for millis in (7_000..12_000).step_by(FRAME_STEP) {
+                draw(&mut app, millis);
+                assert!(is_in_view(&app, "f020"), "{newer}, {millis}");
+            }
+            assert_eq!(app.row_of(Path::new("/w/f020")), Some(app.cursor()));
+        }
+    }
+
+    #[test]
+    fn the_view_stays_a_second_on_the_file_f_went_to_before_it_goes_to_new_work() {
+        let mut app = app();
+        read(&mut app, "f020", 0);
+        press(&mut app, "j");
+        play(&mut app, 0, 4_000);
+        press(&mut app, "f");
+        draw(&mut app, 4_000);
+        assert!(is_in_view(&app, "f020"));
+
+        hear(&mut app, "1", &["f050"], Phase::Started, 4_300);
+
+        let moved = comes_into_view(&mut app, "f050", 4_300, 10_000);
+        assert_eq!(moved, Some(5_000));
     }
 
     #[test]
