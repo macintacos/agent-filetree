@@ -130,13 +130,16 @@ trackpad on an iPad, click as you would on a computer.
    uses its own tools or a shell command such as `cat`. A closed folder
    [opens to those files alone](behaviour.md#following-the-agents-files), and a dim row,
    as in `12 more`, counts the rest. Click that row to show them all.
-2. For a command, look at the bottom right corner. It names the command, and after two
+2. Keep watching as the agent moves on. When its newest files are all off screen, the tree
+   [scrolls to them](behaviour.md#scrolling-to-the-agents-files).
+3. For a command, look at the bottom right corner. It names the command, and after two
    seconds it says how long the command has run, as in `cargo nextest run · 14s`.
-3. Press <kbd>j</kbd>, or click a row. The cursor stays where you put it while the agent
-   carries on. When the agent works on a file off screen, the corner points there, as in
-   `↑ ✎ session.rs  f`.
-4. Press <kbd>f</kbd> to go to that file.
-5. When the turn ends, the corner says how many files it changed, as in
+4. Press <kbd>j</kbd>, or click a row. The tree and its cursor now stay where you put them
+   while the agent carries on. When the agent works on a file off screen, the corner
+   points there, as in `↑ ✎ session.rs  f`.
+5. Press <kbd>f</kbd> to go to that file. The tree scrolls with the agent again after
+   that, or once you go back to the agent's pane.
+6. When the turn ends, the corner says how many files it changed, as in
    `5 files changed  w`.
 
 For a running list of everything the agent does, press <kbd>A</kbd>. The activity, which

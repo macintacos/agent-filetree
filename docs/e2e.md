@@ -335,6 +335,20 @@ command." Look for:
    there, fast and then slower. Press `j`. Look for: the cursor moving at once.
 3. Run `rm file-*.txt` in the scratch repo.
 
+## The agent's files off screen
+
+1. Run `seq -f 'file-%02g.txt' 80 | xargs touch` in the scratch repo. In the companion,
+   press `gg`, then move the focus to OpenCode's pane and keep the pointer off the tree.
+2. Ask the agent to read file-70.txt. Look for: the tree gliding down to it, quickly but
+   slowly enough to follow, and staying there once its light is out.
+3. Move the focus back to the companion and press `j`. Look for: the tree gliding back up,
+   with the cursor on the tree's second row, now the first on screen.
+4. Ask the agent to wait 10 seconds and then read file-60.txt. Before it does, move the
+   focus to the companion and press `j`. Look for: the tree staying where it is during the
+   read. Within eight seconds of the read, move the focus to OpenCode's pane. Look for:
+   the tree gliding to file-60.txt.
+5. Run `rm file-*.txt` in the scratch repo.
+
 ## A phone
 
 Skip this section if you have no iPhone or iPad with Rex on it.
