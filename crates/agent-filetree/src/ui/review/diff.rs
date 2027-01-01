@@ -274,7 +274,7 @@ pub(super) fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect) {
     }
     ground::draw_ends(frame, app, body);
     card::draw_ends(frame, app, &rows, body);
-    card::draw_keys(frame, app, &rows, body);
+    card::draw_buttons(frame, app, &rows, body);
     set_caret(frame, app, body);
 }
 

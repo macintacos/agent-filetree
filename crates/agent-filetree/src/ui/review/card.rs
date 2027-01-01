@@ -3,19 +3,23 @@
 
 use std::ffi::OsStr;
 
-use agent_filetree::review::Stage;
+use agent_filetree::review::{CommentKind, Stage};
 use agent_filetree::theme::{self, Ground, Ink};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::lines_words;
-use crate::app::{App, Card, CardPart, DocRow, DocRowKind, EditorKey, ReviewTarget, Target};
+use crate::app::{
+    App, Card, CardPart, DocRow, DocRowKind, EditorKey, ReviewTarget, Target,
+};
 use crate::ui::{cells, ground, printable, saturate};
 
 /// The blank cells between two of the box's keys.
 const GAP: u16 = 3;
+/// The blank cells between two of the types a comment can have.
+const KIND_GAP: u16 = 2;
 
 /// The cells of `row` that a card takes.
 fn text_area(app: &App, row: Rect) -> Rect {
@@ -40,16 +44,15 @@ pub(super) fn draw_row(
 ) {
     let area = text_area(app, row);
     let shades = app.shades();
-    let quiet = Style::new().fg(shades.ink(Ink::Quiet));
     let line = match (card, part) {
         (Card::Editor, CardPart::Title) => editor_title(app, area.width),
-        (Card::Comment(id), CardPart::Title) => title(app, id, quiet),
+        (Card::Comment(id), CardPart::Title) => title(app, id, area.width),
         (_, CardPart::Text(range)) => {
             let text = text_of(app, card).and_then(|text| text.get(range.clone()));
             Line::raw(printable(OsStr::new(text.unwrap_or_default())))
         }
         // They are targets too, so they are drawn once every row is placed.
-        (_, CardPart::Keys) => Line::default(),
+        (_, CardPart::Kinds | CardPart::Keys) => Line::default(),
     };
     frame.render_widget(line, area);
 
@@ -70,31 +73,46 @@ fn text_of(app: &App, card: Card) -> Option<&str> {
 
     Some(match card {
         Card::Editor => review.editor()?.text(),
-        Card::Comment(id) => &review.comment(id)?.body,
+        Card::Comment(id) => &review.comment(id)?.remark.body,
     })
 }
 
-/// `󰍩 line 52`, and what else there is to know before reading it.
-fn title(app: &App, id: u64, quiet: Style) -> Line<'static> {
+/// `󰍩 Issue on line 52`, and what else there is to know before reading it; without the lines, which it
+/// stands under, when `width` has no room for them.
+fn title(app: &App, id: u64, width: u16) -> Line<'static> {
     let Some(comment) = app.review().comment(id) else {
         return Line::default();
     };
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
     let glyphs = app.glyphs();
     let sign = match comment.stage {
         Stage::Draft => glyphs.draft,
         Stage::Saved => glyphs.comment,
     };
     let anchor = comment.anchor.as_ref();
-    let mut words = vec![lines_words(anchor)];
-    if comment.stage == Stage::Draft {
-        words.push("draft".to_owned());
-    }
-    if anchor.is_some_and(|anchor| anchor.is_outdated) {
-        words.push("these lines have changed".to_owned());
-    }
-    let words = words.join(&format!(" {} ", glyphs.separator));
+    let kind = comment.remark.kind.name();
+    let draft = (comment.stage == Stage::Draft).then_some("draft");
+    let is_outdated = anchor.is_some_and(|anchor| anchor.is_outdated);
+    let titled = |about: &str, outdated| {
+        let outdated = is_outdated.then_some(outdated);
+        let words: Vec<_> = [Some(about), draft, outdated]
+            .into_iter()
+            .flatten()
+            .collect();
+        format!("{sign} {}", words.join(&format!(" {} ", glyphs.separator)))
+    };
 
-    Line::from(Span::styled(format!("{sign} {words}"), quiet))
+    let whole = titled(
+        &format!("{kind} on {}", lines_words(anchor)),
+        "these lines have changed",
+    );
+    let words = if cells(&whole) <= usize::from(width) {
+        whole
+    } else {
+        titled(kind, "outdated")
+    };
+
+    Line::from(Span::styled(words, quiet))
 }
 
 /// `Comment on lines 58 to 60`, or as much of it as `width` has room for.
@@ -141,67 +159,127 @@ pub(super) fn draw_ends(frame: &mut Frame, app: &mut App, rows: &[(usize, DocRow
     }
 }
 
-/// Draws the keys of the box a comment is typed in, each a target.
-pub(super) fn draw_keys(frame: &mut Frame, app: &mut App, rows: &[(usize, DocRow)], body: Rect) {
-    let is_keys = |row: &DocRow| {
-        matches!(
-            row.kind,
-            DocRowKind::Card {
-                part: CardPart::Keys,
-                ..
+/// Draws the types and the keys of the box a comment is typed in, each that does something a target.
+pub(super) fn draw_buttons(frame: &mut Frame, app: &mut App, rows: &[(usize, DocRow)], body: Rect) {
+    for ((_, row), area) in rows.iter().zip(body.rows()) {
+        let DocRowKind::Card { part, .. } = &row.kind else {
+            continue;
+        };
+        let area = text_area(app, area);
+        let (buttons, gap) = match part {
+            CardPart::Kinds => (kinds(app, area.width), KIND_GAP),
+            CardPart::Keys => (editor_keys(app, area.width), GAP),
+            CardPart::Title | CardPart::Text(_) => {
+                continue;
             }
-        )
-    };
-    let mut placed_rows = rows.iter().zip(body.rows());
-    let Some((_, row)) = placed_rows.find(|((_, row), _)| is_keys(row)) else {
-        return;
-    };
+        };
 
-    let area = text_area(app, row);
-    let mut x = area.x;
-    for (key, line) in editor_keys(app, area.width) {
-        let width = saturate(line.width()).min(area.right().saturating_sub(x));
-        let cells = Rect { x, width, ..area };
-        // On the card's own ground, which a widget would clear.
-        let buf = frame.buffer_mut();
-        for (at, grapheme) in cells
-            .positions()
-            .zip(line.styled_graphemes(Style::default()))
-        {
-            buf[at]
-                .set_symbol(grapheme.symbol)
-                .set_fg(grapheme.style.fg.unwrap_or_default());
+        let mut x = area.x;
+        for (key, line) in buttons {
+            let width = saturate(line.width()).min(area.right().saturating_sub(x));
+            draw_button(frame, app, Rect { x, width, ..area }, (key, line));
+            x = x.saturating_add(width + gap);
         }
-
-        let target = Target::Review(ReviewTarget::Editor(key));
-        let button = ground::raise_control_to(frame, app, cells, Ground::Menu);
-        app.place_target(button, target);
-        if app.is_hovered(target) {
-            ground::light_button(frame.buffer_mut(), button, &app.shades());
-        }
-        x = x.saturating_add(width + GAP);
     }
 }
 
-/// The keys that end typing and what they do, in the longest words that fit `width`; the words
-/// alone where there are no keys to press.
-fn editor_keys(app: &App, width: u16) -> [(EditorKey, Line<'static>); 2] {
-    let quiet = app.shades().ink(Ink::Quiet);
-    let hint = |label, words: &'static str| {
-        if app.is_on_touchscreen() {
-            return Line::raw(words);
-        }
-        Line::from(vec![
-            Span::styled(label, theme::HELP_KEY),
-            Span::raw(" "),
-            Span::styled(words, quiet),
-        ])
+/// Draws `line` in `cells`, a target for its key when it has one.
+fn draw_button(frame: &mut Frame, app: &mut App, cells: Rect, (key, line): Button) {
+    // On the card's own ground, which a widget would clear.
+    let buf = frame.buffer_mut();
+    for (at, grapheme) in cells
+        .positions()
+        .zip(line.styled_graphemes(Style::default()))
+    {
+        buf[at]
+            .set_symbol(grapheme.symbol)
+            .set_style(Style::new().add_modifier(grapheme.style.add_modifier))
+            .set_fg(grapheme.style.fg.unwrap_or_default());
+    }
+    let Some(key) = key else { return };
+
+    let target = Target::Review(ReviewTarget::Editor(key));
+    let button = ground::raise_control_to(frame, app, cells, Ground::Menu);
+    app.place_target(button, target);
+    if app.is_hovered(target) {
+        ground::light_button(frame.buffer_mut(), button, &app.shades());
+    }
+}
+
+/// What a press on it does, if anything, and its words.
+type Button = (Option<EditorKey>, Line<'static>);
+
+/// A key's `label` and what it does; the words alone where there are no keys to press.
+fn key_words(app: &App, label: &'static str, words: &'static str) -> Line<'static> {
+    if app.is_on_touchscreen() {
+        return Line::raw(words);
+    }
+
+    Line::from(vec![
+        Span::styled(label, theme::HELP_KEY),
+        Span::raw(" "),
+        Span::styled(words, app.shades().ink(Ink::Quiet)),
+    ])
+}
+
+/// The cells `buttons` take with `gap` between them.
+fn width_of(buttons: &[Button], gap: u16) -> u16 {
+    let widths = buttons.iter().map(|(_, line)| saturate(line.width()) + gap);
+    widths.sum::<u16>().saturating_sub(gap)
+}
+
+/// Every type a comment can have, the one it has in bold, and the key that takes the next; that one
+/// alone in a box too narrow for them, where a press takes the next.
+fn kinds(app: &App, width: u16) -> Vec<Button> {
+    let Some(editor) = app.review().editor() else {
+        return Vec::new();
     };
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    let on = Style::new().add_modifier(Modifier::BOLD);
+    // Not the one a comment starts with, so it takes the accent too.
+    let picked = on.patch(theme::OPTION_ON);
 
-    let save = hint("^s", "save");
-    let long = hint("esc", "keep as a draft");
-    let has_room = save.width() + usize::from(GAP) + long.width() <= usize::from(width);
-    let leave = if has_room { long } else { hint("esc", "draft") };
+    let kind = editor.kind();
+    let button = |it: CommentKind| {
+        let style = if it != kind {
+            quiet
+        } else if it == CommentKind::default() {
+            on
+        } else {
+            picked
+        };
+        let key = (it != kind).then_some(EditorKey::Kind(it));
+        (key, Line::from(Span::styled(it.name(), style)))
+    };
+    let next = Some(EditorKey::Kind(kind.next()));
+    let next_button = (!app.is_on_touchscreen()).then(|| (next, key_words(app, "tab", "type")));
 
-    [(EditorKey::Save, save), (EditorKey::Leave, leave)]
+    let all: Vec<_> = CommentKind::ALL
+        .into_iter()
+        .map(button)
+        .chain(next_button.clone())
+        .collect();
+    if width_of(&all, KIND_GAP) <= width {
+        return all;
+    }
+
+    let (_, words) = button(kind);
+    [(next, words)].into_iter().chain(next_button).collect()
+}
+
+/// The keys that end typing, in the longest words that fit `width`.
+fn editor_keys(app: &App, width: u16) -> Vec<Button> {
+    let keys = |leave| {
+        vec![
+            (Some(EditorKey::Save), key_words(app, "^s", "save")),
+            (Some(EditorKey::Leave), key_words(app, "esc", leave)),
+        ]
+    };
+    let long = keys("keep as a draft");
+
+    if width_of(&long, GAP) <= width {
+        long
+    } else {
+        keys("draft")
+    }
 }

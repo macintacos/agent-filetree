@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::comment::{Anchor, Comment};
+use super::comment::{Anchor, Comment, Remark};
 
 /// What the text opens and closes with; a blank one adds nothing.
 #[derive(Debug, Clone, Copy, Default)]
@@ -11,8 +11,8 @@ pub struct Framing<'a> {
     pub footer: &'a str,
 }
 
-/// `comments` as one text for the agent: a block for each, by file and line, that names the place
-/// in the repo at `root`, then says the feedback. A blank line parts the blocks.
+/// `comments` as one text for the agent: a block for each, by file and line, that names the place,
+/// then says what it asks and the type of that. A blank line parts the blocks.
 #[must_use]
 pub fn submission<'a>(
     root: &Path,
@@ -60,9 +60,9 @@ pub fn reference(path: &str, anchor: Option<&Anchor>) -> String {
 fn block(root: &Path, comment: &Comment) -> String {
     let path = root.join(&comment.path);
     let place = reference(&path.to_string_lossy(), comment.anchor.as_ref());
-    let body = comment.body.trim_end();
+    let says = says(comment);
     let Some(anchor) = &comment.anchor else {
-        return format!("`{place}`\nFeedback: {body}");
+        return format!("`{place}`\n{says}");
     };
 
     let why_quoted = if anchor.is_outdated {
@@ -70,7 +70,7 @@ fn block(root: &Path, comment: &Comment) -> String {
     } else if anchor.is_removed() {
         ", on lines removed before it:"
     } else {
-        return format!("`{place}`\nFeedback: {body}");
+        return format!("`{place}`\n{says}");
     };
     let quote: String = anchor
         .lines
@@ -78,7 +78,13 @@ fn block(root: &Path, comment: &Comment) -> String {
         .map(|line| format!("> {}", line.text).trim_end().to_owned() + "\n")
         .collect();
 
-    format!("`{place}`{why_quoted}\n{quote}Feedback: {body}")
+    format!("`{place}`{why_quoted}\n{quote}{says}")
+}
+
+/// The comment's type and its words, then the code it suggests.
+fn says(comment: &Comment) -> String {
+    let Remark { kind, body } = &comment.remark;
+    format!("{}: {}", kind.name(), body.trim_end())
 }
 
 #[cfg(test)]
@@ -106,7 +112,10 @@ mod tests {
             id: 0,
             path: path.into(),
             anchor,
-            body: body.into(),
+            remark: Remark {
+                body: body.into(),
+                ..Remark::default()
+            },
             stage: Stage::Saved,
         }
     }

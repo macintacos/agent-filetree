@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use agent_filetree::review::Stage;
+use agent_filetree::review::CommentKind;
 
 use super::document::Spot;
 use super::{Card, DocRowKind, Review, ReviewPart, SideRow};
@@ -21,12 +21,14 @@ pub enum ReviewTarget {
     Editor(EditorKey),
 }
 
-/// The keys that end typing a comment.
+/// The keys of the box a comment is typed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorKey {
     Save,
     /// Keeps it as a draft.
     Leave,
+    /// Makes it a comment of this type.
+    Kind(CommentKind),
 }
 
 /// What a click on a line does to the selection there is.
@@ -51,8 +53,7 @@ impl Review {
     pub(in crate::app) fn click(&mut self, target: ReviewTarget, reach: Reach, now: SystemTime) {
         self.landing = None;
         match target {
-            ReviewTarget::Editor(EditorKey::Save) => self.finish_editor(Stage::Saved),
-            ReviewTarget::Editor(EditorKey::Leave) => self.leave_editor(),
+            ReviewTarget::Editor(key) => self.press_editor(key),
             ReviewTarget::Part(_) if self.editor.is_some() => {}
             ReviewTarget::Part(part) => self.chosen = Some(part),
             ReviewTarget::Row(row) => self.click_row(row, reach, now),

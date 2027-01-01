@@ -6,10 +6,9 @@ use std::ops::Range;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Span;
 
+use super::EditorKey;
 use super::document::{byte_at, drawn_row, graphemes, line_start, text_rows};
-
-/// What a tab types.
-const TAB: &str = "    ";
+use crate::app::step::Direction;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TextBox {
@@ -24,9 +23,9 @@ pub(super) struct TextBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Typed {
     Edited,
-    Save,
-    /// Stop typing, keeping the text.
-    Leave,
+    Pressed(EditorKey),
+    /// Asked for the type of comment after the one it has, or before it.
+    StepKind(Direction),
     Ignored,
 }
 
@@ -51,13 +50,16 @@ impl TextBox {
         let is_alt = key.modifiers.contains(KeyModifiers::ALT);
 
         match key.code {
-            KeyCode::Char('s') if is_control => return Typed::Save,
-            KeyCode::Char('c') if is_control => return Typed::Leave,
-            KeyCode::Esc => return Typed::Leave,
+            KeyCode::Char('s') if is_control => return Typed::Pressed(EditorKey::Save),
+            _ if is_leaving(key) => return Typed::Pressed(EditorKey::Leave),
             // A terminal sends a pasted newline as ctrl-j.
             KeyCode::Char('j') if is_control => self.insert("\n"),
             KeyCode::Enter => self.insert("\n"),
-            KeyCode::Tab => self.insert(TAB),
+            KeyCode::BackTab => return Typed::StepKind(Direction::Prev),
+            KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                return Typed::StepKind(Direction::Prev);
+            }
+            KeyCode::Tab => return Typed::StepKind(Direction::Next),
 
             KeyCode::Char('w') if is_control => self.delete(self.word_before()..self.caret),
             KeyCode::Backspace if is_alt || is_control => {
@@ -311,9 +313,9 @@ mod tests {
     #[test]
     fn control_s_saves_and_escape_leaves() {
         for (keys, expected) in [
-            ("<C-s>", Typed::Save),
-            ("<Esc>", Typed::Leave),
-            ("<C-c>", Typed::Leave),
+            ("<C-s>", Typed::Pressed(EditorKey::Save)),
+            ("<Esc>", Typed::Pressed(EditorKey::Leave)),
+            ("<C-c>", Typed::Pressed(EditorKey::Leave)),
             ("<F5>", Typed::Ignored),
         ] {
             let key = keys
@@ -343,7 +345,9 @@ mod tests {
                     Ok(keys) => keys.events().next().unwrap(),
                     Err(_) => continue,
                 };
-                text_box.press(&event, WIDTH);
+                if text_box.press(&event, WIDTH) == Typed::StepKind(Direction::Next) {
+                    text_box.insert("\t");
+                }
 
                 prop_assert!(text_box.text.is_char_boundary(text_box.caret));
                 let (row, column) = text_box.caret_at(WIDTH);

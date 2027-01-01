@@ -15,8 +15,74 @@ pub struct Comment {
     pub path: String,
     /// The lines it is about; `None` for the whole file.
     pub anchor: Option<Anchor>,
-    pub body: String,
+    #[serde(flatten)]
+    pub remark: Remark,
     pub stage: Stage,
+}
+
+/// What a comment says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remark {
+    #[serde(default)]
+    pub kind: CommentKind,
+    /// Its words.
+    pub body: String,
+}
+
+impl Remark {
+    /// Whether it has no words.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.body.is_empty()
+    }
+}
+
+/// What a comment asks of the agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommentKind {
+    #[default]
+    Feedback,
+    /// Something is wrong.
+    Issue,
+    /// An answer, and no change.
+    Question,
+    /// A small thing that could stay.
+    Nit,
+}
+
+impl CommentKind {
+    /// In the order they are offered in.
+    pub const ALL: [CommentKind; 4] = [Self::Feedback, Self::Issue, Self::Question, Self::Nit];
+
+    /// The one offered after it, the first after the last.
+    #[must_use]
+    pub fn next(self) -> Self {
+        self.past(1)
+    }
+
+    #[must_use]
+    pub fn previous(self) -> Self {
+        self.past(Self::ALL.len() - 1)
+    }
+
+    fn past(self, count: usize) -> Self {
+        let at = Self::ALL.iter().position(|it| *it == self);
+        let at = at.expect("ALL should hold every type");
+
+        Self::ALL[(at + count) % Self::ALL.len()]
+    }
+
+    /// What both the user and the agent read.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Feedback => "Feedback",
+            Self::Issue => "Issue",
+            Self::Question => "Question",
+            Self::Nit => "Nit",
+        }
+    }
 }
 
 /// Whether a comment goes out with the next submission.
@@ -231,6 +297,21 @@ mod tests {
 
         assert_eq!(anchor.numbers(), (4, 6));
         assert!(!anchor.is_removed());
+    }
+
+    #[test]
+    fn steps_through_every_type_both_ways() {
+        let mut kind = CommentKind::default();
+        for expected in [
+            CommentKind::Issue,
+            CommentKind::Question,
+            CommentKind::Nit,
+            CommentKind::Feedback,
+        ] {
+            assert_eq!(kind.next(), expected);
+            assert_eq!(expected.previous(), kind);
+            kind = expected;
+        }
     }
 
     #[test]

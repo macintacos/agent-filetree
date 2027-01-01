@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::comment::{Anchor, Comment, Stage};
+use super::comment::{Anchor, Comment, Remark, Stage};
 
 /// How many times over a review can bring back the comments that left it.
 const MAX_SET_ASIDE: usize = 10;
@@ -27,14 +27,20 @@ pub struct Notes {
 }
 
 impl Notes {
-    /// Adds a comment and returns its ID.
-    pub fn add(&mut self, path: &str, anchor: Option<Anchor>, body: String, stage: Stage) -> u64 {
+    /// Adds a comment on the lines of `anchor` in the file at `path`, and returns the ID it gets.
+    pub fn add(
+        &mut self,
+        path: String,
+        anchor: Option<Anchor>,
+        remark: Remark,
+        stage: Stage,
+    ) -> u64 {
         let id = self.next_id();
         self.comments.push(Comment {
             id,
-            path: path.to_owned(),
+            path,
             anchor,
-            body,
+            remark,
             stage,
         });
 
@@ -191,20 +197,31 @@ pub(super) fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
+    use super::super::comment::CommentKind;
     use super::*;
+
+    fn add(notes: &mut Notes, body: &str, stage: Stage) -> u64 {
+        let remark = Remark {
+            body: body.into(),
+            ..Remark::default()
+        };
+        notes.add("src/a.rs".into(), None, remark, stage)
+    }
 
     fn notes_with(bodies: &[(&str, Stage)]) -> Notes {
         let mut notes = Notes::default();
         for &(body, stage) in bodies {
-            notes.add("src/a.rs", None, body.into(), stage);
+            add(&mut notes, body, stage);
         }
 
         notes
     }
 
     fn bodies(notes: &Notes) -> Vec<&str> {
-        let bodies = notes.comments.iter().map(|comment| comment.body.as_str());
-        bodies.collect()
+        let comments = notes.comments.iter();
+        comments
+            .map(|comment| comment.remark.body.as_str())
+            .collect()
     }
 
     #[test]
@@ -213,10 +230,20 @@ mod tests {
         let last = notes.comments[1].id;
         notes.set_aside(&[notes.comments[0].id]);
 
-        let added = notes.add("src/a.rs", None, "c".into(), Stage::Draft);
+        let added = add(&mut notes, "c", Stage::Draft);
 
         assert_ne!(added, last);
-        assert_eq!(notes.comment(added).unwrap().body, "c");
+        assert_eq!(notes.comment(added).unwrap().remark.body, "c");
+    }
+
+    #[test]
+    fn a_comment_kept_without_a_type_is_feedback() {
+        let kept = r#"{"id": 1, "path": "a.rs", "anchor": null, "body": "b", "stage": "saved"}"#;
+
+        let comment: Comment = serde_json::from_str(kept).unwrap();
+
+        assert_eq!(comment.remark.kind, CommentKind::Feedback);
+        assert_eq!(comment.remark.body, "b");
     }
 
     #[test]
@@ -235,7 +262,7 @@ mod tests {
         let [first, second] = [notes.comments[0].id, notes.comments[1].id];
         notes.set_aside(&[first]);
         notes.set_aside(&[second]);
-        let new = notes.add("src/a.rs", None, "c".into(), Stage::Saved);
+        let new = add(&mut notes, "c", Stage::Saved);
 
         assert_eq!(notes.restore(), 1);
         assert_eq!(bodies(&notes), ["c", "b"]);
@@ -249,12 +276,12 @@ mod tests {
     fn brings_back_only_the_latest() {
         let mut notes = Notes::default();
         for number in 0..=MAX_SET_ASIDE {
-            let id = notes.add("src/a.rs", None, number.to_string(), Stage::Saved);
+            let id = add(&mut notes, &number.to_string(), Stage::Saved);
             notes.set_aside(&[id]);
         }
 
         assert_eq!(notes.set_aside.len(), MAX_SET_ASIDE);
-        assert_eq!(notes.set_aside[0][0].body, "1");
+        assert_eq!(notes.set_aside[0][0].remark.body, "1");
     }
 
     #[test]

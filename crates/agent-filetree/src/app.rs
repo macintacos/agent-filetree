@@ -89,8 +89,8 @@ pub use peek::{PeekRow, Place};
 pub use preview::{BESIDE_MIN_WIDTH, Region};
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
 pub use review::{
-    Card, CardPart, DocRow, DocRowKind, EditorKey, Group, REVIEW, Review, ReviewPart, ReviewRoom,
-    ReviewTarget, SideRow, Standing,
+    Card, CardPart, DocRow, DocRowKind, Editor, EditorKey, Group, REVIEW, Review, ReviewPart,
+    ReviewRoom, ReviewTarget, SideRow, Standing,
 };
 pub use row_lines::{LineAt, RowLines};
 pub use search::{Search, is_searched};

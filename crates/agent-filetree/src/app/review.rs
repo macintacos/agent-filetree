@@ -25,13 +25,13 @@ pub(super) use self::actions::{
     ACTIONS, COMMENT, DELETE_COMMENT, SUBMIT, VIEWED, perform, perform_open, type_key,
 };
 pub use self::actions::{REVIEW, REVIEW_ONLY};
+pub use self::comments::Editor;
 pub(super) use self::comments::pasted;
 pub use self::document::{Card, CardPart, DocRow, DocRowKind};
 pub(super) use self::pointer::Reach;
 pub use self::pointer::{EditorKey, ReviewTarget};
 pub use self::sidebar::{Group, SideRow};
 
-use self::comments::Editor;
 use self::document::{Document, FileRows, PlacedCard, Spot, text_rows};
 use self::files::Files;
 use self::pointer::LastClick;
@@ -516,7 +516,7 @@ impl Review {
                 cards[file].push(PlacedCard {
                     under: self.line_above(comment.id),
                     card: Card::Comment(comment.id),
-                    text: text_rows(&comment.body, width),
+                    text: text_rows(&comment.remark.body, width),
                 });
             }
         }
@@ -929,7 +929,7 @@ pub(crate) mod tests {
     use agent_filetree::git_diff::Change;
     use agent_filetree::pane_paste::{PasteError, PasteKind, Pasted};
     use agent_filetree::preview::{LineKind, Patch, PatchLine};
-    use agent_filetree::review::{Anchor, Snapshot, Stage};
+    use agent_filetree::review::{Anchor, CommentKind, Remark, Snapshot, Stage};
     use agent_filetree::rex::Request;
 
     use super::*;
@@ -1055,7 +1055,7 @@ pub(crate) mod tests {
         let review = app.review();
         match review.at {
             Spot::Name(file) => review.file(file).path.clone(),
-            Spot::Comment(id) => format!("# {}", review.comment(id).unwrap().body),
+            Spot::Comment(id) => format!("# {}", review.comment(id).unwrap().remark.body),
             Spot::Line { file, line } => {
                 let line = &review.file(file).patch.lines[line];
                 let sign = match line.kind {
@@ -1086,7 +1086,7 @@ pub(crate) mod tests {
                 } else {
                     ""
                 };
-                format!("{place} {}{draft}{outdated}", comment.body)
+                format!("{place} {}{draft}{outdated}", comment.remark.body)
             })
             .collect()
     }
@@ -1199,6 +1199,35 @@ pub(crate) mod tests {
         let mut app = reviewing(files(), SPLIT);
         type_in(&mut app, "c <C-s>");
         assert_eq!(comments(&app), Vec::<String>::new());
+    }
+
+    /// Each comment's type and words.
+    fn said(app: &App) -> Vec<(CommentKind, &str)> {
+        let remarks = app.review().comments().iter().map(|it| &it.remark);
+        remarks.map(|it| (it.kind, it.body.as_str())).collect()
+    }
+
+    #[test]
+    fn tab_picks_the_type_a_comment_has() {
+        use CommentKind::{Feedback, Issue, Nit, Question};
+
+        for (keys, expected) in [
+            ("", Feedback),
+            ("<Tab>", Issue),
+            ("<Tab><Tab>", Question),
+            ("<Tab><Tab><Tab><Tab>", Feedback),
+            ("<S-Tab>", Nit),
+        ] {
+            let mut app = reviewing(files(), SPLIT);
+            type_in(&mut app, &format!("chi{keys}<C-s>"));
+            assert_eq!(said(&app), [(expected, "hi")], "{keys}");
+
+            type_in(&mut app, "c<Esc>");
+            assert_eq!(comments(&app), ["src/a.rs:L2 hi"], "{keys}: unchanged");
+            type_in(&mut app, "c<Tab><Esc>");
+            assert_eq!(said(&app), [(expected.next(), "hi")], "{keys}");
+            assert_eq!(comments(&app), ["src/a.rs:L2 hi draft"], "{keys}");
+        }
     }
 
     #[test]
@@ -1499,7 +1528,7 @@ pub(crate) mod tests {
         type_in(&mut app, "chalf");
         app.keep_review();
         let (_, notes) = app.take_review_notes().unwrap();
-        assert_eq!(notes.comments[0].body, "half");
+        assert_eq!(notes.comments[0].remark.body, "half");
         assert_eq!(notes.comments[0].stage, Stage::Draft);
     }
 
@@ -1553,7 +1582,11 @@ pub(crate) mod tests {
     fn notes_on_the_second_line() -> Notes {
         let mut notes = Notes::default();
         let anchor = Anchor::new(&patch(A), 2..3);
-        notes.add("src/a.rs", anchor, "theirs".into(), Stage::Saved);
+        let remark = Remark {
+            body: "theirs".into(),
+            ..Remark::default()
+        };
+        notes.add("src/a.rs".into(), anchor, remark, Stage::Saved);
 
         notes
     }
@@ -1572,7 +1605,7 @@ pub(crate) mod tests {
         );
 
         let kept: Vec<_> = std::iter::from_fn(|| app.take_review_notes())
-            .map(|(of, notes)| (of.branch.unwrap(), notes.comments[0].body.clone()))
+            .map(|(of, notes)| (of.branch.unwrap(), notes.comments[0].remark.body.clone()))
             .collect();
         let expected = [("topic", "half"), ("other", "theirs")];
         assert_eq!(kept, expected.map(|(of, body)| (of.into(), body.into())));

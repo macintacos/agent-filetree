@@ -2,13 +2,15 @@
 //! handing them to the agent.
 
 use agent_filetree::pane_paste::{PasteError, paste_review};
-use agent_filetree::review::{Anchor, Comment, Framing, Stage, reference, submission};
+use agent_filetree::review::{
+    Anchor, Comment, CommentKind, Framing, Remark, Stage, reference, submission,
+};
 use agent_filetree::rex::Request;
 use crossterm::event::KeyEvent;
 
 use super::document::Spot;
 use super::text_box::{TextBox, Typed};
-use super::{Fold, Review, ReviewPart, SideRow, Stale};
+use super::{EditorKey, Fold, Review, ReviewPart, SideRow, Stale};
 use crate::app::step::Direction;
 use crate::app::{App, Flow, Notice};
 
@@ -22,6 +24,7 @@ pub struct Editor {
     /// The line of the file's patch it stands under; `None` for the file's name.
     pub(super) under: Option<usize>,
     pub(super) text_box: TextBox,
+    pub(super) kind: CommentKind,
 }
 
 impl Editor {
@@ -36,6 +39,18 @@ impl Editor {
 
     pub fn is_new(&self) -> bool {
         self.id.is_none()
+    }
+
+    pub fn kind(&self) -> CommentKind {
+        self.kind
+    }
+
+    /// What the comment will say.
+    fn remark(&self) -> Remark {
+        Remark {
+            kind: self.kind,
+            body: self.text().trim_end().to_owned(),
+        }
     }
 }
 
@@ -117,7 +132,7 @@ impl Review {
             _ => comment.path == path && comment.anchor == anchor,
         };
         let comment = self.notes.comments.iter().find(same_place);
-        let (id, text) = comment.map_or_default(|it| (Some(it.id), it.body.clone()));
+        let (id, remark) = comment.map_or_default(|it| (Some(it.id), it.remark.clone()));
 
         // A closed file has no room for a box among its lines.
         if under.is_some()
@@ -136,8 +151,23 @@ impl Review {
             path,
             anchor,
             under,
-            text_box: TextBox::new(text),
+            text_box: TextBox::new(remark.body),
+            kind: remark.kind,
         });
+        self.mark_stale(Stale::Rows);
+    }
+
+    /// Does what the box's `key` says.
+    pub(super) fn press_editor(&mut self, key: EditorKey) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+
+        match key {
+            EditorKey::Save => self.finish_editor(Stage::Saved),
+            EditorKey::Leave => self.leave_editor(),
+            EditorKey::Kind(kind) => editor.kind = kind,
+        }
         self.mark_stale(Stale::Rows);
     }
 
@@ -147,12 +177,14 @@ impl Review {
             return;
         };
 
-        match editor.text_box.press(key, width) {
-            Typed::Edited => self.mark_stale(Stale::Rows),
-            Typed::Save => self.finish_editor(Stage::Saved),
-            Typed::Leave => self.leave_editor(),
-            Typed::Ignored => {}
-        }
+        let pressed = match editor.text_box.press(key, width) {
+            Typed::Edited => return self.mark_stale(Stale::Rows),
+            Typed::Ignored => return,
+            Typed::Pressed(editor_key) => editor_key,
+            Typed::StepKind(Direction::Next) => EditorKey::Kind(editor.kind.next()),
+            Typed::StepKind(Direction::Prev) => EditorKey::Kind(editor.kind.previous()),
+        };
+        self.press_editor(pressed);
     }
 
     /// Closes the box, keeping what was typed as a draft.
@@ -160,28 +192,28 @@ impl Review {
         self.finish_editor(Stage::Draft);
     }
 
-    /// Closes the box and keeps its text at `stage`, with the cursor on the comment. A comment left as
-    /// it was keeps its stage, and one with no text goes.
+    /// Closes the box and keeps what it says at `stage`, with the cursor on the comment. A comment left
+    /// as it was keeps its stage, and one without words goes.
     pub(super) fn finish_editor(&mut self, stage: Stage) {
         let Some(editor) = self.editor.take() else {
             return;
         };
         self.selected_from = None;
         self.mark_stale(Stale::Rows);
-        let body = editor.text().trim_end().to_owned();
+        let remark = editor.remark();
 
         let id = match editor.id {
-            None if body.is_empty() => return,
-            None => self.notes.add(&editor.path, editor.anchor, body, stage),
-            Some(id) if body.is_empty() => return self.delete(id),
+            None if remark.is_empty() => return,
+            None => self.notes.add(editor.path, editor.anchor, remark, stage),
+            Some(id) if remark.is_empty() => return self.delete(id),
             Some(id) => {
                 let Some(comment) = self.notes.comment_mut(id) else {
                     return;
                 };
-                if stage == Stage::Saved || comment.body != body {
+                if stage == Stage::Saved || comment.remark != remark {
                     comment.stage = stage;
                 }
-                comment.body = body;
+                comment.remark = remark;
                 id
             }
         };
@@ -239,8 +271,9 @@ impl Review {
             && let Some(id) = editor.id
             && ids.contains(&id)
         {
+            let remark = editor.remark();
             let sent = self.notes.comment(id);
-            if sent.is_some_and(|sent| sent.body == editor.text().trim_end()) {
+            if sent.is_some_and(|sent| sent.remark == remark) {
                 self.editor = None;
             } else {
                 editor.id = None;

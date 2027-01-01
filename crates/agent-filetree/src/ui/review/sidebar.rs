@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 
-use agent_filetree::review::{Comment, Stage};
+use agent_filetree::review::{Comment, CommentKind, Stage};
 use agent_filetree::theme::{self, Ground, Ink};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -227,12 +227,24 @@ fn comment(app: &App, comment: &Comment, width: usize) -> (Line<'static>, Line<'
         Span::raw(place),
     ]);
     if words_room >= LEAST_WORDS {
-        let words = comment.body.lines().next().unwrap_or_default();
-        let words = cut_end(&printable(OsStr::new(words)), words_room, glyphs.ellipsis);
+        let words = cut_end(&comment_words(comment), words_room, glyphs.ellipsis);
         start.push_span(Span::styled(format!("  {words}"), quiet));
     }
 
     (start, Line::from(Span::styled(state, quiet)))
+}
+
+/// The start of what `comment` says, after its type unless that is the one every comment starts with.
+fn comment_words(comment: &Comment) -> String {
+    let kind = comment.remark.kind;
+    let line = comment.remark.body.lines().next().unwrap_or_default();
+    let words = printable(OsStr::new(line.trim()));
+
+    if kind == CommentKind::default() {
+        words
+    } else {
+        format!("{}: {words}", kind.name())
+    }
 }
 
 /// `✓ app.rs src` and, at the row's end, how many comments it has and what the branch did to it.

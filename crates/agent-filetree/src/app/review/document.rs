@@ -49,6 +49,8 @@ pub enum CardPart {
     Title,
     /// These bytes of its text.
     Text(Range<usize>),
+    /// The types the editor's comment can have.
+    Kinds,
     /// The editor's keys.
     Keys,
 }
@@ -161,9 +163,11 @@ impl Document {
         while let Some(PlacedCard { card, text, .. }) =
             cards.next_if(|placed| placed.under <= under)
         {
-            let keys = (card == Card::Editor).then_some(CardPart::Keys);
+            let of_editor = |part| (card == Card::Editor).then_some(part);
+            let [kinds, keys] = [CardPart::Kinds, CardPart::Keys].map(of_editor);
             let parts = [CardPart::Title]
                 .into_iter()
+                .chain(kinds)
                 .chain(text.into_iter().map(CardPart::Text))
                 .chain(keys);
             for part in parts {
@@ -469,6 +473,7 @@ mod tests {
             DocRowKind::Card { part, .. } => match part {
                 CardPart::Title => 'T',
                 CardPart::Text(_) => 't',
+                CardPart::Kinds => 'K',
                 CardPart::Keys => 'k',
             },
         };

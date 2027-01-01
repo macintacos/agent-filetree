@@ -242,7 +242,7 @@ fn lines_words(anchor: Option<&Anchor>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::review::{ReviewFile, ReviewNews};
+    use agent_filetree::review::{CommentKind, ReviewFile, ReviewNews};
     use agent_filetree::rex::{Device, News};
     use agent_filetree::theme::Ground;
     use crossterm::event::{MouseButton, MouseEventKind};
@@ -253,7 +253,7 @@ mod tests {
     use super::*;
     use crate::app::review::tests::{SPLIT, file, reviewing};
     use crate::app::touch::tests::{swipe, tap_at};
-    use crate::app::{AppEvent, SideRow, flow_for_event};
+    use crate::app::{AppEvent, Editor, SideRow, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
         click_at, mouse_at, press, render_sized, row_text, typed, van_helsing_shades,
@@ -364,10 +364,30 @@ mod tests {
 
         insta::assert_snapshot!(terminal.backend());
         let row = row_with(&terminal, "once.");
-        let start = row_text(&terminal, row).chars().position(|it| it == 'o');
-        let end = u16::try_from(start.unwrap() + "once.".len()).unwrap();
+        let text = row_text(&terminal, row);
+        let before = text[..text.find("once.").unwrap()].chars().count();
+        let end = u16::try_from(before + "once.".len()).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
         assert_eq!((cursor.x, cursor.y), (end, row));
+    }
+
+    #[test]
+    fn a_click_on_a_type_picks_it() {
+        // A narrow box shows the one it has, where a click takes the next.
+        for (size, words) in [(WIDE, "Issue"), ((26, 16), "Feedback")] {
+            let mut app = reviewing(files(), SPLIT);
+            draw(&mut app, size);
+            press(&mut app, "]cc");
+            let terminal = draw(&mut app, size);
+            let row = row_with(&terminal, "tab type");
+            let text = row_text(&terminal, row);
+            let x = text[..text.find(words).unwrap()].chars().count();
+
+            click_at(&mut app, (u16::try_from(x).unwrap(), row), 0);
+
+            let kind = app.review().editor().map(Editor::kind);
+            assert_eq!(kind, Some(CommentKind::Issue), "{words}");
+        }
     }
 
     #[test]

@@ -118,7 +118,7 @@ impl Review {
             DocRowKind::Name => Some(file.path.clone()),
             DocRowKind::Line(part) => Some(file.patch.lines.get(part.line)?.text.to_string()),
             DocRowKind::Card { .. } => match self.document.spot_at(row)? {
-                Spot::Comment(id) => Some(self.notes.comment(id)?.body.clone()),
+                Spot::Comment(id) => Some(self.notes.comment(id)?.remark.body.clone()),
                 Spot::Name(_) | Spot::Line { .. } => None,
             },
             DocRowKind::Blank | DocRowKind::Bare => None,
