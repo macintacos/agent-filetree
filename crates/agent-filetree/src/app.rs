@@ -28,7 +28,7 @@ mod jump;
 mod key_hints;
 mod launch;
 mod loader;
-mod look;
+pub(crate) mod look;
 mod marks;
 mod menu;
 pub(crate) mod mouse;

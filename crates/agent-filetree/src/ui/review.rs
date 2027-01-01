@@ -20,7 +20,7 @@ use ratatui::widgets::Block;
 use super::tree_view::counts_text;
 use super::{MARGIN, footer, keys, look, printable};
 use crate::app::{
-    App, BESIDE_MIN_WIDTH, Hint, LookAreas, Review, ReviewPart, ReviewRoom, Standing,
+    App, BESIDE_MIN_WIDTH, Hint, LookAreas, QUIT, Review, ReviewPart, ReviewRoom, Standing,
 };
 
 /// The columns of the list beside the diff in a wide pane, margins included.
@@ -142,8 +142,11 @@ fn draw_alone(frame: &mut Frame, app: &mut App, pane: Rect) -> Rect {
 /// The hints that fit a line `width` cells wide beside what the agent does, from its right end: the
 /// way back, then the rest with the most useful last, so that it comes first on screen.
 fn hints_from_right(app: &App, width: u16) -> Vec<Hint> {
-    let mut hints = app.review_hints();
-    let Some(back) = hints.pop() else {
+    let (back, hints): (Vec<Hint>, Vec<Hint>) = app
+        .review_hints()
+        .into_iter()
+        .partition(|hint| hint.action == &QUIT);
+    let [back] = back[..] else {
         return Vec::new();
     };
 

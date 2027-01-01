@@ -912,7 +912,15 @@ impl App {
         match target {
             Target::Toggle(toggle) => return self.click_key(toggle.action(self), fs),
             Target::Key(action) if self.is_help_open() => return self.run_from_sheet(action, fs),
-            Target::Key(action) => return self.click_key(action, fs),
+            Target::Key(action) => {
+                if self.is_pointer_on_peek()
+                    && let Some(row) = self.peeked_row()
+                {
+                    self.take_keys_to_tree();
+                    self.view.move_to(row, self.tree_lines());
+                }
+                return self.click_key(action, fs);
+            }
             Target::Item(index) => return self.click_item(index, fs),
             Target::Corner => return self.click_key(&TOGGLE_FEED, fs),
             Target::FeedLine(index) | Target::CornerCall(index) => {
@@ -994,6 +1002,14 @@ impl App {
         }
 
         Flow::Redraw
+    }
+
+    /// Whether the pointer is over the peek, its keys included.
+    fn is_pointer_on_peek(&self) -> bool {
+        self.mouse.pointer.is_some_and(|at| {
+            let mut targets = self.mouse.targets.iter();
+            targets.any(|(cells, target)| *target == Target::Peek && cells.contains(at))
+        })
     }
 
     /// Opens the peek of the cursor's file, or folds it.

@@ -343,6 +343,8 @@ mod tests {
     use ratatui::style::Color;
 
     use super::{Said, say};
+    use crate::app::look::tests::place_in_rex;
+    use crate::app::review::tests::{SPLIT, file, reviewing};
     use crate::app::touch::tests::{double_tap_at, touch_at};
     use crate::app::watcher_health::tests::silence;
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
@@ -739,6 +741,41 @@ mod tests {
         touch_at(&mut app, (2, 10), 0);
 
         assert!(app.is_feed_active() && !app.is_help_open());
+    }
+
+    /// The row of keys above the footer of a review of two files, `columns` wide, after `keys`.
+    fn review_keys(keys: &str, columns: u16) -> String {
+        let files = vec![
+            file("src/a.rs", "@1 \n+one\n two\n@40 \n+forty"),
+            file("src/b.rs", "@1 \n+one"),
+        ];
+        let mut app = reviewing(files, SPLIT);
+        place_in_rex(&mut app);
+        press(&mut app, keys);
+        let terminal = render_sized(&mut app, columns, 24);
+
+        row_text(&terminal, 22).trim().to_owned()
+    }
+
+    #[test]
+    fn a_review_names_edit_and_the_way_back_before_the_keys_that_can_wait() {
+        insta::assert_snapshot!(review_keys("gg]c", 34), @"c comment  e edit  q back  ]c next");
+        insta::assert_snapshot!(review_keys("gg]c", 80), @"c comment  e edit  q back  ]c next change  w next file  s suggest code  x viewed");
+        insta::assert_snapshot!(review_keys("gg]cv", 34), @"c comment  esc stop  e edit");
+        insta::assert_snapshot!(review_keys("<Tab>", 34), @"l go in  e edit  q back  x viewed");
+        insta::assert_snapshot!(review_keys("<Tab>", 80), @"l go in  e edit  q back  x viewed  / find");
+
+        // On the last change.
+        insta::assert_snapshot!(review_keys("gg]c]c]c", 34), @"c comment  e edit  q back");
+    }
+
+    #[test]
+    fn a_review_with_a_saved_comment_names_submit_and_edit_in_a_narrow_pane() {
+        let save = "gg]ccWhy<C-s>";
+
+        insta::assert_snapshot!(review_keys(&format!("{save}gg]c"), 34), @"c comment  S submit  e edit");
+        insta::assert_snapshot!(review_keys(&format!("{save}gg]c]c]c"), 34), @"c comment  S submit  e edit");
+        insta::assert_snapshot!(review_keys(&format!("{save}gg]c"), 80), @"c comment  S submit  e edit  q back  ]c next change  w next file  s suggest code");
     }
 
     #[test]
