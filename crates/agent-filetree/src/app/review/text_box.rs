@@ -1,5 +1,5 @@
-//! The box a comment is typed in: its text, a caret, and the editing keys a shell's line has, over
-//! as many lines as the text takes.
+//! A box that text is typed in: the text, a caret, and the editing keys a shell's line has, over as
+//! many lines as the text takes.
 
 use std::ops::Range;
 
@@ -26,6 +26,8 @@ pub(super) enum Typed {
     Pressed(EditorKey),
     /// Asked for the type of comment after the one it has, or before it.
     StepKind(Direction),
+    /// Moved the caret to this end of the text, past which a box beside it may take it.
+    AtEdge(Direction),
     Ignored,
 }
 
@@ -55,6 +57,7 @@ impl TextBox {
             // A terminal sends a pasted newline as ctrl-j.
             KeyCode::Char('j') if is_control => self.insert("\n"),
             KeyCode::Enter => self.insert("\n"),
+            KeyCode::Char('g') if is_control => return Typed::Pressed(EditorKey::Suggest),
             KeyCode::BackTab => return Typed::StepKind(Direction::Prev),
             KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 return Typed::StepKind(Direction::Prev);
@@ -79,17 +82,17 @@ impl TextBox {
             KeyCode::Char('f') if is_alt => self.caret = self.word_after(),
             KeyCode::Left if is_alt || is_control => self.caret = self.word_before(),
             KeyCode::Right if is_alt || is_control => self.caret = self.word_after(),
-            KeyCode::Char('b') if is_control => self.caret = self.before(),
-            KeyCode::Char('f') if is_control => self.caret = self.after(),
-            KeyCode::Left => self.caret = self.before(),
-            KeyCode::Right => self.caret = self.after(),
-            KeyCode::Up => self.move_by_row(width, goal, |row| row.checked_sub(1)),
+            KeyCode::Char('b') if is_control => return self.move_by_character(Direction::Prev),
+            KeyCode::Char('f') if is_control => return self.move_by_character(Direction::Next),
+            KeyCode::Left => return self.move_by_character(Direction::Prev),
+            KeyCode::Right => return self.move_by_character(Direction::Next),
+            KeyCode::Up => return self.move_by_row(width, goal, Direction::Prev),
             KeyCode::Char('p') if is_control => {
-                self.move_by_row(width, goal, |row| row.checked_sub(1));
+                return self.move_by_row(width, goal, Direction::Prev);
             }
-            KeyCode::Down => self.move_by_row(width, goal, |row| Some(row + 1)),
+            KeyCode::Down => return self.move_by_row(width, goal, Direction::Next),
             KeyCode::Char('n') if is_control => {
-                self.move_by_row(width, goal, |row| Some(row + 1));
+                return self.move_by_row(width, goal, Direction::Next);
             }
 
             KeyCode::Char(typed) if !is_control && !is_alt => {
@@ -126,9 +129,31 @@ impl TextBox {
         self.goal = None;
     }
 
-    fn insert(&mut self, text: &str) {
+    pub(super) fn put_caret_at_first_lines_end(&mut self) {
+        self.caret = self.text.find('\n').unwrap_or(self.text.len());
+        self.goal = None;
+    }
+
+    pub(super) fn put_caret_at_end(&mut self) {
+        self.caret = self.text.len();
+        self.goal = None;
+    }
+
+    /// Takes the caret from `other`, the box it left in this `direction`, in the same column when it
+    /// moved by rows.
+    pub(super) fn enter_from(&mut self, other: &TextBox, direction: Direction, width: usize) {
+        match (direction, other.goal) {
+            (Direction::Next, goal) => self.put_caret(0, goal.unwrap_or(0), width),
+            (Direction::Prev, Some(goal)) => self.put_caret(usize::MAX, goal, width),
+            (Direction::Prev, None) => self.put_caret_at_end(),
+        }
+        self.goal = other.goal;
+    }
+
+    pub(super) fn insert(&mut self, text: &str) {
         self.text.insert_str(self.caret, text);
         self.caret += text.len();
+        self.goal = None;
     }
 
     fn delete(&mut self, range: Range<usize>) {
@@ -136,24 +161,43 @@ impl TextBox {
         self.text.drain(range);
     }
 
-    /// Moves to the row that `to` gives for the caret's, at the `goal` column or the caret's own; to
-    /// an end of the text where there is no such row.
-    fn move_by_row(
-        &mut self,
-        width: usize,
-        goal: Option<usize>,
-        to: impl FnOnce(usize) -> Option<usize>,
-    ) {
+    fn move_by_character(&mut self, direction: Direction) -> Typed {
+        let to = match direction {
+            Direction::Prev => self.before(),
+            Direction::Next => self.after(),
+        };
+        if to == self.caret {
+            return Typed::AtEdge(direction);
+        }
+        self.caret = to;
+
+        Typed::Edited
+    }
+
+    /// Moves to the next row in `direction`, at the `goal` column or the caret's own; to the end of the
+    /// text that way where there is no such row.
+    fn move_by_row(&mut self, width: usize, goal: Option<usize>, direction: Direction) -> Typed {
         let (row, column) = self.caret_at(width);
         let goal = goal.unwrap_or(column);
-        let rows = text_rows(&self.text, width);
+        let last = text_rows(&self.text, width).len() - 1;
+        let to = match direction {
+            Direction::Prev => row.checked_sub(1),
+            Direction::Next => (row < last).then_some(row + 1),
+        };
 
-        self.caret = match to(row).map(|row| rows.get(row)) {
-            None => 0,
-            Some(None) => self.text.len(),
-            Some(Some(row)) => byte_at(&self.text, row, goal),
+        let typed = if let Some(row) = to {
+            self.put_caret(row, goal, width);
+            Typed::Edited
+        } else {
+            self.caret = match direction {
+                Direction::Prev => 0,
+                Direction::Next => self.text.len(),
+            };
+            Typed::AtEdge(direction)
         };
         self.goal = Some(goal);
+
+        typed
     }
 
     /// The caret's line, without the newlines around it.

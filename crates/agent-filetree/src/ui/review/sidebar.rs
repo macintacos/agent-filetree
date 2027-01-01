@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 
-use agent_filetree::review::{Comment, CommentKind, Stage};
+use agent_filetree::review::{Comment, CommentKind, Remark, Stage, Suggestion};
 use agent_filetree::theme::{self, Ground, Ink};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -234,13 +234,27 @@ fn comment(app: &App, comment: &Comment, width: usize) -> (Line<'static>, Line<'
     (start, Line::from(Span::styled(state, quiet)))
 }
 
-/// The start of what `comment` says, after its type unless that is the one every comment starts with.
+/// The start of what `comment` says, or else of the code it suggests, after its type unless that is
+/// the one every comment starts with.
 fn comment_words(comment: &Comment) -> String {
-    let kind = comment.remark.kind;
-    let line = comment.remark.body.lines().next().unwrap_or_default();
-    let words = printable(OsStr::new(line.trim()));
+    let first_line = |text: &str| {
+        let line = text.lines().next().unwrap_or_default();
+        printable(OsStr::new(line.trim()))
+    };
+    let Remark {
+        kind,
+        body,
+        suggestion,
+    } = &comment.remark;
+    let words = match suggestion {
+        Some(Suggestion::Delete) if body.is_empty() => "suggests no lines".to_owned(),
+        Some(Suggestion::Replace(code)) if body.is_empty() => {
+            format!("suggests {}", first_line(code))
+        }
+        _ => first_line(body),
+    };
 
-    if kind == CommentKind::default() {
+    if *kind == CommentKind::default() {
         words
     } else {
         format!("{}: {words}", kind.name())

@@ -2,13 +2,14 @@
 //! handing them to the agent.
 
 use agent_filetree::pane_paste::{PasteError, paste_review};
+use agent_filetree::preview::TAB_WIDTH;
 use agent_filetree::review::{
-    Anchor, Comment, CommentKind, Framing, Remark, Stage, reference, submission,
+    Anchor, Comment, CommentKind, Framing, Remark, Stage, Suggestion, reference, submission,
 };
 use agent_filetree::rex::Request;
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::document::Spot;
+use super::document::{BoxPart, Spot};
 use super::text_box::{TextBox, Typed};
 use super::{EditorKey, Fold, Review, ReviewPart, SideRow, Stale};
 use crate::app::step::Direction;
@@ -23,13 +24,50 @@ pub struct Editor {
     pub(super) anchor: Option<Anchor>,
     /// The line of the file's patch it stands under; `None` for the file's name.
     pub(super) under: Option<usize>,
-    pub(super) text_box: TextBox,
     pub(super) kind: CommentKind,
+    words: TextBox,
+    code: Option<CodeBox>,
+}
+
+/// The code a comment being typed suggests in place of its lines.
+#[derive(Debug)]
+struct CodeBox {
+    text_box: TextBox,
+    /// Whether the caret is in it, and not in the comment's words.
+    has_caret: bool,
+    /// Whether it deletes the lines, which only code without text can.
+    deletes_lines: bool,
+}
+
+impl CodeBox {
+    fn new(suggestion: &Suggestion) -> Self {
+        let code = suggestion.code();
+        Self {
+            text_box: TextBox::new(code.unwrap_or_default().to_owned()),
+            has_caret: false,
+            deletes_lines: code.is_none(),
+        }
+    }
+
+    fn code(&self) -> Option<&str> {
+        (!self.deletes_lines).then(|| self.text_box.text())
+    }
 }
 
 impl Editor {
+    /// The comment's words.
     pub fn text(&self) -> &str {
-        self.text_box.text()
+        self.words.text()
+    }
+
+    /// The code it suggests; `None` when it suggests to delete its lines, or nothing.
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_ref()?.code()
+    }
+
+    /// Whether it suggests code, or to delete its lines.
+    pub(super) fn is_suggesting(&self) -> bool {
+        self.code.is_some()
     }
 
     /// The lines it is about; `None` for the whole file.
@@ -45,14 +83,132 @@ impl Editor {
         self.kind
     }
 
-    /// What the comment will say.
+    /// Whether it has no suggestion yet and is about lines one could replace.
+    pub fn can_suggest(&self) -> bool {
+        self.code.is_none() && self.replaced_code().is_some()
+    }
+
+    /// Whether the caret is in the code it suggests.
+    pub fn is_in_suggestion(&self) -> bool {
+        self.code.as_ref().is_some_and(|code| code.has_caret)
+    }
+
+    fn replaced_code(&self) -> Option<String> {
+        self.anchor.as_ref()?.replaced_code()
+    }
+
+    /// The box with the caret, and which it is.
+    fn active(&self) -> (BoxPart, &TextBox) {
+        match &self.code {
+            Some(code) if code.has_caret => (BoxPart::Code, &code.text_box),
+            _ => (BoxPart::Words, &self.words),
+        }
+    }
+
+    fn active_mut(&mut self) -> &mut TextBox {
+        match &mut self.code {
+            Some(code) if code.has_caret => &mut code.text_box,
+            _ => &mut self.words,
+        }
+    }
+
+    /// Applies `key` to boxes that wrap at `width` columns. The caret goes from one to the other past
+    /// their edges, but no key joins what they hold.
+    fn press(&mut self, key: &KeyEvent, width: usize) -> Typed {
+        if is_backspace(key) && self.take_from_empty_code() {
+            return Typed::Edited;
+        }
+
+        let is_tab = key.code == KeyCode::Tab && !key.modifiers.contains(KeyModifiers::SHIFT);
+        let typed = if is_tab && self.is_in_suggestion() {
+            let indent = self.indent();
+            self.active_mut().insert(&indent);
+            Typed::Edited
+        } else {
+            self.active_mut().press(key, width)
+        };
+
+        let Some(code) = &mut self.code else {
+            return typed;
+        };
+        code.deletes_lines &= code.text_box.text().is_empty();
+        match typed {
+            Typed::AtEdge(Direction::Next) if !code.has_caret => {
+                code.text_box
+                    .enter_from(&self.words, Direction::Next, width);
+                code.has_caret = true;
+            }
+            Typed::AtEdge(Direction::Prev) if code.has_caret => {
+                self.words
+                    .enter_from(&code.text_box, Direction::Prev, width);
+                code.has_caret = false;
+            }
+            _ => {}
+        }
+
+        typed
+    }
+
+    /// Makes empty code with the caret delete the lines, or takes the suggestion away when it does
+    /// already; says whether there was such code.
+    fn take_from_empty_code(&mut self) -> bool {
+        let code = self.code.as_mut();
+        let Some(code) = code.filter(|it| it.has_caret && it.text_box.text().is_empty()) else {
+            return false;
+        };
+
+        if code.deletes_lines {
+            self.code = None;
+            self.words.put_caret_at_end();
+        } else {
+            code.deletes_lines = true;
+        }
+
+        true
+    }
+
+    /// What a tab types in the code: what the lines it replaces are indented with.
+    fn indent(&self) -> String {
+        let replaced = self.replaced_code().unwrap_or_default();
+        if replaced.lines().any(|line| line.starts_with('\t')) {
+            "\t".to_owned()
+        } else {
+            " ".repeat(TAB_WIDTH)
+        }
+    }
+
+    /// Goes to the code it suggests, which starts as the lines it is about; does nothing when there
+    /// are none to replace.
+    fn suggest(&mut self) {
+        if self.code.is_none() {
+            let replaced = self.replaced_code().map(Suggestion::Replace);
+            self.code = replaced.as_ref().map(CodeBox::new);
+        }
+        if let Some(code) = &mut self.code {
+            code.text_box.put_caret_at_first_lines_end();
+            code.has_caret = true;
+        }
+    }
+
+    /// What the comment will say, without a suggestion that changes nothing.
     fn remark(&self) -> Remark {
+        let replaced = self.replaced_code().map(Suggestion::Replace);
+        let suggestion = self.code.as_ref().map(|it| match it.code() {
+            Some(code) => Suggestion::Replace(code.to_owned()),
+            None => Suggestion::Delete,
+        });
+
         Remark {
             kind: self.kind,
             body: self.text().trim_end().to_owned(),
-            suggestion: None,
+            suggestion: suggestion.filter(|it| replaced.as_ref() != Some(it)),
         }
     }
+}
+
+fn is_backspace(key: &KeyEvent) -> bool {
+    let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
+    key.code == KeyCode::Backspace || (is_control && key.code == KeyCode::Char('h'))
 }
 
 impl Review {
@@ -62,11 +218,12 @@ impl Review {
 
     /// The row of the diff the caret is on, and its column in the text.
     pub fn caret(&self) -> Option<(usize, usize)> {
-        let rows = self.document.editor_rows()?;
-        let (row, column) = self.editor.as_ref()?.text_box.caret_at(self.text_width());
+        let (part, text_box) = self.editor.as_ref()?.active();
+        let first = self.document.editor_row(part)?;
+        let (row, column) = text_box.caret_at(self.text_width());
 
-        // Past the title.
-        Some((rows.start + 1 + row, column))
+        Some((first + row, column))
+
     }
 
     /// Scrolls so that the caret shows, with as much of its box as fits.
@@ -152,10 +309,31 @@ impl Review {
             path,
             anchor,
             under,
-            text_box: TextBox::new(remark.body),
             kind: remark.kind,
+            words: TextBox::new(remark.body),
+            code: remark.suggestion.as_ref().map(CodeBox::new),
         });
         self.mark_stale(Stale::Rows);
+    }
+
+    /// Whether what a key acts on has lines that a suggestion could replace.
+    pub fn can_suggest(&self) -> bool {
+        let place = self.subject().and_then(|spot| self.place_of(spot));
+        let anchor = place.and_then(|(_, anchor)| anchor);
+
+        anchor.is_some_and(|it| it.replaced_code().is_some())
+    }
+
+    /// Opens the box as [`Self::comment_on`] does, in the code it suggests for the lines under the
+    /// cursor, and says whether there are lines to replace.
+    pub(super) fn suggest_code(&mut self) -> bool {
+        let Some(spot) = self.subject().filter(|_| self.can_suggest()) else {
+            return false;
+        };
+        self.comment_on(spot);
+        self.press_editor(EditorKey::Suggest);
+
+        true
     }
 
     /// Does what the box's `key` says.
@@ -167,6 +345,7 @@ impl Review {
         match key {
             EditorKey::Save => self.finish_editor(Stage::Saved),
             EditorKey::Leave => self.leave_editor(),
+            EditorKey::Suggest => editor.suggest(),
             EditorKey::Kind(kind) => editor.kind = kind,
         }
         self.mark_stale(Stale::Rows);
@@ -178,8 +357,8 @@ impl Review {
             return;
         };
 
-        let pressed = match editor.text_box.press(key, width) {
-            Typed::Edited => return self.mark_stale(Stale::Rows),
+        let pressed = match editor.press(key, width) {
+            Typed::Edited | Typed::AtEdge(_) => return self.mark_stale(Stale::Rows),
             Typed::Ignored => return,
             Typed::Pressed(editor_key) => editor_key,
             Typed::StepKind(Direction::Next) => EditorKey::Kind(editor.kind.next()),
@@ -194,7 +373,7 @@ impl Review {
     }
 
     /// Closes the box and keeps what it says at `stage`, with the cursor on the comment. A comment left
-    /// as it was keeps its stage, and one without words goes.
+    /// as it was keeps its stage, and one with neither words nor a suggestion goes.
     pub(super) fn finish_editor(&mut self, stage: Stage) {
         let Some(editor) = self.editor.take() else {
             return;
@@ -230,10 +409,6 @@ impl Review {
         let Some(file) = self.file_of(id) else {
             return;
         };
-        if self.at == Spot::Comment(id) {
-            let line = self.line_above(id);
-            self.at = line.map_or(Spot::Name(file), |line| Spot::Line { file, line });
-        }
         if self.sidebar.at == SideRow::Comment(id) {
             let ids: Vec<_> = self.placed_comments().iter().map(|(_, id)| *id).collect();
             let index = ids.iter().position(|it| *it == id).unwrap_or_default();

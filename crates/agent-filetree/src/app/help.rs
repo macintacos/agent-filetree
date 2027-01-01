@@ -300,6 +300,7 @@ const REVIEW_SHEET: &[Group] = &[
         name: "Comment",
         rows: &[
             One("comment", "on line, selection"),
+            One("suggest", "suggest code"),
             Many(
                 "select lines",
                 &[("mark", "select lines"), ("mark_range", "select lines")],

@@ -34,6 +34,12 @@ pub const COMMENT: Action = Action {
     default_keys: &["c"],
     description: "in a review: comment on the line or the selection",
 };
+/// Comments with the code under the cursor, for the user to change into what it should be.
+pub const SUGGEST: Action = Action {
+    name: "suggest",
+    default_keys: &["s"],
+    description: "in a review: suggest code for the line or the selection",
+};
 const COMMENT_ON_FILE: Action = Action {
     name: "comment_on_file",
     default_keys: &["C"],
@@ -80,6 +86,7 @@ pub(in crate::app) const ACTIONS: &[&Action] = &[&REVIEW];
 /// The actions of this module that only a review has keys for.
 pub const REVIEW_ONLY: &[&Action] = &[
     &COMMENT,
+    &SUGGEST,
     &COMMENT_ON_FILE,
     &DELETE_COMMENT,
     &NEXT_COMMENT,
@@ -142,6 +149,10 @@ pub(in crate::app) fn perform_open(app: &mut App, fired: &Fired) -> Flow {
             0 => Notice::NothingToRestore,
             count => Notice::Restored(count),
         });
+    } else if action == &SUGGEST {
+        if !app.review.suggest_code() {
+            app.notice = Some(Notice::NothingToReplace);
+        }
     } else if action == &COPY_COMMENTS {
         copy_comments(app);
     } else if action == &YANK_RELATIVE {

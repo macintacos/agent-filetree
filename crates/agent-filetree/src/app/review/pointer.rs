@@ -27,6 +27,8 @@ pub enum EditorKey {
     Save,
     /// Keeps it as a draft.
     Leave,
+    /// Puts the lines it is about in it, as code to change.
+    Suggest,
     /// Makes it a comment of this type.
     Kind(CommentKind),
 }

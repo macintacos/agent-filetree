@@ -1,6 +1,7 @@
 //! Finding text in a review's diff: among the lines, the files' names and the comments that show.
 
 use agent_filetree::keymap::Keymap;
+use agent_filetree::review::Suggestion;
 use crossterm::event::KeyEvent;
 
 use super::document::Spot;
@@ -118,7 +119,11 @@ impl Review {
             DocRowKind::Name => Some(file.path.clone()),
             DocRowKind::Line(part) => Some(file.patch.lines.get(part.line)?.text.to_string()),
             DocRowKind::Card { .. } => match self.document.spot_at(row)? {
-                Spot::Comment(id) => Some(self.notes.comment(id)?.remark.body.clone()),
+                Spot::Comment(id) => {
+                    let remark = &self.notes.comment(id)?.remark;
+                    let code = remark.suggestion.as_ref().and_then(Suggestion::code);
+                    Some(format!("{}\n{}", remark.body, code.unwrap_or_default()))
+                }
                 Spot::Name(_) | Spot::Line { .. } => None,
             },
             DocRowKind::Blank | DocRowKind::Bare => None,

@@ -372,6 +372,71 @@ mod tests {
     }
 
     #[test]
+    fn draws_what_a_comment_suggests() {
+        let mut app = reviewing(files(), SPLIT);
+        press(
+            &mut app,
+            "js<BS>.unwrap();<Up>It<Space>can<Space>fail.<Tab>",
+        );
+        insta::assert_snapshot!("suggestion_typed", draw(&mut app, WIDE).backend());
+
+        press(&mut app, "<C-s>");
+        insta::assert_snapshot!("suggestion_kept", draw(&mut app, NARROW).backend());
+    }
+
+    #[test]
+    fn code_left_empty_is_one_blank_line_until_it_deletes_the_lines() {
+        let mut app = reviewing(vec![file("a.rs", "@1 \n+let a;")], SPLIT);
+        press(&mut app, "s<C-u>");
+        let terminal = draw(&mut app, WIDE);
+        let suggests = row_with(&terminal, "suggests");
+        assert!(!row_text(&terminal, suggests).contains("no lines"));
+        assert_eq!(row_with(&terminal, "^s save"), suggests + 2);
+
+        press(&mut app, "<BS>");
+        let mut terminal = draw(&mut app, WIDE);
+        let suggests = row_with(&terminal, "suggests no lines here");
+        assert_eq!(row_with(&terminal, "^s save"), suggests + 1);
+        assert_eq!(terminal.get_cursor_position().unwrap().y, suggests);
+
+        // A press there gets the caret back from the words.
+        press(&mut app, "<Up>");
+        let text = row_text(&terminal, suggests);
+        let x = text[..text.find("suggests").unwrap()].chars().count();
+        click_at(&mut app, (u16::try_from(x).unwrap(), suggests), 0);
+        press(&mut app, "x");
+        assert_eq!(app.review().editor().unwrap().code(), Some("x"));
+    }
+
+    #[test]
+    fn the_list_names_a_comment_without_words_by_its_code() {
+        for (keys, words) in [
+            ("js!<C-s>", "sessions.rs:47  suggests let guar"),
+            ("js<C-u><BS><C-s>", "sessions.rs:47  suggests no lines"),
+        ] {
+            let mut app = reviewing(files(), SPLIT);
+            press(&mut app, keys);
+            row_with(&draw(&mut app, WIDE), words);
+        }
+    }
+
+    #[test]
+    fn suggested_code_lies_on_the_tint_of_new_lines() {
+        let shades = van_helsing_shades();
+        for (keys, rest) in [("js!", Ground::Open), ("js!<C-s>j", Ground::Hover)] {
+            let mut app = reviewing(files(), SPLIT);
+            app.set_shades(&shades);
+            press(&mut app, keys);
+            let terminal = draw(&mut app, WIDE);
+
+            let row = row_with(&terminal, "read();!");
+            let ground = terminal.backend().buffer()[(60, row)].bg;
+            let tint = shades.over(Ground::Added, rest, Color::Reset).unwrap();
+            assert_eq!(Some(ground), tint.bg, "{keys}");
+        }
+    }
+
+    #[test]
     fn a_click_on_a_type_picks_it() {
         // A narrow box shows the one it has, where a click takes the next.
         for (size, words) in [(WIDE, "Issue"), ((26, 16), "Feedback")] {

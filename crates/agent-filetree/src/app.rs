@@ -1164,6 +1164,8 @@ pub enum Notice {
     NothingToSubmit { has_drafts: bool },
     /// The agent waits for an answer, so the comments stayed.
     AgentIsAsking,
+    /// A suggestion was asked for where there are no lines to replace, or not all of them show.
+    NothingToReplace,
     /// The comments did not reach the agent's prompt.
     NotSubmitted(PasteError),
     /// This many comments came back.

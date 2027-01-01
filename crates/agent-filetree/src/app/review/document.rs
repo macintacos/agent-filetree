@@ -47,12 +47,24 @@ pub enum Card {
 pub enum CardPart {
     /// Says which lines it is about.
     Title,
-    /// These bytes of its text.
-    Text(Range<usize>),
     /// The types the editor's comment can have.
     Kinds,
+    /// These bytes of its words.
+    Words(Range<usize>),
+    /// Says that it suggests the code below.
+    Suggests,
+    /// These bytes of the code it suggests.
+    Code(Range<usize>),
     /// The editor's keys.
     Keys,
+}
+
+/// A text of the box a comment is typed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoxPart {
+    Words,
+    /// The code it suggests.
+    Code,
 }
 
 /// A card and where it goes in its file.
@@ -61,8 +73,10 @@ pub(super) struct PlacedCard {
     /// The patch's line it goes under; `None` for the row that names the file.
     pub(super) under: Option<usize>,
     pub(super) card: Card,
-    /// The byte ranges of its text's rows.
-    pub(super) text: Vec<Range<usize>>,
+    /// The byte ranges of its words' rows.
+    pub(super) words: Vec<Range<usize>>,
+    /// Those of the code it suggests, if it does; none to delete the lines.
+    pub(super) code: Option<Vec<Range<usize>>>,
 }
 
 /// What the diff shows of one file.
@@ -160,15 +174,19 @@ impl Document {
         cards: &mut Peekable<impl Iterator<Item = PlacedCard>>,
         under: Option<usize>,
     ) {
-        while let Some(PlacedCard { card, text, .. }) =
-            cards.next_if(|placed| placed.under <= under)
+        while let Some(PlacedCard {
+            card, words, code, ..
+        }) = cards.next_if(|placed| placed.under <= under)
         {
             let of_editor = |part| (card == Card::Editor).then_some(part);
             let [kinds, keys] = [CardPart::Kinds, CardPart::Keys].map(of_editor);
+            let suggests = code.is_some().then_some(CardPart::Suggests);
             let parts = [CardPart::Title]
                 .into_iter()
                 .chain(kinds)
-                .chain(text.into_iter().map(CardPart::Text))
+                .chain(words.into_iter().map(CardPart::Words))
+                .chain(suggests)
+                .chain(code.into_iter().flatten().map(CardPart::Code))
                 .chain(keys);
             for part in parts {
                 self.push(file, DocRowKind::Card { card, part });
@@ -289,6 +307,22 @@ impl Document {
             .count();
 
         Some(start..start + len)
+    }
+
+    /// The first row of `part` of the box a comment is typed in, while it shows. Code that deletes the
+    /// lines has no row of its own, so it gets the one that says so.
+    pub(super) fn editor_row(&self, part: BoxPart) -> Option<usize> {
+        let first = |is_wanted: fn(&CardPart) -> bool| {
+            self.editor_rows()?.find(|&row| {
+                matches!(&self.rows[row].kind, DocRowKind::Card { part, .. } if is_wanted(part))
+            })
+        };
+
+        match part {
+            BoxPart::Words => first(|it| matches!(it, CardPart::Words(_))),
+            BoxPart::Code => first(|it| matches!(it, CardPart::Code(_)))
+                .or_else(|| first(|it| *it == CardPart::Suggests)),
+        }
     }
 
     /// The first row of the line of `file` numbered `number`, or of the one nearest it.
@@ -439,7 +473,8 @@ mod tests {
         PlacedCard {
             under,
             card: Card::Comment(id),
-            text: vec![0..4, 5..9],
+            words: vec![0..4, 5..9],
+            code: None,
         }
     }
 
@@ -472,8 +507,10 @@ mod tests {
             },
             DocRowKind::Card { part, .. } => match part {
                 CardPart::Title => 'T',
-                CardPart::Text(_) => 't',
                 CardPart::Kinds => 'K',
+                CardPart::Words(_) => 't',
+                CardPart::Suggests => 's',
+                CardPart::Code(_) => 'c',
                 CardPart::Keys => 'k',
             },
         };
@@ -491,6 +528,23 @@ mod tests {
     fn a_comment_stands_under_its_last_line_or_the_files_name() {
         let cards = vec![comment(1, None), comment(2, Some(2)), comment(3, Some(5))];
         assert_eq!(drawn(&document(cards, false)), "NTtt. +Ttt.@- Ttt.N");
+    }
+
+    #[test]
+    fn a_card_has_its_words_above_the_code_it_suggests() {
+        let suggesting = |card| PlacedCard {
+            under: Some(2),
+            card,
+            words: text_rows("Why?", 8),
+            code: Some(text_rows("a;\nb;", 8)),
+        };
+        let at_rest = document(vec![suggesting(Card::Comment(7))], false);
+        assert_eq!(drawn(&at_rest), "N. +Ttscc.@- .N");
+
+        let typed = document(vec![suggesting(Card::Editor)], false);
+        assert_eq!(drawn(&typed), "N. +TKtscck.@- .N");
+        assert_eq!(typed.editor_row(BoxPart::Words), Some(6));
+        assert_eq!(typed.editor_row(BoxPart::Code), Some(8));
     }
 
     #[test]

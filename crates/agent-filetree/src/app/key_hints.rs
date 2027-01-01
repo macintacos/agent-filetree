@@ -11,7 +11,7 @@ use super::look::{GO_TO_AGENT, LOOK};
 use super::marks::{CLEAR_MARKS, MARK};
 use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{Region, SWITCH_REGION, TOGGLE_DIFF};
-use super::review::{COMMENT, DELETE_COMMENT, ReviewPart, SUBMIT, VIEWED};
+use super::review::{COMMENT, DELETE_COMMENT, ReviewPart, SUBMIT, SUGGEST, VIEWED};
 use super::search::SEARCH;
 use super::{App, QUIT, TOGGLE_FEED};
 
@@ -136,6 +136,9 @@ impl App {
             });
         let next_change = review.has_change_below().then_some(TO_NEXT_CHANGE);
         let next_file = review.has_file_below().then_some(NEXT_FILE);
+        let suggest = review
+            .can_suggest()
+            .then_some(hint(&SUGGEST, "suggest code", "suggest"));
         let back = Some(hint(&QUIT, "back", "back"));
 
         let hints = if review.current_file().is_none() {
@@ -148,6 +151,7 @@ impl App {
                 Some(hint(&COMMENT, "comment", "comment")),
                 Some(hint(&CLEAR_MARKS, "stop selecting", "stop")),
                 back,
+                suggest,
             ]
         } else if review.is_on_comment() {
             vec![
@@ -164,6 +168,7 @@ impl App {
                 submit,
                 next_change,
                 next_file,
+                suggest,
                 viewed,
                 Some(hint(&MARK, "select", "select")),
                 back,

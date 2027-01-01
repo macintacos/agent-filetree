@@ -1,8 +1,7 @@
 //! A comment between the lines of a review's diff, or the box one is typed in: a ground of its own
 //! that starts where the code does.
 
-use std::ffi::OsStr;
-
+use agent_filetree::preview::LineKind;
 use agent_filetree::review::{CommentKind, Stage};
 use agent_filetree::theme::{self, Ground, Ink};
 use ratatui::Frame;
@@ -12,9 +11,9 @@ use ratatui::text::{Line, Span};
 
 use super::lines_words;
 use crate::app::{
-    App, Card, CardPart, DocRow, DocRowKind, EditorKey, ReviewTarget, Target,
+    App, Card, CardPart, DocRow, DocRowKind, Editor, EditorKey, ReviewTarget, Target,
 };
-use crate::ui::{cells, ground, printable, saturate};
+use crate::ui::{cells, code, ground, saturate};
 
 /// The blank cells between two of the box's keys.
 const GAP: u16 = 3;
@@ -44,12 +43,19 @@ pub(super) fn draw_row(
 ) {
     let area = text_area(app, row);
     let shades = app.shades();
+    let quiet = Style::new().fg(shades.ink(Ink::Quiet));
     let line = match (card, part) {
         (Card::Editor, CardPart::Title) => editor_title(app, area.width),
         (Card::Comment(id), CardPart::Title) => title(app, id, area.width),
-        (_, CardPart::Text(range)) => {
-            let text = text_of(app, card).and_then(|text| text.get(range.clone()));
-            Line::raw(printable(OsStr::new(text.unwrap_or_default())))
+        (_, CardPart::Words(_) | CardPart::Code(_)) => {
+            Line::raw(app.review().card_row(card, part).unwrap_or_default())
+        }
+        (_, CardPart::Suggests) => {
+            let words = match app.review().code(card) {
+                Some(_) => "suggests",
+                None => "suggests no lines here",
+            };
+            Line::styled(words, quiet)
         }
         // They are targets too, so they are drawn once every row is placed.
         (_, CardPart::Kinds | CardPart::Keys) => Line::default(),
@@ -65,16 +71,9 @@ pub(super) fn draw_row(
     if shades.on(Ground::Plain, Color::Reset).is_some() || ground == Ground::Band {
         ground::lay(frame.buffer_mut(), area, &shades, ground);
     }
-}
-
-/// The words in `card`.
-fn text_of(app: &App, card: Card) -> Option<&str> {
-    let review = app.review();
-
-    Some(match card {
-        Card::Editor => review.editor()?.text(),
-        Card::Comment(id) => &review.comment(id)?.remark.body,
-    })
+    if matches!(part, CardPart::Code(_)) {
+        code::lay_kind(frame.buffer_mut(), area, &shades, LineKind::Added, ground);
+    }
 }
 
 /// `󰍩 Issue on line 52`, and what else there is to know before reading it; without the lines, which it
@@ -169,7 +168,7 @@ pub(super) fn draw_buttons(frame: &mut Frame, app: &mut App, rows: &[(usize, Doc
         let (buttons, gap) = match part {
             CardPart::Kinds => (kinds(app, area.width), KIND_GAP),
             CardPart::Keys => (editor_keys(app, area.width), GAP),
-            CardPart::Title | CardPart::Text(_) => {
+            CardPart::Title | CardPart::Words(_) | CardPart::Suggests | CardPart::Code(_) => {
                 continue;
             }
         };
@@ -252,7 +251,13 @@ fn kinds(app: &App, width: u16) -> Vec<Button> {
         (key, Line::from(Span::styled(it.name(), style)))
     };
     let next = Some(EditorKey::Kind(kind.next()));
-    let next_button = (!app.is_on_touchscreen()).then(|| (next, key_words(app, "tab", "type")));
+    // A tab indents the code.
+    let label = if editor.is_in_suggestion() {
+        "shift-tab"
+    } else {
+        "tab"
+    };
+    let next_button = (!app.is_on_touchscreen()).then(|| (next, key_words(app, label, "type")));
 
     let all: Vec<_> = CommentKind::ALL
         .into_iter()
@@ -267,19 +272,26 @@ fn kinds(app: &App, width: u16) -> Vec<Button> {
     [(next, words)].into_iter().chain(next_button).collect()
 }
 
-/// The keys that end typing, in the longest words that fit `width`.
+/// The keys that act on the whole box, in the longest words that fit `width`.
 fn editor_keys(app: &App, width: u16) -> Vec<Button> {
-    let keys = |leave| {
-        vec![
-            (Some(EditorKey::Save), key_words(app, "^s", "save")),
-            (Some(EditorKey::Leave), key_words(app, "esc", leave)),
+    let can_suggest = app.review().editor().is_some_and(Editor::can_suggest);
+    let keys = |suggest: Option<&'static str>, leave| {
+        let suggest = suggest.filter(|_| can_suggest);
+        [
+            Some((Some(EditorKey::Save), key_words(app, "^s", "save"))),
+            suggest.map(|words| (Some(EditorKey::Suggest), key_words(app, "^g", words))),
+            Some((Some(EditorKey::Leave), key_words(app, "esc", leave))),
         ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
     };
-    let long = keys("keep as a draft");
 
-    if width_of(&long, GAP) <= width {
-        long
-    } else {
-        keys("draft")
-    }
+    [
+        keys(Some("suggest code"), "keep as a draft"),
+        keys(Some("code"), "draft"),
+    ]
+    .into_iter()
+    .find(|keys| width_of(keys, GAP) <= width)
+    .unwrap_or_else(|| keys(None, "draft"))
 }
