@@ -16,7 +16,7 @@ use super::launch::EDIT;
 use super::menu::Opener;
 use super::navigate::CLOSE_NODE;
 use super::preview::Region;
-use super::review::Reach;
+use super::review::{Clicked, Reach};
 use super::view::Direction;
 use super::{
     App, Flow, LineAt, ReviewPart, ReviewTarget, TOGGLE_FEED, Toggle, clearing_notice, dispatch,
@@ -383,6 +383,9 @@ impl App {
     pub(super) fn nearest_control(&self, at: Position, reach: Margin) -> Option<Position> {
         let is_on_header = match self.mouse.target_at(at).map(|(target, _)| target) {
             Some(Target::PageHeader) => true,
+            Some(Target::Review(ReviewTarget::Row(row))) if self.review.is_box_text(row) => {
+                return None;
+            }
             None
             | Some(
                 Target::Tree
@@ -937,7 +940,16 @@ impl App {
                 } else {
                     Reach::Here
                 };
-                self.review.click(target, reach, now);
+                let column = self.mouse.pointer.and_then(|at| {
+                    let (_, cells) = self.mouse.target_at(at)?;
+                    Some(usize::from(at.x - cells.x))
+                });
+                self.review.click(Clicked {
+                    target,
+                    column: column.unwrap_or_default(),
+                    reach,
+                    now,
+                });
             }
             Target::Expander => {
                 self.give_to_user();

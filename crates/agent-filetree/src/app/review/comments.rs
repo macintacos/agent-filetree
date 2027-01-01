@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::document::{BoxPart, Spot};
 use super::text_box::{TextBox, Typed};
-use super::{EditorKey, Fold, Review, ReviewPart, SideRow, Stale};
+use super::{Card, CardPart, DocRowKind, EditorKey, Fold, Review, ReviewPart, SideRow, Stale};
 use crate::app::step::Direction;
 use crate::app::{App, Flow, Notice};
 
@@ -110,6 +110,14 @@ impl Editor {
             Some(code) if code.has_caret => &mut code.text_box,
             _ => &mut self.words,
         }
+    }
+
+    /// Puts the caret at `column` of `row` of `part`, for boxes that wrap at `width` columns.
+    fn put_caret(&mut self, part: BoxPart, (row, column): (usize, usize), width: usize) {
+        if let Some(code) = &mut self.code {
+            code.has_caret = part == BoxPart::Code;
+        }
+        self.active_mut().put_caret(row, column, width);
     }
 
     /// Applies `key` to boxes that wrap at `width` columns. The caret goes from one to the other past
@@ -223,7 +231,50 @@ impl Review {
         let (row, column) = text_box.caret_at(self.text_width());
 
         Some((first + row, column))
+    }
 
+    /// Whether the diff's `row` is one of a text in the box.
+    pub(in crate::app) fn is_box_text(&self, row: usize) -> bool {
+        self.box_part_at(row).is_some()
+    }
+
+    /// The text in the box that the diff's `row` is one of.
+    fn box_part_at(&self, row: usize) -> Option<BoxPart> {
+        let DocRowKind::Card {
+            card: Card::Editor,
+            part,
+        } = &self.rows().get(row)?.kind
+        else {
+            return None;
+        };
+
+        match part {
+            CardPart::Words(_) => Some(BoxPart::Words),
+            CardPart::Code(_) => Some(BoxPart::Code),
+            // It stands in for the code of a suggestion to delete the lines.
+            CardPart::Suggests if self.code(Card::Editor).is_none() => Some(BoxPart::Code),
+            CardPart::Title | CardPart::Kinds | CardPart::Suggests | CardPart::Keys => None,
+        }
+    }
+
+    /// Puts the caret at `column` of the diff's `row`, its gutter included, and says whether that is a
+    /// row of a text in the box.
+    pub(super) fn put_caret(&mut self, row: usize, column: usize) -> bool {
+        let Some(part) = self.box_part_at(row) else {
+            return false;
+        };
+        let Some(first) = self.document.editor_row(part) else {
+            return false;
+        };
+
+        let width = self.text_width();
+        let column = column.saturating_sub(usize::from(self.gutter.code_x));
+        if let Some(editor) = &mut self.editor {
+            editor.put_caret(part, (row - first, column), width);
+            self.mark_stale(Stale::Rows);
+        }
+
+        true
     }
 
     /// Scrolls so that the caret shows, with as much of its box as fits.

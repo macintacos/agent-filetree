@@ -28,7 +28,7 @@ pub use self::actions::{REVIEW, REVIEW_ONLY};
 pub use self::comments::Editor;
 pub(super) use self::comments::pasted;
 pub use self::document::{Card, CardPart, DocRow, DocRowKind};
-pub(super) use self::pointer::Reach;
+pub(super) use self::pointer::{Clicked, Reach};
 pub use self::pointer::{EditorKey, ReviewTarget};
 pub use self::sidebar::{Group, SideRow};
 

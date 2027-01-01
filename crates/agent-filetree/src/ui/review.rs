@@ -421,6 +421,42 @@ mod tests {
     }
 
     #[test]
+    fn a_press_in_the_box_puts_the_caret_there() {
+        for is_by_finger in [false, true] {
+            let mut app = reviewing(files(), SPLIT);
+            if is_by_finger {
+                let found = AppEvent::Rex(News::Device(Device::Touchscreen));
+                flow_for_event(&mut app, found, &test_fs::fixture_fs());
+            }
+            draw(&mut app, WIDE);
+            press(&mut app, "jcWhy?<C-g>");
+
+            // The words, the row that says it suggests code, and the code.
+            for (below_title, words) in [(2, "hy?"), (3, "gests"), (4, "guard")] {
+                let terminal = draw(&mut app, WIDE);
+                let row = row_with(&terminal, "Comment on line 47") + below_title;
+                let text = row_text(&terminal, row);
+                let x = text[..text.find(words).unwrap()].chars().count();
+                let x = u16::try_from(x).unwrap();
+                let millis = u64::from(below_title) * 1_000;
+                if is_by_finger {
+                    tap_at(&mut app, (x + MARGIN.horizontal, row), millis);
+                } else {
+                    click_at(&mut app, (x, row), millis);
+                }
+                let is_open = app.review().editor().is_some();
+                assert!(is_open, "{words:?}, by finger: {is_by_finger}");
+                press(&mut app, "_");
+            }
+
+            let editor = app.review().editor().unwrap();
+            assert_eq!(editor.text(), "W__hy?");
+            let code = "        let _guard = self.lock.read();";
+            assert_eq!(editor.code(), Some(code));
+        }
+    }
+
+    #[test]
     fn suggested_code_lies_on_the_tint_of_new_lines() {
         let shades = van_helsing_shades();
         for (keys, rest) in [("js!", Ground::Open), ("js!<C-s>j", Ground::Hover)] {
