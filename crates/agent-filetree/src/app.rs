@@ -262,6 +262,7 @@ pub struct App {
     shimmer: shimmer::ShimmerState,
     cascades: Cascades,
     hands: hands::Hands,
+    agent_scroll: agent_scroll::AgentScroll,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     /// The files the tree was last cut down to; `None` while it shows every file.
@@ -449,6 +450,7 @@ impl App {
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             cascades: Cascades::default(),
             hands: hands::Hands::default(),
+            agent_scroll: agent_scroll::AgentScroll::default(),
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),

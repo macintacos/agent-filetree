@@ -1,4 +1,4 @@
-//! When the view goes to the files the agent works on.
+//! When the view goes to the files the agent works on, and how long it stays with them.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -10,16 +10,32 @@ use agent_filetree::tree::NodeId;
 use agent_filetree_core::Touch;
 
 use super::hands::CONTEXT;
-use super::shimmer::{due_in, late_touches};
+use super::shimmer::{due_in, is_followed, late_touches, widest_name};
 use super::{App, ShownTouches};
+
+/// How long the view stays once the last light in it stops moving, so that it doesn't chase an agent
+/// that goes from file to file.
+const QUIET: Duration = Duration::from_secs(1);
+
+/// What the view remembers of the agent's work between frames.
+#[derive(Debug, Default)]
+pub(super) struct AgentScroll {
+    /// When a file in view was last being worked on, or the view last came to one.
+    last_live: Option<SystemTime>,
+}
 
 impl App {
     /// How long until the view goes to work that is out of it, zero when it goes now; `None` while
     /// there is none, or while only input can let it.
     pub(super) fn next_scroll(&self, now: SystemTime) -> Option<Duration> {
-        let wait = self
+        let until_turn = self
             .agent_turn_in(now)
             .filter(|_| !self.has_users_view() && !self.is_tree_covered())?;
+        let quiet_left = self
+            .agent_scroll
+            .last_live
+            .and_then(|last| (last + QUIET).duration_since(now).ok());
+        let wait = until_turn.max(quiet_left.unwrap_or_default());
 
         // Finding the rows costs too much for every frame of a wait.
         let has_work = if wait.is_zero() {
@@ -30,12 +46,48 @@ impl App {
         has_work.then_some(wait)
     }
 
-    /// Scrolls to the agent's newest work when none of it is in view and the tree is the agent's. The
-    /// cursor stays on its row.
+    /// Scrolls to the agent's newest work when none of it is in view, nothing in view has been
+    /// worked on for `QUIET`, and the tree is the agent's. The cursor stays on its row.
     pub(super) fn scroll_to_work(&mut self, now: SystemTime) {
-        if self.next_scroll(now) == Some(Duration::ZERO) {
-            self.center_on(&self.work_out_of_view(now));
+        if self.has_work_in_view(now) {
+            self.agent_scroll.last_live = Some(now);
         }
+        if self.next_scroll(now) != Some(Duration::ZERO) {
+            return;
+        }
+
+        self.center_on(&self.work_out_of_view(now));
+        self.agent_scroll.last_live = Some(now);
+    }
+
+    /// Whether a row in view is of a file the agent works on at `now`, or whose light has yet to stop
+    /// moving. What git ignores doesn't count, or a long build would keep the view.
+    fn has_work_in_view(&self, now: SystemTime) -> bool {
+        let Some(touches) = self.shown_touches() else {
+            return false;
+        };
+        if late_touches(&touches, self.root(), now).next().is_none() {
+            return false;
+        }
+
+        self.rows_on_screen().any(|row| {
+            let path = self.tree.path(row.id);
+            if touches.leaves_out(&path) {
+                return false;
+            }
+            let width = widest_name(&self.tree.row_name(row));
+            let is_live = |touch: &Touch| {
+                if !self.is_shimmer_on() {
+                    return is_followed(touch, now);
+                }
+                let light = self.cascades.shimmer(touch, &path, now);
+                light.is_none_or(|light| light.is_moving(width))
+            };
+
+            touches
+                .on_row(row, &path)
+                .any(|(_, touch)| is_live(touch) && touches.is_lighting(touch))
+        })
     }
 
     /// The agent's work at `now`, the newest first: what it works on, or what still glows from it.
@@ -299,6 +351,36 @@ mod tests {
     }
 
     #[test]
+    fn files_the_view_has_shown_have_no_part_in_where_it_goes() {
+        let mut app = app();
+        read(&mut app, "f020", 0);
+        draw(&mut app, 0);
+        read(&mut app, "f015", 3_000);
+
+        assert!(comes_into_view(&mut app, "f015", 3_000, 5_000).is_some());
+
+        // The row, 16, has four rows above it and five below. With `f020`, which fits too, the view
+        // would start at 14.
+        assert_eq!(app.offset(), 12);
+    }
+
+    #[test]
+    fn the_view_stays_a_second_on_files_that_only_glow_when_it_comes_to_them() {
+        let mut app = app();
+        press(&mut app, "j");
+        read(&mut app, "f040", 0);
+        draw(&mut app, 0);
+        blur(&mut app);
+        draw(&mut app, 5_000);
+        assert!(is_in_view(&app, "f040"));
+
+        hear(&mut app, "1", &["f010"], Phase::Started, 5_100);
+
+        let moved = comes_into_view(&mut app, "f010", 5_100, 10_000);
+        assert_eq!(moved, Some(6_000));
+    }
+
+    #[test]
     fn a_files_folder_comes_into_view_with_it() {
         let mut app = app();
         press(&mut app, "lG");
@@ -309,6 +391,48 @@ mod tests {
         draw(&mut app, 5_000);
 
         assert!(is_in_view(&app, "docs") && is_in_view(&app, "docs/e.md"));
+    }
+
+    #[test]
+    fn the_view_stays_a_second_past_the_last_light_in_it() {
+        let mut app = app();
+        read(&mut app, "f020", 0);
+        draw(&mut app, 0);
+        read(&mut app, "f050", 100);
+
+        let moved = comes_into_view(&mut app, "f050", 100, 5_000);
+
+        // The light over six cells takes 1 s to cross them and 0.45 s to settle.
+        assert!(
+            moved.is_some_and(|at| (2_400..=2_550).contains(&at)),
+            "{moved:?}"
+        );
+    }
+
+    #[test]
+    fn the_view_stays_while_a_call_runs_on_a_file_in_it() {
+        let mut app = app();
+        hear(&mut app, "1", &["f020"], Phase::Started, 0);
+        draw(&mut app, 0);
+        hear(&mut app, "2", &["f050"], Phase::Started, 100);
+
+        assert_eq!(comes_into_view(&mut app, "f050", 100, 20_000), None);
+
+        hear(&mut app, "1", &["f020"], Phase::Succeeded, 20_000);
+        let moved = comes_into_view(&mut app, "f050", 20_000, 30_000);
+        assert!(moved.is_some_and(|at| at >= 21_000), "{moved:?}");
+    }
+
+    #[test]
+    fn the_view_goes_to_the_newest_work_and_not_to_what_it_missed() {
+        let mut app = app();
+        read(&mut app, "f020", 0);
+        draw(&mut app, 0);
+        read(&mut app, "f059", 300);
+        read(&mut app, "f040", 600);
+
+        assert!(comes_into_view(&mut app, "f040", 600, 5_000).is_some());
+        assert_eq!(comes_into_view(&mut app, "f059", 5_000, 20_000), None);
     }
 
     #[test]
@@ -423,6 +547,50 @@ mod tests {
         press(&mut app, "j");
 
         assert_eq!((app.cursor(), app.offset()), (1, 1));
+    }
+
+    #[test]
+    fn work_on_what_git_ignores_neither_moves_the_view_nor_keeps_it() {
+        let mut ignoring = fs();
+        for (file, holds) in [(".git/HEAD", ""), (".gitignore", "f05*\nf02*\n")] {
+            let file = Path::new("/w").join(file);
+            ignoring.files.insert(file, holds.into());
+        }
+        let draw = |app: &mut App, millis| {
+            app.advance(test_fs::now() + Duration::from_millis(millis), &ignoring);
+        };
+        let mut app = app();
+
+        hear(&mut app, "1", &["f050"], Phase::Started, 0);
+        draw(&mut app, 0);
+        assert!(!is_in_view(&app, "f050"));
+
+        read(&mut app, "f019", 100);
+        draw(&mut app, 100);
+        hear(&mut app, "2", &["f020"], Phase::Started, 200);
+        hear(&mut app, "3", &["f040"], Phase::Started, 300);
+        for millis in (300..5_000).step_by(FRAME_STEP) {
+            draw(&mut app, millis);
+        }
+        assert!(is_in_view(&app, "f040"));
+    }
+
+    #[test]
+    fn the_loop_wakes_when_the_view_is_due_to_go() {
+        // Without the shimmer, no other wake comes sooner.
+        let mut app = app_with("[shimmer]\nenabled = false\n");
+        read(&mut app, "f020", 0);
+        draw(&mut app, 0);
+        read(&mut app, "f050", 1_000);
+        play(&mut app, 0, 3_500);
+
+        let wake = app.next_wake(test_fs::now() + Duration::from_millis(3_500));
+
+        // A file counts as worked on for 3 s after its call, so the last frame that did was at 2.95 s.
+        assert_eq!(wake, Some(Duration::from_millis(450)));
+        assert_eq!(comes_into_view(&mut app, "f050", 3_950, 3_950), Some(3_950));
+        let after = test_fs::now() + Duration::from_millis(3_950);
+        assert_eq!(app.next_scroll(after), None);
     }
 
     #[test]
