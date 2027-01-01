@@ -811,6 +811,7 @@ pub(crate) mod tests {
             kind: LineKind::Added,
             number: NonZeroUsize::new(n),
             text: Line::from(format!("line {n}")),
+            source: None,
         });
         let done = PreviewDone {
             path: job.path,

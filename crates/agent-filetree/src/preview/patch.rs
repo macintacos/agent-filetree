@@ -56,6 +56,8 @@ pub struct PatchLine {
     pub number: Option<NonZeroUsize>,
     /// Without its sign. A hunk's is the function, type or module git says it is in, if any.
     pub text: Line<'static>,
+    /// The line as the file has it, when `text` shows it otherwise, as with a tab.
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +183,7 @@ fn unnumbered(kind: LineKind, text: Line<'static>) -> PatchLine {
         kind,
         number: None,
         text,
+        source: None,
     }
 }
 
@@ -255,6 +258,16 @@ fn said(line: &DiffLine) -> &str {
     }
 }
 
+/// The [`PatchLine::source`] of `line`.
+fn source_of(line: &DiffLine) -> Option<String> {
+    let (DiffLine::Added(text) | DiffLine::Deleted(text) | DiffLine::Context(text)) = line else {
+        return None;
+    };
+    let text = text.strip_suffix('\r').unwrap_or(text);
+
+    text.contains(char::is_control).then(|| text.to_owned())
+}
+
 /// Pushes a hunk, `body` coloured as the file `name`: the lines the file has now as one text, and
 /// those it lost as another, because each side parses on its own.
 fn push_hunk(
@@ -285,6 +298,7 @@ fn push_hunk(
         kind: LineKind::Hunk,
         number: NonZeroUsize::new(number),
         text: Line::from(inert(scope, theme::MUTED)),
+        source: None,
     });
 
     for line in body {
@@ -301,6 +315,7 @@ fn push_hunk(
             kind,
             number: NonZeroUsize::new(number).filter(|_| kind != LineKind::Note),
             text: text.unwrap_or_default(),
+            source: source_of(line),
         });
 
         let is_counted = match kind {
@@ -478,6 +493,22 @@ pub(super) mod tests {
         ]);
 
         assert_eq!(patch.lines[2].text.to_string(), "^[[2Jx");
+    }
+
+    #[test]
+    fn a_line_shown_otherwise_keeps_what_the_file_has() {
+        for (text, source) in [
+            ("    spaces(1)", None),
+            ("    spaces(1)\r", None),
+            ("\tx\ty\r", Some("\tx\ty")),
+            ("a\x1bb", Some("a\x1bb")),
+        ] {
+            let hunk = || DiffLine::Hunk("@@ -1 +1 @@".into());
+            for line in [DiffLine::Added, DiffLine::Context, DiffLine::Deleted] {
+                let patch = modified(vec![hunk(), line(text.into())]);
+                assert_eq!(patch.lines[2].source.as_deref(), source, "{text:?}");
+            }
+        }
     }
 
     #[test]

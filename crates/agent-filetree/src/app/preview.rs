@@ -1321,6 +1321,7 @@ pub(super) mod tests {
                 kind,
                 number: NonZeroUsize::new(number),
                 text: Line::from(text.to_owned()),
+                source: None,
             };
             [line(LineKind::Hunk, ""), line(LineKind::Added, text)]
         });

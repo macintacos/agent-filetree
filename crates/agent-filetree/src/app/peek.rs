@@ -230,6 +230,7 @@ mod tests {
             kind,
             number: NonZeroUsize::new(number),
             text: Line::raw("x"),
+            source: None,
         };
         let mut lines = vec![line(LineKind::File, 0)];
         for &(context, changed) in hunks {

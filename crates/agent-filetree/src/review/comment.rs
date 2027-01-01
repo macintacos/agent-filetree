@@ -44,6 +44,7 @@ pub struct AnchorLine {
     pub side: Side,
     /// The line's number in the file as it was then; for a removed line, that of the line after it.
     pub number: usize,
+    /// As the file has it. Notes from 0.3.0 have it as the diff shows it, until it is found again.
     pub text: String,
 }
 
@@ -156,7 +157,7 @@ impl AnchorLine {
         Some(AnchorLine {
             side: Side::of(line)?,
             number: number_of(line),
-            text: line.text.to_string(),
+            text: line.source.clone().unwrap_or_else(|| line.text.to_string()),
         })
     }
 }
@@ -176,8 +177,11 @@ fn number_of(line: &PatchLine) -> usize {
     line.number.map_or(0, usize::from)
 }
 
-/// Whether the spans of `line` together say `text`.
+/// Whether the file has `text` on `line`, or its spans together say that.
 fn reads(line: &PatchLine, text: &str) -> bool {
+    if line.source.as_deref() == Some(text) {
+        return true;
+    }
     let rest = line
         .text
         .iter()
@@ -201,6 +205,7 @@ mod tests {
             kind,
             number: NonZeroUsize::new(number),
             text: Line::from(text.to_owned()),
+            source: None,
         });
 
         Patch {
@@ -283,6 +288,7 @@ mod tests {
                 kind: LineKind::Added,
                 number: NonZeroUsize::new(5),
                 text: Line::from_iter(spans.iter().copied()),
+                source: None,
             }],
             ..Patch::default()
         };

@@ -197,6 +197,7 @@ pub fn patch_line(kind: LineKind, number: usize, text: &str) -> PatchLine {
         kind,
         number: NonZeroUsize::new(number),
         text: Line::from(text.to_owned()),
+        source: None,
     }
 }
 
