@@ -705,14 +705,15 @@ of 16 rows or fewer shows only the header.
 
 From 100 columns the page sits in a frame beside the tree, or below it when
 [`preview.position`](config.md#config-keys) is `"below"`. The frame's title says what the
-header of a page over the pane does, then `diff` when the page shows one. `<Tab>` hands
-the keys to the tree and leaves the page there, where it shows the file under the cursor.
-`<Tab>` or `<CR>` goes back in, and so does a click on the page. `<Esc>` closes the page,
-from the tree too, and `h` does from the page.
+header of a page over the pane does, then `diff since main` when the page shows one, or
+only `diff` when there is no branch to compare with. `<Tab>` hands the keys to the tree
+and leaves the page there, where it shows the file under the cursor. `<Tab>` or `<CR>`
+goes back in, and so does a click on the page. `<Esc>` closes the page, from the tree too,
+and `h` does from the page.
 
 `<CR>` on a folder opens and closes it; `d` on a folder opens the page of its whole diff.
 A page beside the tree shows that diff too when the cursor is on a folder. A folder
-without changes says `unchanged since the last commit`, and one git ignores says
+without changes says so, as in `unchanged since main`, and one git ignores says
 `ignored by git`.
 
 A PNG or a JPEG shows as a picture in the page, scaled down to fit. One over 50 MiB or 50
@@ -720,14 +721,24 @@ megapixels isn't drawn, and the page says so.
 
 ### The diff and the file
 
-A file git reports changed, or the agent changed since its last commit, opens on its diff,
-and any other file on its own lines. `d` switches the one on screen, and a page stays on
-its line. The next file the cursor lands on picks its own view again.
+A file that the branch changed, or the agent did, opens on its diff, and any other file on
+its own lines. `d` switches the one on screen, and a page stays on its line. The next file
+the cursor lands on picks its own view again.
 
 With neither a peek nor a page open, `d` opens the page of the diff.
 
-The diff is what `git diff HEAD` shows: staged and unstaged changes together, untracked
-files included. On a folder it holds every changed file inside.
+The diff compares the file as it is now with the commit the branch started from, which the
+companion picks as [the review does](#what-the-review-compares). So it holds what the
+agent has committed on the branch, what nobody has committed yet, and files git doesn't
+track. On a folder it holds every changed file inside. When there is no such commit, the
+diff is what changed since the last commit.
+
+A file in another work tree under the root, such as a linked worktree, a submodule or a
+nested repo, is compared with the start of that work tree's own branch. The frame names
+the branch it compares with.
+
+The counts on the tree's rows are of uncommitted lines only, so a file with commits on the
+branch can show fewer there than over its diff.
 
 The companion draws the diff itself, and doesn't use a pager your git config names, such
 as delta:
@@ -741,7 +752,8 @@ as delta:
   one, which has no line in the file now. The grey line then gives only the function or
   type.
 
-A file whose changes the agent has committed opens on its lines, under `committed 2m ago`.
+When nothing in the file is uncommitted, and the last thing the agent did to change it was
+to commit or push it, the page says when above the diff, as in `committed 2m ago`.
 
 A page wraps a long line at a space, or beside its punctuation when no space fits, and
 starts the rest two columns further in. In a peek, and on a page narrower than 60 columns,
@@ -767,17 +779,29 @@ go last are:
 The companion names the most useful keys where they work, each with what it does there:
 
 - **Above the footer**, for whatever has the keys: the row under the cursor, the page or
-  the feed. On a file in Rex, for example, `l peek  ↵ page  space fullscreen`. With a page
-  beside the tree, `fullscreen` is there from both, while the window has the room.
-- **On a peek's last row**, for its file. When the peek is too short for them, the row
-  above the footer names `page` and `fullscreen`.
-- **Under a look**, at the right. With the keys on the file: `next change`, `next file`,
-  `whole file` or `diff`, and `back`. With them in the tree: only `whole file` or `diff`,
-  and `back`. While the agent waits for you, `answer` joins them.
+  the feed. On a file in Rex, for example, `l peek  ↵ page  e edit  space fullscreen`.
+  With a page beside the tree, `fullscreen` is there from both, while the window has the
+  room.
+- **On a peek's last row**, for its file, even while the feed or another row has the keys.
+  A click on one first gives the keys to the peek's file. When the peek is too short for
+  them, the row above the footer names `page`, `edit` and `fullscreen`.
+- **Under a look**, at the right. With the keys on the file: `comment`, `edit`,
+  `next change`, `next file`, `whole file` or `diff`, and `back`. With them in the tree:
+  `edit`, `review`, `whole file` or `diff`, and `back`. While the agent waits for you,
+  `answer` joins them.
 - **In a [review](#the-review)**, under the diff, or above the footer in a narrow pane:
-  `comment`, `submit` once a comment is saved, `next change`, `next file`, `viewed`,
-  `select` and `back`. With the keys on the list, `go in` comes first. While you select
-  lines or stand on a comment, the keys for that.
+  `comment`, `submit` once a comment is saved, `edit`, `back`, `next change`, `next file`,
+  `suggest code`, `viewed` and `select`. With the keys on the list, `go in` comes first,
+  then `edit` and `back`. While you select lines or stand on a comment, the keys for that.
+  With a comment saved, a pane of 34 columns has no room for `back`. The `‹` at its top
+  goes to the list, which names it.
+
+In Rex, `edit` is there wherever the keys are on a file, and
+[opens it in your editor](#opening-a-file-elsewhere). It isn't named for a folder, a file
+that is gone, or a comment in a review, where `edit` means the comment.
+
+`comment` on a page, and `review` in the tree, open the review, and show only for a file
+with changes.
 
 A click on one runs it. They follow your [`[keymap]`](config.md#remapping-keys).
 
@@ -785,7 +809,7 @@ A key that would do nothing isn't named, such as `w` when the agent changed no o
 A page names `]c next change` only while a change starts below its cursor, and a peek only
 while the file has a change after the one it shows. After that, `]c` goes to the next
 file, as `w` does. While a list, a menu or the `/` prompt has the keys, the row above the
-footer is blank.
+footer is blank, but for `edit` on a hit of a [content search](#content-search).
 
 A narrow pane shortens the words, as in `space full`, then leaves out the least useful
 keys. Under a look, the key that goes back always stays. A pane under 16 rows has no row
@@ -839,13 +863,26 @@ the tree.
 
 The review shows everything the branch changed as one diff, beside a list of the files.
 You go through it a line at a time, comment on what you read, and hand all the comments to
-the agent at once. `r` opens it. `r` or `q` goes back to the tree, and the next `r` shows
-the review where you left it.
+the agent at once.
+
+- `r` opens the review on the file under the tree's cursor, or on the line you are on in
+  its page. It opens where you left it instead when that file has no changes, or when you
+  haven't moved since you last opened it from there. When the diff doesn't show that line,
+  the review goes to the nearest one it shows.
+- `c` on a file with changes, in the tree or on its page, opens the review with
+  [a box for a comment](#comments) on the same line. You can start typing at once. When
+  the diff doesn't show that line, the box is for a comment on the whole file, and the
+  footer says `line not in the diff`. On anything without changes, `c` opens nothing, and
+  the footer says `no changed file here`. When the file turns out to have no changes once
+  the review has read them, what you typed is kept in a box on the whole file.
+- `r` or `q` goes back to the tree, or to the file's page.
 
 In Rex, the review takes the whole window wherever [the look](#the-look) can. `<Space>`
 gives the window back and keeps the review in the pane, or takes the window again. In the
 pane, the list and the diff show side by side from 100 columns. A narrower pane shows one
-at a time, the list first: `l` goes to the diff, and `h` goes back.
+at a time: the diff when you open the review on a changed file, the part you left when it
+opens where you left it, and otherwise the list. `l` goes to the diff, and `h` to the
+list.
 
 [Reference](reference.md#review) lists the keys.
 
@@ -921,12 +958,30 @@ The files follow one another, each under its name and drawn like
 on exactly the lines one is about, it opens that comment, and its file if that is closed.
 `C` comments on the file as a whole.
 
+- **Types.** A comment is `Feedback`, an `Issue`, a `Question` or a `Nit`, and the agent
+  reads which. It starts as `Feedback`. `<Tab>` in the box goes to the next type and
+  `<S-Tab>` to the previous one, or click the type. In suggested code `<Tab>` indents, so
+  only `<S-Tab>` and a click change the type there. A box too narrow for all four shows
+  the one the comment has, and a click on that goes to the next.
+- **Suggested code.** `<C-g>` in the box adds the lines the comment is about, for you to
+  change into what they should be. `s` on a line or a selection opens the box with them.
+  - The code stands below your words, under `suggests`. The arrow keys go from one to the
+    other, and so does a click. `<C-g>` also goes to the code when there is some already.
+  - `<Tab>` indents with a tab when a line being replaced starts with one, and otherwise
+    with spaces.
+  - Code you leave empty suggests one blank line. `<BS>` in it suggests deleting the
+    lines, and the row above then says `suggests no lines here`. `<BS>` once more takes
+    the suggestion away.
+  - A suggestion that changes nothing is left out.
+  - Some places have no lines to replace: a file's name, lines the branch removed, and a
+    selection in which the diff leaves out lines. `s` there says `no lines to replace`,
+    and the box doesn't offer `suggest code`.
 - **Saved or a draft.** `<C-s>` saves the comment. `<Esc>` closes the box and keeps the
   comment as a draft, which isn't handed over. A click on another line, leaving the review
   and closing the companion also keep what you typed as a draft.
 - **Changed or empty.** A saved comment that you change and leave with `<Esc>` is a draft
-  again. It stays saved when you change nothing. A comment whose text you delete is
-  deleted.
+  again. It stays saved when you change nothing. A comment left with neither words nor a
+  suggestion is deleted.
 - **Lines that move.** A comment stays on its lines as the file changes. When those lines
   are gone, it stays close to where they were and says `these lines have changed`. In the
   list, a saved one's row says `outdated`.
@@ -945,17 +1000,26 @@ can read. When two companions review one branch, that file keeps what was change
 closes it and goes to the agent's pane. It doesn't press Enter, so you can still add to
 the prompt. Drafts stay in the review, for when you open it again.
 
-The agent gets one block for each comment, by file and line:
+The agent gets one block for each comment, by file and line, with the comment's type:
 
-```text
-`/home/you/project/src/app.rs:L52`
-Feedback: This name says how, not what.
+````text
+`src/app.rs:L52`
+Nit: This name says how, not what.
 
-`/home/you/project/src/session.rs:L17-L19`
-Feedback: Take the lock once, before the loop.
+`src/session.rs:L17-L19`
+Issue: This panics when the load fails.
+```suggestion
+    let session = self.load(id)?;
 ```
+````
 
-- A comment on lines that the file no longer has quotes them.
+- A path is relative to the session's directory, or absolute when it is outside that
+  directory or no session is open.
+- A comment on a whole file has only its path.
+- A comment on lines that the file no longer has quotes them, after
+  `on lines that have changed since:`, or `on lines removed before it:` when the branch
+  removed them.
+- A suggestion to delete lines says `Delete these lines.`
 - [`review.header`](config.md#config-keys) and `review.footer` put your own text above and
   below the comments.
 - `Y` copies the same text to the clipboard, and leaves the comments in the review.
@@ -972,18 +1036,33 @@ When `S` hands nothing over, the comments stay and the footer says why:
 
 ## Opening a file elsewhere
 
-- `e` opens the file in [your editor](config.md#config-keys), in a pane that floats over
-  the Rex window. It opens at the line under the page's cursor, or at the change the peek
-  shows. Outside Rex, or when Rex can't open the pane or takes over 5 seconds, the footer
-  says `Rex couldn't open it`.
+- `e` opens the file the keys are on in [your editor](config.md#config-keys), in a pane
+  that floats over the Rex window:
+  - **In the tree:** the cursor's file, at the change its peek shows.
+  - **On a page:** its file, at the cursor's line.
+  - **In the feed, or on a call's page:** the first file the call names, or the one it
+    moved a file to. On the page, it opens at the cursor's line in the diff.
+  - **On a hit of a [content search](#content-search):** the hit's file, at its line. The
+    hits stay open.
+  - **In a review:** the cursor's file, at its line. On a comment, that is the first line
+    the comment is about, and a comment on the whole file has none.
+
+  On a folder, it opens the folder. On a file that is gone, it opens nothing, and the
+  footer says `this file is gone`. Outside Rex, or when Rex can't open the pane or takes
+  over 5 seconds, the footer says `Rex couldn't open it`.
+
 - `t` opens a shell in a Rex split below the companion, in the folder under the cursor, or
   in the folder that holds the file or link there. Outside Rex it does nothing and logs
   why.
+
 - `gx` opens the file or folder with the system's default app, through `open` on macOS and
   `xdg-open` on Linux.
+
 - `gq` shows it in Quick Look, on macOS only.
+
 - `ga` goes to the pane the companion was opened from. With none, or outside Rex, the
   footer says so.
+
 - `q` leaves the companion and goes to that pane too. On a page, in the feed, during
   [the look](#the-look) and in [a review](#the-review) it only goes back.
 
@@ -1060,6 +1139,7 @@ arrives late takes its place in the order, and the cursor stays on its hit:
   though the folders above the file may open. When the tree
   [hides the file by its name](config.md#config-keys), the footer says
   `hidden by its name`.
+- `e` opens the hit's file in your editor at the line, and keeps the hits.
 - `/` returns to the query line, keeping the query and the hits.
 - `g/` starts over with an empty query.
 - `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
@@ -1196,6 +1276,7 @@ them:
 - The Move keys move its cursor.
 - `<Space>` or `<CR>` opens [the call's page](#a-calls-page). Outside the feed, `<Space>`
   opens [the look](#the-look).
+- `e` opens the call's file [in your editor](#opening-a-file-elsewhere).
 - `O` hides the lines of edits that name only files outside the project, or shows them
   again.
 - `l` reveals the line's first file or folder in the tree. When the tree
@@ -1234,13 +1315,14 @@ what it is doing while it runs, as in `editing session.rs`. The rows below give:
 A value too long for its row goes on in the next one. It breaks at a space, or beside its
 punctuation when no space fits, so a path breaks after a `/`.
 
-Under `changes since the last commit` comes the current git diff of the call's first file
-or folder. It is what `git diff HEAD` shows for that path now, untracked files included,
-not what the call changed, so an edit since committed shows
-`unchanged since the last commit`. A diff that takes over 200 ms says `loading…` until it
-is there. When the call was denied, or named no file, or only the tree's root or a folder
-above it, there is no diff. `outside the tree` means the path isn't under the tree's root,
-or is behind a symlinked folder.
+The current git diff of the call's first file or folder, or of the one it moved a file to,
+comes under `changes since main`. That names
+[the branch yours started from](#what-the-review-compares), or says `the last commit` when
+there is none. The diff holds every change to that path since the branch started, not only
+what the call changed. A path without one says `unchanged since main`. A diff that takes
+over 200 ms says `loading…` until it is there. When the call was denied, or named no file,
+or only the tree's root or a folder above it, there is no diff. `outside the tree` means
+the path isn't under the tree's root, or is behind a symlinked folder.
 
 The cursor shows only on the diff. `j` scrolls the call's rows until the diff is in view,
 then puts the cursor on it, `]c` and `[c` go between the changes, and `42G` goes to line
