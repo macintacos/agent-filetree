@@ -25,6 +25,8 @@ pub(super) struct Glide {
     /// How far from its rest it set out.
     from: Distance,
     clock: FrameClock,
+    /// How long it takes.
+    takes: Duration,
     /// How far from its rest the frame being drawn shows it.
     to_go: Distance,
     /// The wheel's part of that. A page keeps its own `Coast`.
@@ -128,9 +130,9 @@ impl Add for Distance {
 impl Glide {
     fn to_go_at(&self, now: SystemTime) -> Distance {
         self.clock
-            .age(now, GLIDES)
+            .age(now, self.takes)
             .map_or(Distance::default(), |age| {
-                self.from.after(theme::glided(age))
+                self.from.after(theme::glided(age, self.takes))
             })
     }
 }
@@ -143,12 +145,11 @@ impl App {
         let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
-            self.glide.clock = FrameClock::started_at(now - HEAD_START);
-            self.glide.from = Distance {
+            let from = Distance {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
             };
-            self.glide.coast_of_tree = Coast::default();
+            self.start_glide(from, GLIDES, now);
         }
 
         self.coast(now);
@@ -159,6 +160,13 @@ impl App {
         if self.glide.coast_of_tree.rows_to_go() != last_to_go {
             self.rest_pointer();
         }
+    }
+
+    fn start_glide(&mut self, from: Distance, takes: Duration, now: SystemTime) {
+        self.glide.clock = FrameClock::started_at(now - HEAD_START);
+        self.glide.from = from;
+        self.glide.takes = takes;
+        self.glide.coast_of_tree = Coast::default();
     }
 
     /// Works out how far from their rests the wheel has the frame at `now` draw the tree and the

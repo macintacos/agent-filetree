@@ -78,7 +78,7 @@ impl CornerMotion {
 fn slid(from: &CornerIcon, to: &CornerIcon, age: Duration) -> u16 {
     let to = i32::from(to.from_end);
     let distance = (i32::from(from.from_end) - to).clamp(-SLIDE, SLIDE);
-    let to_go = i32::try_from(1000 - theme::glided(age)).unwrap_or(0);
+    let to_go = i32::try_from(1000 - theme::glided(age, GLIDES)).unwrap_or(0);
     let left = (distance * to_go + 500 * distance.signum()) / 1000;
 
     u16::try_from(to + left).unwrap_or(0)
