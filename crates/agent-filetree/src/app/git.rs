@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
-use agent_filetree::git_status::{Branch, GitRead, LineCounts};
+use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Since};
+use agent_filetree::review::Base;
 use agent_filetree::tree::Fs;
 use agent_filetree::watch::{common_dir, git_dir, project_of};
 use serde::Deserialize;
@@ -29,6 +30,8 @@ pub struct RepoView {
     pub branch: Branch,
     /// Root-relative line counts of changed files, and each folder's sum.
     pub line_counts: HashMap<PathBuf, LineCounts>,
+    /// What changed since the branch started, when git can say.
+    since: Option<Since>,
     /// The root git counted the lines for; `None` until its first read of a new root.
     pub(super) counted_root: Option<PathBuf>,
 }
@@ -38,8 +41,20 @@ impl RepoView {
         Self {
             branch,
             line_counts,
+            since: None,
             counted_root: None,
         }
+    }
+
+    /// The lines the root-relative `path` changed since the branch started, or else since the last
+    /// commit; `None` when it did not change.
+    pub fn counts_since(&self, path: &Path) -> Option<LineCounts> {
+        let counts = match &self.since {
+            Some(since) => &since.line_counts,
+            None => &self.line_counts,
+        };
+
+        counts.get(path).copied()
     }
 }
 
@@ -59,6 +74,32 @@ impl App {
     pub fn note_project(&mut self, fs: &impl Fs) {
         self.project = project_of(self.root(), fs).to_path_buf();
         self.main_checkout = main_checkout(&self.project, fs);
+    }
+
+    /// What a diff is compared with, once git has said where the branch started.
+    pub(super) fn base(&self) -> Option<&Base> {
+        let since = self.repo.as_ref()?.since.as_ref()?;
+        Some(&since.base)
+    }
+
+    /// Whether the last read of git saw `branch` checked out, `None` being a detached HEAD.
+    pub(super) fn is_checked_out(&self, branch: Option<&str>) -> bool {
+        self.repo.as_ref().is_some_and(|repo| {
+            let seen = match &repo.branch.head {
+                Head::Branch(name) => Some(name.as_str()),
+                Head::Detached(_) => None,
+            };
+            seen == branch
+        })
+    }
+
+    /// Whether the file or folder at `path` differs from the branch's start.
+    pub(super) fn is_changed_since_start(&self, path: &Path) -> bool {
+        let since = self.repo.as_ref().and_then(|repo| repo.since.as_ref());
+        self.tree
+            .relative(path)
+            .zip(since)
+            .is_some_and(|(path, since)| since.line_counts.contains_key(&*path))
     }
 
     /// The upstream's name for the header's hint to show; `None` without one, or while
@@ -85,6 +126,7 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
             repo.statuses,
             repo.tracked_ignored,
             Some(RepoView {
+                since: repo.since,
                 counted_root: Some(read.root),
                 ..RepoView::new(repo.branch, repo.line_counts)
             }),
@@ -131,7 +173,7 @@ fn main_checkout(project: &Path, fs: &impl Fs) -> Option<String> {
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
-    use agent_filetree::git_status::{Branch, Head, LineCounts, Repo};
+    use agent_filetree::git_status::Repo;
     use agent_filetree::tree::GitStatus;
 
     use super::*;
@@ -155,6 +197,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|&(path, counts)| (PathBuf::from(path), counts))
                 .collect(),
+            since: None,
             tracked_ignored: [].into(),
         }
     }
@@ -175,6 +218,28 @@ pub(crate) mod tests {
         let read = GitRead {
             root: app.root().to_path_buf(),
             repo: Some(repo_of(statuses, counts)),
+        };
+        flow_for_event(app, AppEvent::GitRead(read), &test_fs::fixture_fs());
+    }
+
+    /// Hears a git read of the shown root on `topic`, a branch off `main` whose commits changed
+    /// `counts`, with nothing changed since the last.
+    pub(crate) fn hear_branch(app: &mut App, counts: &[(&str, LineCounts)]) {
+        let since = Since {
+            base: Base {
+                commit: "start".into(),
+                name: Some("main".into()),
+            },
+            line_counts: repo_of(&[], counts).line_counts,
+        };
+        let mut repo = Repo {
+            since: Some(since),
+            ..repo_of(&[], &[])
+        };
+        repo.branch.head = Head::Branch("topic".into());
+        let read = GitRead {
+            root: app.root().to_path_buf(),
+            repo: Some(repo),
         };
         flow_for_event(app, AppEvent::GitRead(read), &test_fs::fixture_fs());
     }

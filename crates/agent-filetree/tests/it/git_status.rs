@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::commits::run_git;
 use agent_filetree::git_status::{
-    Attention, GitRead, GitReader, Head, LineCounts, MAX_COUNTED_FILES, Repo, read,
+    Attention, BranchStart, GitRead, GitReader, Head, LineCounts, MAX_COUNTED_FILES, Repo, read,
 };
 use agent_filetree::tree::GitStatus;
 
@@ -19,7 +19,7 @@ fn ok(dir: &Path, args: &[&str]) {
 }
 
 fn read_repo(root: &Path) -> Repo {
-    read(root, run_git)
+    read(root, run_git, &mut BranchStart::default())
         .unwrap()
         .expect("root is in a work tree")
 }
@@ -120,10 +120,10 @@ thread_local! {
 
 /// Runs git, noting each command and the paths it is asked about, or `everything`.
 fn noting_git(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
-    let command = ["rev-parse", "status", "diff-index", "ls-files"]
-        .into_iter()
-        .find(|command| args.contains(command))
-        .expect("a read runs only these");
+    let command = args
+        .iter()
+        .find(|arg| !arg.starts_with('-') && !arg.contains('='))
+        .expect("git should be given a command");
     let paths: Vec<&str> = args
         .iter()
         .skip_while(|&&arg| arg != "--")
@@ -154,14 +154,18 @@ fn committed(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
-/// What reading `root` asks of git once it has found the repo and its status.
+/// What reading `root` again asks of git once it has found the repo and its status, and that no ref
+/// moved since.
 fn asked_after_status(root: &Path) -> Vec<String> {
+    let mut start = BranchStart::default();
+    read(root, run_git, &mut start).unwrap();
     CALLS.take();
-    read(root, noting_git).unwrap();
+    read(root, noting_git, &mut start).unwrap();
 
     let calls = CALLS.take();
     assert_eq!(calls[..2], ["rev-parse everything", "status everything"]);
-    calls[2..].to_vec()
+    assert_eq!(calls.last().unwrap(), "for-each-ref everything");
+    calls[2..calls.len() - 1].to_vec()
 }
 
 #[test]
@@ -188,6 +192,92 @@ fn a_read_asks_git_for_the_lines_of_the_changed_files_alone() {
             ]
         );
     }
+}
+
+/// A branch off `main` that committed changes to some of its files, and changed some since.
+fn branched() -> tempfile::TempDir {
+    let long = "line\n".repeat(40);
+    let dir = committed(&[
+        ("same.rs", "a\n"),
+        ("src/done.rs", "a\n"),
+        ("src/going.rs", "a\n"),
+        ("moved.rs", &long),
+        ("undone.rs", "a\n"),
+    ]);
+    let root = dir.path();
+    ok(root, &["switch", "-q", "-c", "feature"]);
+    fs::write(root.join("src/done.rs"), "a\nb\n").unwrap();
+    fs::write(root.join("src/going.rs"), "a\nb\n").unwrap();
+    fs::write(root.join("undone.rs"), "b\n").unwrap();
+    fs::write(root.join("data.bin"), b"\0a").unwrap();
+    ok(root, &["mv", "moved.rs", "src/moved.rs"]);
+    ok(root, &["add", "."]);
+    ok(root, &["commit", "-q", "-m", "second"]);
+    fs::write(root.join("src/going.rs"), "a\nb\nc\n").unwrap();
+    fs::write(root.join("src/moved.rs"), format!("{long}more\n")).unwrap();
+    fs::write(root.join("undone.rs"), "a\n").unwrap();
+    fs::write(root.join("new.rs"), "a\n").unwrap();
+
+    dir
+}
+
+/// The lines each file or folder below `root` changed since the branch started, by path.
+fn since(root: &Path) -> Vec<(String, u64, u64)> {
+    let since = read_repo(root).since.expect("the branch has a start");
+    let mut counts: Vec<_> = since
+        .line_counts
+        .iter()
+        .map(|(path, counts)| (path.display().to_string(), counts.added, counts.deleted))
+        .collect();
+    counts.sort();
+
+    counts
+}
+
+#[test]
+fn counts_what_a_branch_changed_since_it_started_committed_or_not() {
+    let dir = branched();
+
+    let counts = since(dir.path());
+
+    let expected = [
+        ("data.bin", 0, 0),
+        ("new.rs", 1, 0),
+        ("src", 4, 0),
+        ("src/done.rs", 1, 0),
+        ("src/going.rs", 2, 0),
+        ("src/moved.rs", 1, 0),
+    ];
+    assert_eq!(
+        counts,
+        expected.map(|(path, added, deleted)| (path.to_owned(), added, deleted))
+    );
+}
+
+#[test]
+fn a_folder_counts_what_the_branch_changed_below_it() {
+    let dir = branched();
+
+    let paths = since(&dir.path().join("src"));
+
+    let paths: Vec<_> = paths.iter().map(|(path, ..)| path.as_str()).collect();
+    assert_eq!(paths, ["done.rs", "going.rs", "moved.rs"]);
+}
+
+#[test]
+fn a_commit_is_counted_by_the_next_read() {
+    let dir = branched();
+    let root = dir.path();
+    let mut start = BranchStart::default();
+    read(root, run_git, &mut start).unwrap();
+    fs::write(root.join("same.rs"), "a\nb\n").unwrap();
+    ok(root, &["commit", "-q", "-m", "third", "same.rs"]);
+
+    let repo = read(root, run_git, &mut start).unwrap().unwrap();
+
+    let since = repo.since.unwrap();
+    assert_eq!(since.base.name.as_deref(), Some("main"));
+    assert!(since.line_counts.contains_key(Path::new("same.rs")));
 }
 
 #[test]
@@ -287,7 +377,10 @@ fn reports_ahead_behind_and_a_detached_head() {
 fn a_folder_outside_any_repo_reads_as_none() {
     let dir = tempfile::tempdir().unwrap();
 
-    assert_eq!(read(dir.path(), run_git).unwrap(), None);
+    assert_eq!(
+        read(dir.path(), run_git, &mut BranchStart::default()).unwrap(),
+        None
+    );
 }
 
 #[test]

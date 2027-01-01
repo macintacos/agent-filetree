@@ -694,6 +694,7 @@ mod tests {
                     (PathBuf::from("docs/config.md"), counts(0, 9)),
                 ]
                 .into(),
+                since: None,
                 tracked_ignored: [].into(),
             }),
         });
