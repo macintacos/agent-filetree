@@ -173,6 +173,15 @@ impl Anchor {
         })
     }
 
+    /// `line` alone; `None` when it is not one of code.
+    #[must_use]
+    pub fn of_line(line: &PatchLine) -> Option<Anchor> {
+        Some(Anchor {
+            lines: vec![AnchorLine::new(line)?],
+            is_outdated: false,
+        })
+    }
+
     /// The lines its numbers count: those the file still had, or those it removed when there are no
     /// others.
     fn numbered(&self) -> impl DoubleEndedIterator<Item = &AnchorLine> {

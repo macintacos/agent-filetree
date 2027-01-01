@@ -298,6 +298,8 @@ fn say(notice: Notice) -> Said {
         Notice::NothingToSubmit { has_drafts: true } => news("only drafts, none saved"),
         Notice::AgentIsAsking => trouble("answer the agent first"),
         Notice::NothingToReplace => news("no lines to replace"),
+        Notice::NothingToCommentOn => news("no changed file here"),
+        Notice::LineNotInDiff => news("line not in the diff"),
         Notice::Restored(1) => news("1 comment is back"),
         Notice::Restored(n) => Said::News(format!("{n} comments are back")),
         Notice::NothingToRestore => news("nothing to bring back"),
@@ -609,6 +611,8 @@ mod tests {
             ),
             (Notice::AgentIsAsking, trouble("answer the agent first")),
             (Notice::NothingToReplace, news("no lines to replace")),
+            (Notice::NothingToCommentOn, news("no changed file here")),
+            (Notice::LineNotInDiff, news("line not in the diff")),
             (
                 Notice::NotSubmitted(PasteError::NotInRex),
                 trouble("submitting needs Rex"),

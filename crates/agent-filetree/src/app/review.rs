@@ -2,6 +2,7 @@
 //! its lines that go to the agent together. This is its state and what its keys do.
 
 mod actions;
+mod arrival;
 mod comments;
 mod document;
 mod files;
@@ -32,6 +33,7 @@ pub(super) use self::pointer::{Clicked, Reach};
 pub use self::pointer::{EditorKey, ReviewTarget};
 pub use self::sidebar::{Group, SideRow};
 
+use self::arrival::{Arrival, AtHand};
 use self::document::{Document, FileRows, PlacedCard, Spot, drawn_row, text_rows};
 use self::files::Files;
 use self::pointer::LastClick;
@@ -155,8 +157,12 @@ pub struct Review {
     sidebar: Sidebar,
     /// The part the user chose; until then the diff has the keys where both show.
     chosen: Option<ReviewPart>,
-    /// The file to open at, until a key, a click or the wheel says otherwise.
-    landing: Option<usize>,
+    /// What to open at, until a key, a click or the wheel says otherwise.
+    landing: Option<Spot>,
+    /// What the user last opened it on.
+    opened_on: Option<AtHand>,
+    /// What it is on its way to, until git's answer has that file.
+    arrival: Option<Arrival>,
     editor: Option<Editor>,
     search: Search,
     last_click: Option<LastClick>,
@@ -196,6 +202,8 @@ impl Default for Review {
             },
             chosen: None,
             landing: None,
+            opened_on: None,
+            arrival: None,
             editor: None,
             search: Search::default(),
             last_click: None,
@@ -413,8 +421,8 @@ impl Review {
             .set_height(room.sidebar_height, self.sidebar.rows.len());
         if self.editor.is_some() {
             self.show_editor();
-        } else if is_new && let Some(file) = self.landing {
-            self.go_to_file(file);
+        } else if is_new && let Some(spot) = self.landing {
+            self.land_on(spot);
         }
     }
 
@@ -816,7 +824,7 @@ impl Review {
 
     /// Scrolls either part, leaving its cursor where it is.
     pub(super) fn wheel(&mut self, part: ReviewPart, direction: view::Direction, rows: usize) {
-        self.landing = None;
+        self.stay();
         match part {
             ReviewPart::Sidebar => {
                 let len = self.sidebar.rows.len();
@@ -850,7 +858,9 @@ pub(super) fn heard(app: &mut App, news: ReviewNews) -> Flow {
     let review = &mut app.review;
     let is_shown = match news {
         ReviewNews::Read(snapshot) => {
-            review.land(snapshot);
+            if let Some(notice) = review.land(snapshot) {
+                app.notice = Some(notice);
+            }
             true
         }
         ReviewNews::Coloured {
@@ -860,6 +870,7 @@ pub(super) fn heard(app: &mut App, news: ReviewNews) -> Flow {
         } => review.colour(&path, digest, patch),
         ReviewNews::Failed(error) => {
             review.standing = Standing::Failed(error);
+            review.call_off_untyped();
             // With no files, the screen itself says why.
             if review.is_open && review.current_file().is_some() {
                 app.notice = Some(Notice::ReviewNotRead);
@@ -938,6 +949,7 @@ impl App {
     pub(super) fn close_review(&mut self) {
         self.keep_review();
         self.review.is_open = false;
+        self.review.arrival = None;
         self.review.selected_from = None;
         if std::mem::take(&mut self.review.has_look) {
             self.close_look();
@@ -1038,7 +1050,7 @@ pub(crate) mod tests {
         ..SPLIT
     };
 
-    fn snapshot(files: Vec<ReviewFile>, notes: Option<Notes>) -> AppEvent {
+    pub(super) fn snapshot(files: Vec<ReviewFile>, notes: Option<Notes>) -> AppEvent {
         snapshot_of("topic", files, notes)
     }
 
@@ -1077,7 +1089,7 @@ pub(crate) mod tests {
         app
     }
 
-    fn type_in(app: &mut App, keys: &str) -> Flow {
+    pub(super) fn type_in(app: &mut App, keys: &str) -> Flow {
         let flow = feed(app, keys, &test_fs::fixture_fs());
         if app.is_reviewing() {
             app.lay_out_review(app.review.room);
@@ -1087,7 +1099,7 @@ pub(crate) mod tests {
     }
 
     /// What the diff's cursor is on: a file's path, a line with its sign, or a comment's words.
-    fn on(app: &App) -> String {
+    pub(super) fn on(app: &App) -> String {
         let review = app.review();
         match review.at {
             Spot::Name(file) => review.file(file).path.clone(),
@@ -1106,7 +1118,7 @@ pub(crate) mod tests {
 
     /// Each comment: its file, the numbers of its lines, its words, and whether it is a draft or
     /// outdated.
-    fn comments(app: &App) -> Vec<String> {
+    pub(super) fn comments(app: &App) -> Vec<String> {
         let comments = app.review().comments().iter();
         comments
             .map(|comment| {

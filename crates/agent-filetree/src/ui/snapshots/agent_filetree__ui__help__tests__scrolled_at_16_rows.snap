@@ -3,7 +3,10 @@ source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
 "agent-filetree                    "
-"/ find a key             31 more v"
+"/ find a key             32 more v"
+"r       review the branch         "
+"c       comment on it             "
+"gq      Quick Look                "
 "                                  "
 "Find                              "
 "/       a name                    "
@@ -13,8 +16,5 @@ expression: terminal.backend()
 "go      edits outside             "
 "zi      recent folders            "
 "^r ^f   regex, one folder         "
-"                                  "
-"Agent                             "
-"ga      go to its pane            "
 "                                  "
 "?           press one to run it  ^"

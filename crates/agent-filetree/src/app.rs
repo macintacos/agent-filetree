@@ -1166,6 +1166,10 @@ pub enum Notice {
     AgentIsAsking,
     /// A suggestion was asked for where there are no lines to replace, or not all of them show.
     NothingToReplace,
+    /// A comment was asked for on a file the branch did not change, or on none.
+    NothingToCommentOn,
+    /// A comment was asked for on a line that no change is near.
+    LineNotInDiff,
     /// The comments did not reach the agent's prompt.
     NotSubmitted(PasteError),
     /// This many comments came back.
@@ -2102,6 +2106,12 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 review rex=Locate",
         ),
         (
+            "comment",
+            "",
+            "c",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NothingToCommentOn",
+        ),
+        (
             "look",
             "5j",
             "<Space>",
@@ -2507,7 +2517,7 @@ mod tests {
         assert_eq!(
             flow_for_input(
                 &mut app,
-                &press(KeyCode::Char('c'), KeyModifiers::NONE),
+                &press(KeyCode::Char('x'), KeyModifiers::NONE),
                 &MemFs::default()
             ),
             Flow::Continue

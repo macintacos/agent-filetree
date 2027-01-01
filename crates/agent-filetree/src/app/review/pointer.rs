@@ -70,6 +70,7 @@ impl Review {
             reach,
             now,
         } = clicked;
+        self.stay();
         match target {
             ReviewTarget::Editor(key) => self.press_editor(key),
             ReviewTarget::Part(_) if self.editor.is_some() => {}
@@ -124,6 +125,8 @@ impl Review {
         }
         match spot {
             Spot::Name(file) => self.fold(file, self.file_fold(file).flipped()),
+            // The box on its way has the keys, so this one would get none.
+            Spot::Line { .. } | Spot::Comment(_) if self.is_box_coming() => {}
             Spot::Line { .. } | Spot::Comment(_) => self.comment_on(spot),
         }
     }
@@ -159,7 +162,7 @@ impl Review {
             return false;
         }
 
-        self.landing = None;
+        self.stay();
         self.chosen = Some(ReviewPart::Diff);
         self.selected_from = Some(from);
         self.point_diff_at(to);

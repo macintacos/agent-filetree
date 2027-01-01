@@ -27,12 +27,12 @@ use crate::app::{App, Flow, HELP, Help, Notice, QUIT, dispatch};
 pub const REVIEW: Action = Action {
     name: "review",
     default_keys: &["r"],
-    description: "review the branch's changes, or go back",
+    description: "review the branch's changes, starting at the file or line you are on, or go back",
 };
 pub const COMMENT: Action = Action {
     name: "comment",
     default_keys: &["c"],
-    description: "in a review: comment on the line or the selection",
+    description: "comment on the line, the selection or the file, opening the review if it is closed",
 };
 /// Comments with the code under the cursor, for the user to change into what it should be.
 pub const SUGGEST: Action = Action {
@@ -81,11 +81,10 @@ const COPY_COMMENTS: Action = Action {
     description: "in a review: copy the saved comments",
 };
 
-/// The key action this module performs outside a review.
-pub(in crate::app) const ACTIONS: &[&Action] = &[&REVIEW];
+/// The key actions this module performs outside a review.
+pub(in crate::app) const ACTIONS: &[&Action] = &[&REVIEW, &COMMENT];
 /// The actions of this module that only a review has keys for.
 pub const REVIEW_ONLY: &[&Action] = &[
-    &COMMENT,
     &SUGGEST,
     &COMMENT_ON_FILE,
     &DELETE_COMMENT,
@@ -97,23 +96,29 @@ pub const REVIEW_ONLY: &[&Action] = &[
     &COPY_COMMENTS,
 ];
 
-/// Opens the review when `action` asks for that. An open review takes every action through
-/// [`perform_open`], so its own do nothing here.
+/// Opens the review when `action` asks for that or for a comment. An open review takes every action
+/// through [`perform_open`], so its own do nothing here.
 pub(in crate::app) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action == &REVIEW {
-        app.open_review();
-        return Some(Flow::Redraw);
+        app.review_at_hand();
+    } else if action == &COMMENT {
+        app.comment_at_hand();
+    } else {
+        return REVIEW_ONLY.contains(&action).then_some(Flow::Continue);
     }
 
-    REVIEW_ONLY.contains(&action).then_some(Flow::Continue)
+    Some(Flow::Redraw)
 }
 
-/// Takes `key` during a review: the box a comment is typed in has it first, then the search's prompt,
-/// then the keymap.
+/// Takes `key` during a review: the box a comment is typed in, or one on its way, has it first, then
+/// the search's prompt, then the keymap.
 pub(in crate::app) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let keymap = &app.sections.keymap;
     let review = &mut app.review;
 
+    if review.type_ahead(key) {
+        return Flow::Redraw;
+    }
     if review.editor.is_some() {
         review.type_in_editor(key);
         review.settle();
@@ -132,7 +137,7 @@ pub(in crate::app) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> F
 /// Performs `fired` during a review; an action that means nothing there does nothing.
 pub(in crate::app) fn perform_open(app: &mut App, fired: &Fired) -> Flow {
     let (action, count) = (fired.action, fired.count);
-    app.review.landing = None;
+    app.review.stay();
 
     if [&QUIT, &REVIEW].contains(&action) {
         app.close_review();

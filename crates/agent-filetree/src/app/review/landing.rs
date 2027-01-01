@@ -9,18 +9,29 @@ use agent_filetree::review::{Anchor, Place, ReviewFile, Snapshot};
 use super::document::Spot;
 use super::files::Files;
 use super::{Review, Stale, Standing};
+use crate::app::Notice;
 
 impl Review {
+    /// Takes in what the branch changed, then goes to what the review was opened on; says so when it
+    /// is not there.
+    pub(super) fn land(&mut self, snapshot: Snapshot) -> Option<Notice> {
+        if !self.take_in(snapshot) {
+            return None;
+        }
+
+        self.arrive()
+    }
+
     /// Takes in what the branch changed, and keeps the cursor, the selection and every comment on
-    /// their lines.
-    pub(super) fn land(&mut self, snapshot: Snapshot) {
+    /// their lines. Says whether it could, which takes the branch's notes.
+    fn take_in(&mut self, snapshot: Snapshot) -> bool {
         // Notes of the review held here already may be older than what the user wrote since.
         let is_other_review = self.held.as_ref() != Some(&snapshot.of);
         if is_other_review {
             let Some(notes) = snapshot.notes else {
                 // Asked for while its notes were here, and another branch's took their place since.
                 self.wants_read = true;
-                return;
+                return false;
             };
             // A comment being typed is one of the branch's that was checked out until now.
             self.leave_editor();
@@ -43,7 +54,7 @@ impl Review {
             for (index, file) in snapshot.files.into_iter().enumerate() {
                 self.files.recolour(index, file.patch);
             }
-            return;
+            return true;
         }
 
         let old = std::mem::replace(&mut self.files, Files::new(snapshot.files));
@@ -58,10 +69,10 @@ impl Review {
 
         if is_other_review {
             let first = (0..self.files().len()).find(|&file| !self.is_viewed(file));
-            let first = first.unwrap_or_default();
-            self.landing = Some(first);
-            self.go_to_file(first);
+            self.land_on(Spot::Name(first.unwrap_or_default()));
         }
+
+        true
     }
 
     /// Finds the lines of every comment, and of the one being typed, in the files as they are now, and

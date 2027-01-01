@@ -11,7 +11,7 @@ use super::look::{GO_TO_AGENT, LOOK};
 use super::marks::{CLEAR_MARKS, MARK};
 use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{Region, SWITCH_REGION, TOGGLE_DIFF};
-use super::review::{COMMENT, DELETE_COMMENT, ReviewPart, SUBMIT, SUGGEST, VIEWED};
+use super::review::{COMMENT, DELETE_COMMENT, REVIEW, ReviewPart, SUBMIT, SUGGEST, VIEWED};
 use super::search::SEARCH;
 use super::{App, QUIT, TOGGLE_FEED};
 
@@ -104,6 +104,7 @@ impl App {
         [
             back,
             answer,
+            self.comment_hint(),
             self.next_change_hint(),
             self.next_file_hint(),
             self.diff_hint(),
@@ -117,7 +118,8 @@ impl App {
     /// while something is typed, which names its own.
     pub fn review_hints(&self) -> Vec<Hint> {
         let review = &self.review;
-        let is_typing = review.editor().is_some() || review.search_prompt().is_open();
+        let is_typing =
+            review.editor().is_some() || review.is_box_coming() || review.search_prompt().is_open();
         if is_typing || self.is_palette_shown() {
             return Vec::new();
         }
@@ -189,6 +191,7 @@ impl App {
             Some(hint(&CLOSE_NODE, "back", "back")),
             self.has_room_for_look().then_some(FULLSCREEN),
             self.next_change_hint(),
+            self.comment_hint(),
             self.next_file_hint(),
             self.diff_hint(),
             Some(hint(&EDIT, "edit", "edit")),
@@ -205,6 +208,7 @@ impl App {
             self.is_look_open().then_some(hint(&LOOK, "back", "back")),
             self.fullscreen_beside_hint(),
             self.next_change_hint(),
+            self.comment_hint(),
             self.next_file_hint(),
             self.diff_hint(),
         ]
@@ -237,6 +241,7 @@ impl App {
                 Some(hint(&OPEN_PAGE, "go in", "go in")),
                 self.fullscreen_beside_hint(),
                 next_file,
+                self.review_hint(),
                 Some(FIND),
             ],
             _ if self.is_peek_on_cursor() => {
@@ -245,7 +250,7 @@ impl App {
                 if self.peek().is_some_and(|peek| !peek.has_keys) {
                     vec![page, fullscreen, next_change, next_file]
                 } else {
-                    vec![next_change, next_file, Some(FIND)]
+                    vec![next_change, next_file, self.review_hint(), Some(FIND)]
                 }
             }
             _ => vec![
@@ -253,6 +258,7 @@ impl App {
                 page,
                 fullscreen,
                 next_file,
+                self.review_hint(),
             ],
         };
 
@@ -276,6 +282,19 @@ impl App {
     /// It goes before the next file, which the page's last row names too.
     fn next_change_hint(&self) -> Option<Hint> {
         self.has_change_below().then_some(TO_NEXT_CHANGE)
+    }
+
+    /// `c`, while the page is of a file with changes.
+    fn comment_hint(&self) -> Option<Hint> {
+        self.shown_path()
+            .is_some_and(|path| self.is_changed_file(path))
+            .then_some(hint(&COMMENT, "comment", "comment"))
+    }
+
+    /// `r`, while the cursor is on a file with changes.
+    fn review_hint(&self) -> Option<Hint> {
+        self.is_cursor_changed()
+            .then_some(hint(&REVIEW, "review", "review"))
     }
 
     /// `d`, naming the view it goes to, for a file with changes; `None` until one is on screen.
@@ -434,6 +453,17 @@ mod tests {
             words(&app.key_hints()),
             ["back", "next change", "next file", "whole file", "edit"]
         );
+    }
+
+    #[test]
+    fn a_review_names_no_keys_while_they_go_to_a_comment_on_its_way() {
+        let mut app = after("ggwc");
+        assert!(app.is_reviewing());
+
+        assert_eq!(words(&app.key_hints()), Vec::<&str>::new());
+
+        feed(&mut app, "<Esc>", &test_fs::fixture_fs());
+        assert_eq!(words(&app.key_hints()), ["back"]);
     }
 
     #[test]

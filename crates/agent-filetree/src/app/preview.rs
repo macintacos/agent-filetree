@@ -12,7 +12,8 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::git_diff::TreeBase;
 use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
-    Content, DiffGroups, Patch, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
+    Content, DiffGroups, LineKind, Patch, PatchLine, PreviewDone, PreviewJob, PreviewKind,
+    PreviewPosition,
 };
 use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId};
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Outcome};
@@ -320,6 +321,40 @@ impl App {
                     && self.opening_kind(id) == PreviewKind::Diff
             }
             None => self.is_changed_since_start(path),
+        }
+    }
+
+    /// The line of `path` under the page's cursor, or the first that the peek's change changed; `None`
+    /// while neither shows one.
+    pub(super) fn previewed_line(&self, path: &Path) -> Option<PatchLine> {
+        let preview = &self.preview;
+        let is_on_call = self.inspected().is_some();
+        let loader = if is_on_call {
+            &self.inspect.diff
+        } else {
+            &preview.loader
+        };
+        if loader.path() != Some(path) {
+            return None;
+        }
+
+        let at = match preview.mode {
+            _ if is_on_call => self.inspect.page.line_at_cursor()?,
+            Mode::Hidden | Mode::Beside { .. } => return None,
+            Mode::Peek => preview
+                .patch()?
+                .first_change(preview.hunks.get(preview.change)?),
+            Mode::Page { .. } => preview.page.line_at_cursor()?,
+        };
+        match loader.content()? {
+            Content::Diff { patch, .. } => patch.lines.get(at).cloned(),
+            Content::Text { lines, .. } => Some(PatchLine {
+                kind: LineKind::Context,
+                number: NonZeroUsize::new(at + 1),
+                text: lines.get(at)?.clone(),
+                source: None,
+            }),
+            _ => None,
         }
     }
 

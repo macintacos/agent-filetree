@@ -104,6 +104,7 @@ const SHEET: &[Group] = &[
             One("toggle_preview", "keep a peek open"),
             One("look", "fullscreen"),
             One("review", "review the branch"),
+            One("comment", "comment on it"),
             One("quick_look", "Quick Look"),
         ],
     },

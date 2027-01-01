@@ -610,6 +610,17 @@ impl Page {
         self.rows.number_at(self.view.cursor())
     }
 
+    /// The index, in what the page is of, of the line under the cursor or the nearest above it.
+    pub(super) fn line_at_cursor(&self) -> Option<usize> {
+        let above = self.rows.rows.iter().take(self.view.cursor() + 1).rev();
+        let mut lines = above.filter_map(|row| match row {
+            PageRow::Line(part) => Some(part.line),
+            _ => None,
+        });
+
+        lines.next()
+    }
+
     /// The rows of the line under the cursor.
     pub(super) fn cursor_rows(&self) -> Range<usize> {
         self.rows.line_around(self.view.cursor())
