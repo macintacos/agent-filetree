@@ -284,6 +284,13 @@ impl App {
             .saturating_sub(self.lines_to_unfold_above())
     }
 
+    /// [`App::drawn_offset`] as it will be once a glide under way has ended.
+    pub(super) fn offset_after_glide(&self) -> usize {
+        let to_glide = self.glide.to_go.scroll - self.glide.coast_of_tree.rows_to_go();
+
+        self.drawn_offset().saturating_add_signed(-to_glide)
+    }
+
     /// The row the frame being drawn has the cursor on.
     pub fn drawn_cursor(&self) -> usize {
         let cursor = self.shown_cursor();

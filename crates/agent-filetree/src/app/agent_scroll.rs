@@ -208,7 +208,7 @@ mod tests {
 
     use agent_filetree::follow::Followed;
     use agent_filetree::theme::{AGENT_SCROLLS, GLIDES, GlyphSet};
-    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::tree::{DirEntry, SortOrder, Tree};
     use agent_filetree_core::{Activity, Kind, Phase};
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
@@ -293,6 +293,13 @@ mod tests {
     fn line(app: &App, file: &str) -> Option<usize> {
         let row = app.row_of(&Path::new("/w").join(file)).unwrap();
         app.tree_lines().line_of(row).checked_sub(app.offset())
+    }
+
+    /// The listings of `/w` once `added` is in it too.
+    fn fs_with(added: DirEntry) -> MemFs {
+        let mut fs = fs();
+        fs.dirs.get_mut(Path::new("/w")).unwrap().push(added);
+        fs
     }
 
     /// Draws every frame from `from` until `file` is in view, and returns when that is, in
@@ -743,6 +750,58 @@ mod tests {
             assert_eq!(app.drawn_cursor(), 0, "{millis}");
         }
         assert!(is_in_view(&app, "f000"));
+    }
+
+    #[test]
+    fn a_folder_that_opens_above_the_view_leaves_the_rows_in_it_where_they_are() {
+        let mut app = app();
+        hear(&mut app, "1", &["f040"], Phase::Started, 0);
+        for millis in (0..2_000).step_by(FRAME_STEP) {
+            draw(&mut app, millis);
+        }
+        let line = |app: &App| app.row_of(Path::new("/w/f040")).unwrap() - app.drawn_offset();
+        let before = line(&app);
+
+        hear(&mut app, "2", &["docs/b.md"], Phase::Started, 2_000);
+
+        for millis in (2_000..3_000).step_by(16) {
+            draw(&mut app, millis);
+            assert_eq!(line(&app), before, "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_new_first_row_shows_in_a_view_at_the_top() {
+        let mut app = app();
+        press(&mut app, "G");
+        for _ in 0..80 {
+            mouse(&mut app, MouseEventKind::ScrollUp, (20, 5), 0);
+        }
+        play(&mut app, 0, 3_000);
+        mouse(&mut app, MouseEventKind::Moved, (20, 30), 0);
+        assert_eq!(app.offset(), 0);
+
+        rescan(&mut app, &fs_with(test_fs::dir("aaa", 0)), 3_000);
+
+        assert_eq!(line(&app, "aaa"), Some(0));
+    }
+
+    #[test]
+    fn a_folder_that_opens_above_a_glide_leaves_it_to_finish() {
+        let mut app = app();
+        hear(&mut app, "1", &["f040"], Phase::Started, 0);
+        draw(&mut app, 0);
+        let line = |app: &App| app.row_of(Path::new("/w/f040")).unwrap() - app.offset();
+        let (rest, drawn) = (line(&app), app.drawn_offset());
+
+        hear(&mut app, "2", &["docs/b.md"], Phase::Started, 16);
+        let offsets = drawn_offsets(&mut app, 16);
+
+        assert_eq!(line(&app), rest);
+        // Two rows came above the view: the file's, and the one that counts the rest.
+        assert!(offsets[0] >= drawn + 2, "{drawn}, {offsets:?}");
+        assert!(offsets.is_sorted(), "{offsets:?}");
+        assert_eq!(offsets[29], app.offset(), "{offsets:?}");
     }
 
     #[test]
