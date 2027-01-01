@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::git_diff::TreeBase;
 use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
     Content, DiffGroups, Patch, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
@@ -91,7 +92,7 @@ pub(super) enum Back {
 enum PickedBy {
     /// A key, or a caller that shows a line of the file.
     Key,
-    /// The file's git status, this one.
+    /// The file's git status since the branch started, this one.
     Status(Option<GitStatus>),
 }
 
@@ -305,13 +306,21 @@ impl App {
         self.preview.loader.is_loading()
     }
 
-    /// Whether git or the agent has changed the cursor's file.
+    /// Whether the cursor's file changed since the branch started, or the agent changed it.
     pub(super) fn is_cursor_changed(&self) -> bool {
-        self.cursor_node().is_some_and(|id| {
-            self.tree.node(id).kind() != &Kind::Dir
-                && (PreviewKind::opening(self.git_status_of(id)) == PreviewKind::Diff
-                    || self.is_changed_by_agent(&self.tree.path(id)))
-        })
+        self.row_path(self.view.cursor())
+            .is_some_and(|path| self.is_changed_file(&path))
+    }
+
+    /// Whether the file at `path` changed since the branch started, or the agent changed it.
+    pub(super) fn is_changed_file(&self, path: &Path) -> bool {
+        match self.tree.find(path) {
+            Some(id) => {
+                self.tree.node(id).kind() != &Kind::Dir
+                    && self.opening_kind(id) == PreviewKind::Diff
+            }
+            None => self.is_changed_since_start(path),
+        }
     }
 
     /// Whether a peek stays open under the cursor.
@@ -458,8 +467,8 @@ impl App {
         }
     }
 
-    /// The badge that the commit of the page's file or its push left; `None` while git sees changes
-    /// in it.
+    /// The badge that the commit of the page's file or its push left; `None` while it has changes
+    /// that no commit holds.
     pub fn committed(&self) -> Option<&FileBadge> {
         let path = self.shown_path()?;
         let file = self.store.shown()?.badges.get(path)?;
@@ -563,7 +572,12 @@ impl App {
             &mut self.preview.loader
         };
 
-        loader.take_request()
+        let job = loader.take_request()?;
+        let base = self.base().map(|base| TreeBase {
+            root: self.project().to_path_buf(),
+            base: base.clone(),
+        });
+        Some(PreviewJob { base, ..job })
     }
 
     /// Shows `path` on its page, or on the one beside the tree, with the cursor on `line`, centred,
@@ -1059,7 +1073,7 @@ impl App {
         else {
             return;
         };
-        let status = self.git_status_of(id);
+        let status = self.status_since_start(id);
         if [PickedBy::Key, PickedBy::Status(status)].contains(&self.preview.picked_by) {
             return;
         }
@@ -1080,15 +1094,24 @@ impl App {
         })
     }
 
-    /// The view node `id` opens in: the one for its git status, but the diff for a file the agent
-    /// changed since the last git read, and for a folder, which has no lines of its own.
+    /// [`Self::git_status_of`], a clean file that the branch's commits changed counting as modified.
+    fn status_since_start(&self, id: NodeId) -> Option<GitStatus> {
+        self.git_status_of(id).or_else(|| {
+            self.is_changed_since_start(&self.tree.path(id))
+                .then_some(GitStatus::Modified)
+        })
+    }
+
+    /// The view node `id` opens in: the one for its git status since the branch started, but the diff
+    /// for a file the agent changed since the last git read, and for a folder, which has no lines of
+    /// its own.
     fn opening_kind(&self, id: NodeId) -> PreviewKind {
         let is_folder = self.tree.node(id).kind() == &Kind::Dir;
 
         if is_folder || self.is_changed_by_agent(&self.tree.path(id)) {
             PreviewKind::Diff
         } else {
-            PreviewKind::opening(self.git_status_of(id))
+            PreviewKind::opening(self.status_since_start(id))
         }
     }
 
@@ -1107,7 +1130,7 @@ impl App {
                 app.preview.clear(kind);
             }
         });
-        let status = self.git_status_of(id);
+        let status = self.status_since_start(id);
         self.preview.picked_by = picked.map_or(PickedBy::Status(status), |_| PickedBy::Key);
 
         self.preview.loader.request(path, None);
@@ -1269,7 +1292,7 @@ impl App {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use agent_filetree::git_status::GitRead;
+    use agent_filetree::git_status::{GitRead, LineCounts};
     use agent_filetree::preview::{LineKind, PatchLine, Picture, Reading};
     use agent_filetree::rex::{News, Request};
     use crossterm::event::Event;
@@ -1278,10 +1301,11 @@ pub(super) mod tests {
     use ratatui::text::Line;
 
     use super::*;
+    use crate::app::git::tests::hear_branch;
     use crate::app::shimmer::tests::{ended_edit_of, hear, touch};
     use crate::app::tests::{app, edited, feed};
     use crate::app::{AppEvent, LineAt, flow_for_event, flow_for_input};
-    use crate::test_fs::{self, NOW_MS};
+    use crate::test_fs::{self, NOW_MS, ROOT};
 
     fn lines(count: usize) -> Content {
         Content::Text {
@@ -1304,6 +1328,7 @@ pub(super) mod tests {
         Content::Diff {
             patch: Patch {
                 lines: hunks.collect(),
+                ..Patch::default()
             },
             truncated: false,
         }
@@ -1945,6 +1970,34 @@ pub(super) mod tests {
         press(&mut app, "l");
 
         assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn a_file_the_branch_committed_opens_in_its_diff_since_the_branch_started() {
+        let mut app = app();
+        let counts = LineCounts {
+            added: 2,
+            deleted: 0,
+        };
+        hear_branch(&mut app, &[("README.md", counts)]);
+
+        press(&mut app, "Gl");
+
+        let job = app.take_preview_request().unwrap();
+        assert_eq!(cursor_path(&app), Path::new(ROOT).join("README.md"));
+        assert_eq!(job.kind, PreviewKind::Diff);
+        assert_eq!(job.base.unwrap().base.commit, "start");
+    }
+
+    #[test]
+    fn an_open_peek_turns_to_the_diff_once_git_says_what_the_branch_changed() {
+        let mut app = app();
+        press(&mut app, "Gl");
+        assert_eq!(file_request(&mut app), Path::new(ROOT).join("README.md"));
+
+        hear_branch(&mut app, &[("README.md", LineCounts::default())]);
+
+        assert_eq!(diff_request(&mut app), Path::new(ROOT).join("README.md"));
     }
 
     #[test]

@@ -959,6 +959,7 @@ pub(crate) mod tests {
 
         Patch {
             lines: lines.collect(),
+            ..Patch::default()
         }
     }
 

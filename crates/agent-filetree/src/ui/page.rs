@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use agent_filetree::preview::{
     Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
-use agent_filetree::theme::{self, Glyphs, Ground, Ink};
+use agent_filetree::theme::{self, Ground, Ink};
 use agent_filetree_core::{Badge, FeedLine};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -24,7 +24,7 @@ use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
 use super::{
     MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, printable, root_name,
-    saturate,
+    saturate, since,
 };
 use crate::app::{App, Body, DiffBody, FileToVisit, NEXT_CHANGED, PageRow, Part, Target};
 
@@ -215,10 +215,10 @@ fn end_words(counts: Option<&str>, place: Option<&FileToVisit>) -> String {
     words.join("  ")
 }
 
-/// The lines git counts as added to and removed from `path`.
+/// The lines git counts as added to and removed from `path` since the branch started.
 fn counts(app: &App, path: &Path) -> Option<String> {
     let relative = app.tree().relative(path)?;
-    let counts = *app.repo()?.line_counts.get(&relative)?;
+    let counts = app.repo()?.counts_since(&relative)?;
 
     Some(counts_text(counts, app.glyphs())).filter(|counts| !counts.is_empty())
 }
@@ -285,13 +285,11 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         let title = inspect::title(line, &line_context(app, now), room);
         (title, None)
     } else {
-        let mark = if app.shown_kind() == PreviewKind::Diff {
-            " diff "
-        } else {
-            ""
-        };
         let file = shown_name(app);
-        let standing = standing(app, room.saturating_sub(cells(&file) + GAP + cells(mark)));
+        let room = room.saturating_sub(cells(&file) + GAP);
+        // The mark gives way first, then the standing takes what is left.
+        let mark = frame_mark(app, room.saturating_sub(cells(&standing(app, room))));
+        let standing = standing(app, room.saturating_sub(cells(&mark)));
         let mut title = Line::from(Span::styled(file, name));
         if !standing.is_empty() {
             let standing = format!("{}{standing}", " ".repeat(GAP));
@@ -322,6 +320,31 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(block, area);
 }
 
+/// ` diff since main `, what a page beside the tree shows when that is not the whole file, in `room`
+/// columns where it has a shorter form.
+fn frame_mark(app: &App, room: usize) -> String {
+    if app.shown_kind() != PreviewKind::Diff {
+        return String::new();
+    }
+
+    // Less its two blanks.
+    let room = room.saturating_sub(2);
+    let words = app
+        .shown_content()
+        .and_then(base_of)
+        .map_or_else(|| "diff".to_owned(), |base| since("diff", Some(base), room));
+
+    format!(" {words} ")
+}
+
+/// What the diff in `content` is against, such as `main`; `None` for the last commit.
+fn base_of(content: &Content) -> Option<&str> {
+    match content {
+        Content::Diff { patch, .. } => patch.base.as_deref(),
+        _ => None,
+    }
+}
+
 /// `line 8`, where the cursor of a page with the keys is. A frame says it on its bottom border, and
 /// the footer for a page over the pane.
 pub(super) fn line(app: &App) -> Option<String> {
@@ -331,13 +354,16 @@ pub(super) fn line(app: &App) -> Option<String> {
 
 /// What the page's content is short of, said beside its line.
 pub(super) fn shortfalls(app: &App) -> Vec<String> {
-    let content = match app.inspect_diff() {
+    page_content(app).map_or_default(notes)
+}
+
+/// What the page that shows has loaded, a call's included.
+fn page_content(app: &App) -> Option<&Content> {
+    match app.inspect_diff() {
         Some(DiffBody::Loaded(content)) => Some(content),
         Some(_) => None,
         None => app.shown_content(),
-    };
-
-    content.map_or_default(notes)
+    }
 }
 
 /// Says that the page's file is still loading.
@@ -413,7 +439,8 @@ fn draw_row(
             }
         }
         PageRow::DiffNow => {
-            let heading = inspect::diff_heading(area.width);
+            let base = page_content(app).and_then(base_of);
+            let heading = since("changes", base, usize::from(area.width));
             frame.render_widget(Span::styled(heading, quiet), area);
         }
         PageRow::Notice => {
@@ -537,15 +564,15 @@ fn page_notice(app: &App, width: u16, now: SystemTime) -> Option<String> {
             return Some(committed);
         }
     }
-    notice(content, width, glyphs)
+    notice(app, content, width)
 }
 
 /// What stands in for the lines of `content` that has none, in at most `width` columns where it has
 /// a shorter form; `None` when there are lines.
-pub(super) fn notice(content: &Content, width: u16, glyphs: &Glyphs) -> Option<String> {
+pub(super) fn notice(app: &App, content: &Content, width: u16) -> Option<String> {
     let text = match content {
         Content::Diff { patch, .. } if patch.lines.is_empty() => {
-            inspect::unchanged(width).to_owned()
+            since("unchanged", patch.base.as_deref(), usize::from(width))
         }
         Content::Diff { patch, .. } if patch.is_of_empty_file() => "empty file".to_owned(),
         Content::Text { lines, .. } if lines.is_empty() => "empty file".to_owned(),
@@ -560,7 +587,7 @@ pub(super) fn notice(content: &Content, width: u16, glyphs: &Glyphs) -> Option<S
             let size = format_size(*len);
             let digits = size.trim_end_matches(char::is_alphabetic);
             let unit = size[digits.len()..].trim_end_matches('B');
-            format!("binary {} {digits} {unit}B", glyphs.separator)
+            format!("binary {} {digits} {unit}B", app.glyphs().separator)
         }
         Content::Special => "not a regular file".to_owned(),
         Content::Unreadable(ErrorKind::NotFound) => "not on disk".to_owned(),
@@ -618,6 +645,7 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
+    use crate::app::git::tests::hear_branch;
     use crate::app::touch::tests::touch_at;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT, patch_line as line};
@@ -646,9 +674,21 @@ mod tests {
 
     fn diff(lines: Vec<PatchLine>) -> Content {
         Content::Diff {
-            patch: Patch { lines },
+            patch: Patch {
+                lines,
+                ..Patch::default()
+            },
             truncated: false,
         }
+    }
+
+    /// The diff in `content`, read against `base`.
+    fn against(base: &str, mut content: Content) -> Content {
+        if let Content::Diff { patch, .. } = &mut content {
+            patch.base = Some(base.to_owned());
+        }
+
+        content
     }
 
     /// Lands `content` for the peek or the page that waits on it.
@@ -1031,6 +1071,54 @@ mod tests {
     }
 
     #[test]
+    fn a_page_counts_the_lines_of_its_file_and_the_next_since_the_branch_started() {
+        let mut app = on_readme_of_two(edited());
+        let counts = |added, deleted| LineCounts { added, deleted };
+        hear_branch(
+            &mut app,
+            &[
+                ("README.md", counts(5, 2)),
+                ("docs/config.md", counts(0, 9)),
+            ],
+        );
+        land(&mut app, edited());
+
+        let terminal = render_sized(&mut app, 34, 30);
+
+        assert_eq!(row_text(&terminal, 0), "< README.md             +5 -2  2/2");
+        let next = row_text(&terminal, cell_row(&terminal, "config.md"));
+        assert_eq!(next.trim_end(), "w config.md                -9  1/2");
+    }
+
+    #[test]
+    fn a_page_beside_the_tree_names_what_its_diff_is_since() {
+        let base = "a-branch-with-a-name-far-too-long-for-the-frame-of-any-page-beside-it";
+        for (base, mark) in [("lower", " diff since lower +"), (base, " diff +")] {
+            let mut app = on_readme(against(base, edited()));
+            // The app's own branch started elsewhere, as when the file is in another work tree.
+            hear_branch(&mut app, &[]);
+
+            let terminal = render_pane(&mut app, 120, 30);
+
+            let mut rows = (0..4).map(|y| row_text(&terminal, y));
+            assert!(rows.any(|row| row.ends_with(mark)), "{base}");
+        }
+    }
+
+    #[test]
+    fn what_did_not_change_says_since_when() {
+        let mut app = typed("ggjd");
+        land(&mut app, against("main", diff(Vec::new())));
+
+        for (columns, words) in [(34, "unchanged since main"), (20, "unchanged")] {
+            let terminal = render_sized(&mut app, columns, 20);
+
+            let row = row_text(&terminal, cell_of(&terminal, "unchanged").1);
+            assert_eq!(row.trim(), words, "{columns}");
+        }
+    }
+
+    #[test]
     fn an_unchanged_folder_says_so_in_whole_words() {
         for (columns, words) in [
             (35, "unchanged since the last commit"),
@@ -1122,6 +1210,15 @@ mod tests {
         assert_eq!(
             committed("d", diff(Vec::new())),
             ["committed 2m ago", "", ""]
+        );
+        let change = vec![
+            line(LineKind::File, 0, "M README.md"),
+            line(LineKind::Hunk, 1, ""),
+            line(LineKind::Added, 1, "# Readme"),
+        ];
+        assert_eq!(
+            committed("d", diff(change)),
+            ["committed 2m ago", "", "+ # Readme"]
         );
     }
 
@@ -1275,6 +1372,7 @@ mod tests {
             Content::Diff {
                 patch: Patch {
                     lines: vec![line(LineKind::Added, 7, "a")],
+                    ..Patch::default()
                 },
                 truncated: true,
             },

@@ -138,7 +138,7 @@ impl PeekView<'_> {
             }
             PeekRow::Line(index) => kind = self.draw_code(index, indent, area, buf),
             PeekRow::Notice => {
-                if let Some(notice) = page::notice(self.content, text.width, glyphs) {
+                if let Some(notice) = page::notice(self.app, self.content, text.width) {
                     let notice = Line::styled(notice, quiet);
                     buf.set_line(text.x, text.y, &notice, text.width);
                 }
@@ -291,6 +291,7 @@ mod tests {
                     line(LineKind::Hunk, 90, ""),
                     line(LineKind::Added, 90, "// end"),
                 ],
+                ..Patch::default()
             },
             truncated: false,
         }

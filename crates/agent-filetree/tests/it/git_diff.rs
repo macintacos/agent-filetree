@@ -3,8 +3,11 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::commits;
-use agent_filetree::git_diff::{self, Body, Change, DiffLine, DiffScope, FileDiff, RepoDiff};
+use agent_filetree::git_diff::{
+    self, Body, Change, DiffLine, DiffScope, FileDiff, RepoDiff, TreeBase,
+};
 use agent_filetree::preview::{DiffGroups, MAX_BYTES};
+use agent_filetree::review::Base;
 
 use crate::support::{fixture_repo, git, isolated_git};
 
@@ -12,6 +15,7 @@ use crate::support::{fixture_repo, git, isolated_git};
 fn ungrouped(path: &Path) -> DiffScope<'_> {
     DiffScope {
         path,
+        known: None,
         groups: DiffGroups::Off,
     }
 }
@@ -40,6 +44,102 @@ fn reads_a_modified_file() {
     .unwrap();
 
     insta::assert_debug_snapshot!(diff(&dir.join("src/main.rs")));
+}
+
+#[test]
+fn reads_a_file_since_an_earlier_commit_committed_or_not() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    let main = dir.join("src/main.rs");
+    fs::write(&main, "fn main() {}\n// committed\n").unwrap();
+    ok(dir, &["add", "."]);
+    ok(dir, &["commit", "-q", "-m", "a commit"]);
+    fs::write(&main, "fn main() {}\n// committed\n// not yet\n").unwrap();
+
+    let (body, base) = read_known(&main, dir);
+
+    assert_eq!(
+        body,
+        Body::Lines(vec![
+            DiffLine::Hunk("@@ -1 +1,3 @@".into()),
+            DiffLine::Context("fn main() {}".into()),
+            DiffLine::Added("// committed".into()),
+            DiffLine::Added("// not yet".into()),
+        ])
+    );
+    assert_eq!(base.as_deref(), Some("known"));
+}
+
+/// The diff of the file at `path`, and what it is against, when the branch of the work tree at `root`
+/// is known to start at its commit before last.
+fn read_known(path: &Path, root: &Path) -> (Body, Option<String>) {
+    let hash = git(root, &["rev-parse", "HEAD~"]).stdout;
+    let known = TreeBase {
+        root: root.to_path_buf(),
+        base: Base {
+            commit: String::from_utf8(hash).unwrap().trim().to_owned(),
+            name: Some("known".into()),
+        },
+    };
+    let scope = DiffScope {
+        known: Some(&known),
+        ..ungrouped(path)
+    };
+    let read = git_diff::read(scope, isolated_git, &|| false).unwrap();
+
+    let Some(RepoDiff::Files { files, base, .. }) = read else {
+        panic!("not files: {read:?}");
+    };
+    let [file] = &*files else {
+        panic!("not one file: {files:?}");
+    };
+    (file.body.clone(), base)
+}
+
+#[test]
+fn reads_a_file_in_a_worktree_below_the_root_since_its_own_branch_started() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    ok(dir, &["worktree", "add", "-q", "-b", "lane", "lane"]);
+    let file = dir.join("lane/conflict.txt");
+    fs::write(&file, "ours\nmine\n").unwrap();
+
+    let (body, base) = read_known(&file, dir);
+
+    assert_eq!(
+        body,
+        Body::Lines(vec![
+            DiffLine::Hunk("@@ -1 +1,2 @@".into()),
+            DiffLine::Context("ours".into()),
+            DiffLine::Added("mine".into()),
+        ])
+    );
+    assert_eq!(base.as_deref(), Some("main"));
+}
+
+#[test]
+fn reads_a_file_in_a_repo_below_the_root_since_its_own_branch_started() {
+    let repo = fixture_repo();
+    let nested = repo.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    let file = nested.join("a.txt");
+    ok(&nested, &["init", "-q", "-b", "main"]);
+    fs::write(&file, "one\n").unwrap();
+    ok(&nested, &["add", "."]);
+    ok(&nested, &["commit", "-q", "-m", "first"]);
+    fs::write(&file, "one\ntwo\n").unwrap();
+
+    let (body, base) = read_known(&file, repo.path());
+
+    assert_eq!(
+        body,
+        Body::Lines(vec![
+            DiffLine::Hunk("@@ -1 +1,2 @@".into()),
+            DiffLine::Context("one".into()),
+            DiffLine::Added("two".into()),
+        ])
+    );
+    assert_eq!(base, None, "the last commit");
 }
 
 #[test]
@@ -76,6 +176,7 @@ fn reads_a_deleted_file_whose_folder_is_gone() {
                 ]),
             }],
             truncated: false,
+            base: None,
         }
     );
 }
@@ -101,6 +202,7 @@ fn reads_a_file_through_a_symlinked_folder() {
                 ]),
             }],
             truncated: false,
+            base: None,
         }
     );
 }
@@ -139,7 +241,8 @@ fn reads_a_clean_file_as_no_changes() {
         diff(&repo.path().join(".gitignore")),
         RepoDiff::Files {
             files: vec![],
-            truncated: false
+            truncated: false,
+            base: None,
         }
     );
 }
@@ -205,7 +308,8 @@ fn a_folder_matches_whole_path_components() {
         diff(&dir.join("src")),
         RepoDiff::Files {
             files: vec![],
-            truncated: false
+            truncated: false,
+            base: None,
         }
     );
 }
@@ -301,6 +405,7 @@ fn tests_and_generated_files_come_last_by_kind() {
 
     let by_kind = DiffScope {
         path: &pkg,
+        known: None,
         groups: DiffGroups::Kind,
     };
     let grouped = [
@@ -331,6 +436,7 @@ fn a_cut_drops_generated_files_first_by_kind() {
 
     let by_kind = DiffScope {
         path: &pkg,
+        known: None,
         groups: DiffGroups::Kind,
     };
     assert_eq!(read_order(by_kind), ["pkg/main.rs", "pkg/Cargo.lock"]);

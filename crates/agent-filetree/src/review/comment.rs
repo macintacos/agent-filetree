@@ -205,6 +205,7 @@ mod tests {
 
         Patch {
             lines: lines.collect(),
+            ..Patch::default()
         }
     }
 
@@ -283,6 +284,7 @@ mod tests {
                 number: NonZeroUsize::new(5),
                 text: Line::from_iter(spans.iter().copied()),
             }],
+            ..Patch::default()
         };
 
         let same = coloured(&["    ", "end", "();"]);

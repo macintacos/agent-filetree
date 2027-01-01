@@ -42,6 +42,9 @@ impl Colours<'_> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Patch {
     pub lines: Vec<PatchLine>,
+    /// The name of what it is against, such as `main`, when [`super::load_diff`] read it; `None` for
+    /// the last commit.
+    pub base: Option<String>,
 }
 
 /// One line of a [`Patch`], its text inert.
@@ -69,7 +72,7 @@ pub enum LineKind {
 }
 
 impl LineKind {
-    /// Whether the line differs from HEAD.
+    /// Whether the line differs from the commit the diff is against.
     #[must_use]
     pub fn is_change(self) -> bool {
         matches!(self, Self::Added | Self::Removed)
@@ -89,7 +92,7 @@ impl Patch {
             push_file(file, Colours::Syntax(highlighter), stop, &mut lines)?;
         }
 
-        Some(Patch { lines })
+        Some(Patch { lines, base: None })
     }
 
     /// The diff of `file` alone, with no line that names it; `None` once `stop` returns true.
@@ -102,7 +105,7 @@ impl Patch {
         let mut lines = Vec::new();
         push_file(file, colours, stop, &mut lines)?;
 
-        Some(Patch { lines })
+        Some(Patch { lines, base: None })
     }
 
     /// Whether it says no more than that one file is new or gone, as for a file with no lines.
@@ -123,7 +126,7 @@ impl Patch {
         })
     }
 
-    /// The first line of `hunk` that differs from HEAD; its first line when none does.
+    /// The first line of `hunk` that is a change; its first line when none is.
     #[must_use]
     pub fn first_change(&self, hunk: &Range<usize>) -> usize {
         self.lines[hunk.clone()]

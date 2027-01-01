@@ -159,7 +159,7 @@ pub enum PageRow {
     DiffNow,
     /// Why there is no body.
     Notice,
-    /// Says when the agent committed the file, which is why its lines show and not a diff.
+    /// Says when the agent committed the file, above its lines or its diff.
     Committed,
     Line(Part),
     /// The next changed file, which a click goes to.
@@ -259,7 +259,7 @@ impl Rows {
         if shape.fields > 0 && matches!(body, Body::Patch(_)) {
             rows.rows.push(PageRow::DiffNow);
         }
-        if shape.is_committed && matches!(body, Body::Text(_)) {
+        if shape.is_committed && matches!(body, Body::Text(_) | Body::Patch(_)) {
             rows.rows.extend([PageRow::Committed, PageRow::Blank]);
         }
 

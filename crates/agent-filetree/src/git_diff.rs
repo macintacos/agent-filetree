@@ -1,5 +1,5 @@
-//! Reads a file's or folder's git diff against HEAD, or a work tree's against any commit, with
-//! plumbing only so the index stays untouched.
+//! Reads the git diff of a file, a folder or a whole work tree against a commit, with plumbing only
+//! so the index stays untouched.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -12,15 +12,23 @@ use std::path::{Path, PathBuf};
 
 use crate::git_status::{GitRunner, path_from, show_prefix};
 use crate::preview::{DiffGroups, MAX_BYTES, Start, read_start};
+use crate::review::Base;
 
-/// What [`read`] diffs against.
-const HEAD: &str = "HEAD";
+/// Where the branch checked out in one work tree started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeBase {
+    /// The top of the work tree.
+    pub root: PathBuf,
+    pub base: Base,
+}
 
-/// The changes to read: those at or under `path`, a file or a folder, in the order `groups`
-/// gives.
+/// The changes to read: those at or under `path`, a file or a folder, since the branch of its work
+/// tree started, in the order `groups` gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiffScope<'a> {
     pub path: &'a Path,
+    /// A base found before, which git is not asked for again when `path` is in its work tree.
+    pub known: Option<&'a TreeBase>,
     pub groups: DiffGroups,
 }
 
@@ -32,10 +40,12 @@ pub enum RepoDiff {
     /// The repo has no commit yet, so there is no HEAD to diff against.
     NoCommits,
     /// Each changed file at or under the path, in the order its [`DiffScope`] gives;
-    /// `truncated` when the lines passed [`MAX_BYTES`] and the rest were left out.
+    /// `truncated` when the lines passed [`MAX_BYTES`] and the rest were left out. `base` is the
+    /// [`Base::name`] of what they are against.
     Files {
         files: Vec<FileDiff>,
         truncated: bool,
+        base: Option<String>,
     },
 }
 
@@ -48,7 +58,7 @@ pub struct FileDiff {
     pub body: Body,
 }
 
-/// How the file differs from HEAD.
+/// How the file differs from the commit it is compared with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Modified,
@@ -89,11 +99,12 @@ pub enum DiffLine {
     Note(String),
 }
 
-/// The diff of `scope` against HEAD, staged and unstaged changes together, with untracked
-/// files as wholly added; `Ok(None)` once `stop` returns true.
+/// The diff of `scope`, committed, staged and unstaged changes together, with untracked files as
+/// wholly added; `Ok(None)` once `stop` returns true.
 ///
-/// Costs four git calls to list the changes, then one per changed tracked file, in `scope`'s
-/// order until [`MAX_BYTES`] of lines are read.
+/// Costs three git calls to list the changes, then one per changed tracked file, in `scope`'s
+/// order until [`MAX_BYTES`] of lines are read. Finding a base that is not known costs about ten
+/// more.
 ///
 /// # Errors
 ///
@@ -103,14 +114,15 @@ pub fn read(
     git: GitRunner,
     stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<RepoDiff>> {
-    let (dir, prefix, entries) = match list(scope, git)? {
+    let (dir, prefix, base, entries) = match list(scope, git)? {
         Listing::NotARepo => return Ok(Some(RepoDiff::NotARepo)),
         Listing::NoCommits => return Ok(Some(RepoDiff::NoCommits)),
         Listing::Changes {
             dir,
             prefix,
+            base,
             entries,
-        } => (dir, prefix, entries),
+        } => (dir, prefix, base, entries),
     };
 
     let mut files = Vec::new();
@@ -128,7 +140,7 @@ pub fn read(
         let source = Source {
             dir,
             prefix: &prefix,
-            base: HEAD,
+            base: &base.commit,
             git,
         };
         let (mut body, cut) = body_of(source, &path, &change)?;
@@ -146,7 +158,11 @@ pub fn read(
         budget = budget_left;
     }
 
-    Ok(Some(RepoDiff::Files { files, truncated }))
+    Ok(Some(RepoDiff::Files {
+        files,
+        truncated,
+        base: base.name,
+    }))
 }
 
 /// The diff of the whole work tree at `root` against the commit `base`, whether committed since or
@@ -403,6 +419,7 @@ enum Listing<'a> {
     Changes {
         dir: &'a Path,
         prefix: PathBuf,
+        base: Base,
         entries: Vec<(PathBuf, Change)>,
     },
 }
@@ -422,9 +439,13 @@ fn folder(path: &Path) -> &Path {
         .unwrap_or(path)
 }
 
-/// The tracked and untracked files in `scope` that differ from HEAD.
+/// The tracked and untracked files in `scope` that differ from its base.
 fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
-    let DiffScope { path, groups } = scope;
+    let DiffScope {
+        path,
+        known,
+        groups,
+    } = scope;
     let dir = folder(path);
     let below = path
         .strip_prefix(dir)
@@ -436,26 +457,20 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     };
     let target = below.map_or_else(|| prefix.clone(), |below| prefix.join(below));
 
+    // A path can be in a repo or a worktree of its own below the root.
+    let base = match known.filter(|known| is_top(&known.root, dir, &prefix)) {
+        Some(known) => Some(known.base.clone()),
+        None => Base::of_work_tree(dir, git),
+    };
     // ponytail: an unborn branch shows a notice; diff against the empty tree if wanted.
-    if git(
-        dir,
-        &[
-            "--no-optional-locks",
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "HEAD",
-        ],
-    )
-    .is_err()
-    {
+    let Some(base) = base else {
         return Ok(Listing::NoCommits);
-    }
+    };
 
     let source = Source {
         dir,
         prefix: &prefix,
-        base: HEAD,
+        base: &base.commit,
         git,
     };
     let mut entries = tracked(source, &target)?;
@@ -469,8 +484,19 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     Ok(Listing::Changes {
         dir,
         prefix,
+        base,
         entries,
     })
+}
+
+/// Whether `root` is the top of the work tree that has `dir` at `prefix`.
+fn is_top(root: &Path, dir: &Path, prefix: &Path) -> bool {
+    // Git resolves the symlinks in a prefix, which the paths may go through.
+    let (Ok(root), Ok(dir)) = (fs::canonicalize(root), fs::canonicalize(dir)) else {
+        return false;
+    };
+
+    dir.ancestors().nth(prefix.components().count()) == Some(&*root)
 }
 
 /// Whether the repo-relative `path` is a test, a build output or a generated file, by

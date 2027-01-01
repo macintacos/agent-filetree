@@ -77,8 +77,8 @@ pub enum Content {
     Picture(Picture),
     /// A PNG or JPEG over the decoder's limits, never decoded.
     TooLarge(Oversize),
-    /// A path's git diff against HEAD, empty when nothing changed. `truncated` when only the
-    /// first [`MAX_BYTES`] show.
+    /// A path's git diff since the branch started, empty when nothing changed. `truncated` when only
+    /// the first [`MAX_BYTES`] show.
     Diff { patch: Patch, truncated: bool },
     /// A diff asked of a path in no git work tree.
     NotARepo,
@@ -94,7 +94,7 @@ pub enum PreviewKind {
     /// The file's start.
     #[default]
     File,
-    /// The git diff against HEAD.
+    /// The git diff since the branch started.
     Diff,
 }
 

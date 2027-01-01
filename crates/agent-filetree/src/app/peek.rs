@@ -237,7 +237,10 @@ mod tests {
             lines.extend((1..=context).map(|number| line(LineKind::Context, number)));
             lines.extend((1..=changed).map(|number| line(LineKind::Added, context + number)));
         }
-        let patch = Patch { lines };
+        let patch = Patch {
+            lines,
+            ..Patch::default()
+        };
         let hunks = patch.hunks().collect();
         let content = Content::Diff {
             patch,
