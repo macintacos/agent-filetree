@@ -335,6 +335,7 @@ impl App {
         // Their ids name nodes of the old tree.
         self.rows.clear();
         self.selection = Selection::default();
+        self.agent_scroll.forget_rows();
         self.repo = None;
         self.watcher_health = WatcherHealth::default();
         self.request_git();

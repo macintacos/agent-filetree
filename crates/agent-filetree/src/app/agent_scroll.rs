@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::theme::shimmer::AFTERGLOW;
-use agent_filetree::tree::NodeId;
+use agent_filetree::tree::{NodeId, RowKey};
 use agent_filetree_core::Touch;
 
 use super::hands::CONTEXT;
@@ -22,6 +22,15 @@ const QUIET: Duration = Duration::from_secs(1);
 pub(super) struct AgentScroll {
     /// When a file in view was last being worked on, or the view last came to one.
     last_live: Option<SystemTime>,
+    /// The rows in view that the agent worked on at the last frame, the one to keep first.
+    rows_at_work: Vec<RowKey>,
+}
+
+impl AgentScroll {
+    /// Forgets the rows at work, whose keys name nodes of a tree that is gone.
+    pub(super) fn forget_rows(&mut self) {
+        self.rows_at_work.clear();
+    }
 }
 
 impl App {
@@ -49,7 +58,8 @@ impl App {
     /// Scrolls to the agent's newest work when none of it is in view, nothing in view has been
     /// worked on for `QUIET`, and the tree is the agent's. The cursor stays on its row.
     pub(super) fn scroll_to_work(&mut self, now: SystemTime) {
-        if self.has_work_in_view(now) {
+        self.agent_scroll.rows_at_work = self.rows_at_work(now);
+        if !self.agent_scroll.rows_at_work.is_empty() {
             self.agent_scroll.last_live = Some(now);
         }
         if self.next_scroll(now) != Some(Duration::ZERO) {
@@ -60,36 +70,57 @@ impl App {
         self.center_on(&self.work_out_of_view(now));
         self.glide_from(rested_at, now);
         self.agent_scroll.last_live = Some(now);
+        self.agent_scroll.rows_at_work = self.rows_at_work(now);
     }
 
-    /// Whether a row in view is of a file the agent works on at `now`, or whose light has yet to stop
-    /// moving. What git ignores doesn't count, or a long build would keep the view.
-    fn has_work_in_view(&self, now: SystemTime) -> bool {
+    /// The rows that keep their line before the cursor's as rows come and go, the first of them
+    /// that stays: those the agent works on, while the tree is the agent's.
+    pub(super) fn rows_to_keep(&self) -> impl Iterator<Item = usize> {
+        self.agent_scroll
+            .rows_at_work
+            .iter()
+            .filter(|_| !self.is_tree_users())
+            .filter_map(|&key| self.row_with(key))
+    }
+
+    /// The rows in view of the files the agent works on at `now`, or whose light has yet to stop
+    /// moving, the one whose call ends last first, so those still at work come before the others.
+    /// What git ignores doesn't count, or a long build would keep the view.
+    fn rows_at_work(&self, now: SystemTime) -> Vec<RowKey> {
         let Some(touches) = self.shown_touches() else {
-            return false;
+            return Vec::new();
         };
         if late_touches(&touches, self.root(), now).next().is_none() {
-            return false;
+            return Vec::new();
         }
 
-        self.rows_on_screen().any(|row| {
-            let path = self.tree.path(row.id);
-            if touches.leaves_out(&path) {
-                return false;
-            }
-            let width = widest_name(&self.tree.row_name(row));
-            let is_live = |touch: &Touch| {
-                if !self.is_shimmer_on() {
-                    return is_followed(touch, now);
+        let mut rows: Vec<_> = self
+            .rows_on_screen()
+            .filter_map(|row| {
+                let path = self.tree.path(row.id);
+                if touches.leaves_out(&path) {
+                    return None;
                 }
-                let light = self.cascades.shimmer(touch, &path, now);
-                light.is_none_or(|light| light.is_moving(width))
-            };
+                let width = widest_name(&self.tree.row_name(row));
+                let is_live = |touch: &Touch| {
+                    if !self.is_shimmer_on() {
+                        return is_followed(touch, now);
+                    }
+                    let light = self.cascades.shimmer(touch, &path, now);
+                    light.is_none_or(|light| light.is_moving(width))
+                };
 
-            touches
-                .on_row(row, &path)
-                .any(|(_, touch)| is_live(touch) && touches.is_lighting(touch))
-        })
+                let ends = touches
+                    .on_row(row, &path)
+                    .filter(|(_, touch)| is_live(touch) && touches.is_lighting(touch))
+                    .map(|(_, touch)| touch.ended_at());
+                Some((ends.max()?, row.key()))
+            })
+            .collect();
+        rows.sort_by_key(|&(ended_at, _)| ended_at);
+
+        // Of those that end together, as all running calls do, the lowest row comes first.
+        rows.into_iter().rev().map(|(_, key)| key).collect()
     }
 
     /// The agent's work at `now`, the newest first: what it works on, or what still glows from it.
@@ -631,6 +662,18 @@ mod tests {
     }
 
     #[test]
+    fn a_new_root_shows_from_its_first_row_as_rows_come_right_after() {
+        let mut app = app();
+        hear(&mut app, "1", &["f008"], Phase::Started, 0);
+        draw(&mut app, 0);
+
+        app.re_root(Path::new("/w"), None, &fs());
+        rescan(&mut app, &fs_with(test_fs::file("f0000", 1, 1)), 16);
+
+        assert_eq!(app.offset(), 0);
+    }
+
+    #[test]
     fn the_agents_file_comes_into_view_past_a_kept_peek() {
         for height in 1..=HEIGHT {
             for file in ["f008", "f012", "f015", "f016", "f017", "f018", "f022"] {
@@ -649,6 +692,10 @@ mod tests {
                 hear(&mut app, "1", &[file], Phase::Started, 3_000);
                 draw(&mut app, 3_000);
                 assert!(is_in_view(&app, file), "{file} in {height}");
+
+                // Rows refreshed for the agent leave it there.
+                rescan(&mut app, &fs_with(test_fs::file("f0000", 1, 1)), 3_100);
+                assert!(is_in_view(&app, file), "{file} in {height}, refreshed");
             }
         }
     }
@@ -768,6 +815,101 @@ mod tests {
             draw(&mut app, millis);
             assert_eq!(line(&app), before, "{millis}");
         }
+    }
+
+    #[test]
+    fn the_file_a_call_runs_on_keeps_its_line_as_a_folder_opens_under_the_cursor() {
+        let mut app = app();
+        hear(&mut app, "1", &["f008"], Phase::Started, 0);
+        draw(&mut app, 0);
+        assert_eq!(line(&app, "f008"), Some(9));
+
+        hear(&mut app, "2", &["docs/b.md"], Phase::Started, 1_000);
+
+        for millis in (1_000..3_000).step_by(FRAME_STEP) {
+            draw(&mut app, millis);
+            assert_eq!(line(&app, "f008"), Some(9), "{millis}");
+        }
+        assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_line_before_the_agents_file_while_the_tree_is_the_users() {
+        let mut app = app();
+        press(&mut app, "gg");
+        hear(&mut app, "1", &["f008"], Phase::Started, 0);
+        draw(&mut app, 0);
+
+        hear(&mut app, "2", &["docs/b.md"], Phase::Started, 1_000);
+        draw(&mut app, 1_000);
+
+        assert_eq!(line(&app, "docs"), Some(0));
+        assert!(!is_in_view(&app, "f008"));
+    }
+
+    #[test]
+    fn the_file_a_call_runs_on_keeps_its_line_before_one_whose_light_is_going_out() {
+        let mut app = app();
+        hear(&mut app, "1", &["f008"], Phase::Started, 0);
+        read(&mut app, "f002", 0);
+        draw(&mut app, 0);
+
+        rescan(&mut app, &fs_with(test_fs::file("f0040", 1, 1)), 100);
+
+        assert_eq!(line(&app, "f008"), Some(9));
+    }
+
+    #[test]
+    fn the_agents_file_keeps_its_line_as_a_row_comes_right_after_the_view_went_there() {
+        let mut app = app();
+        press(&mut app, "8j");
+        blur(&mut app);
+        hear(&mut app, "1", &["f010"], Phase::Started, 1_000);
+        draw(&mut app, 1_000);
+        assert!(is_in_view(&app, "f007"), "the cursor's row");
+        let before = line(&app, "f010");
+
+        rescan(&mut app, &fs_with(test_fs::file("f0080", 1, 1)), 1_016);
+
+        assert_eq!(line(&app, "f010"), before);
+    }
+
+    /// The listings of `/w` once `file` is gone from it and seven folders are new at its top.
+    fn fs_without(file: &str) -> MemFs {
+        let mut fs = fs();
+        let root = fs.dirs.get_mut(Path::new("/w")).unwrap();
+        root.retain(|entry| entry.name != *file);
+        root.extend(('a'..='g').map(|name| test_fs::dir(&format!("aa{name}"), 0)));
+        fs
+    }
+
+    #[test]
+    fn another_file_a_call_runs_on_keeps_its_line_as_the_newest_goes() {
+        let mut app = app();
+        hear(&mut app, "1", &["f030"], Phase::Started, 0);
+        hear(&mut app, "2", &["f032"], Phase::Started, 1);
+        play(&mut app, 10, 1_000);
+        assert!(is_in_view(&app, "f030") && is_in_view(&app, "f032"));
+        let before = line(&app, "f030");
+
+        rescan(&mut app, &fs_without("f032"), 1_000);
+
+        assert_eq!(line(&app, "f030"), before);
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_line_as_the_only_file_the_agent_works_on_goes() {
+        let mut app = app();
+        press(&mut app, "20j");
+        blur(&mut app);
+        hear(&mut app, "1", &["f022"], Phase::Started, 5_000);
+        play(&mut app, 5_000, 6_000);
+        assert!(is_in_view(&app, "f019") && is_in_view(&app, "f022"));
+        let before = line(&app, "f019");
+
+        rescan(&mut app, &fs_without("f022"), 6_000);
+
+        assert_eq!(line(&app, "f019"), before);
     }
 
     #[test]

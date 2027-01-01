@@ -981,8 +981,9 @@ impl App {
     /// ancestor. A cursor sent to another node scrolls into view. When it stays on what the user
     /// selected, one row holds its line of the screen. After a change of the user's, that is the one
     /// under the pointer. After any other, it is the first of these that was on screen and still has
-    /// a row: the cursor's, the pointer's, and the view's first unless it starts at the top. With
-    /// none, a view that left the cursor stays where it is.
+    /// a row: those the agent works on while the tree is the agent's, the cursor's, the pointer's,
+    /// and the view's first unless it starts at the top. With none, a view that left the cursor
+    /// stays where it is.
     fn refresh_rows(&mut self, cause: Cause) {
         self.note_selection();
         let (selected, goes_to) = match cause {
@@ -1002,7 +1003,12 @@ impl App {
             is_shown.then_some((self.rows.get(row)?.key(), line))
         };
         let is_agents_change = cause == Cause::Agent;
-        let places: Vec<_> = [
+        let places_at_work: Vec<_> = self
+            .rows_to_keep()
+            .filter(|_| is_agents_change)
+            .filter_map(place_on_screen)
+            .collect();
+        let other_places: Vec<_> = [
             is_agents_change.then(|| self.view.cursor()),
             self.row_under_pointer(),
             // A view at the very top stays there, so that a new first row shows.
@@ -1046,12 +1052,17 @@ impl App {
             self.view.move_to(row, lines);
         } else {
             self.view.keep(row, lines);
-            let place = places.into_iter().find_map(|(key, line)| {
+            let at_work = places_at_work
+                .into_iter()
+                .find_map(|(key, line)| Some((self.row_with(key)?, line)));
+            let other_place = other_places.into_iter().find_map(|(key, line)| {
                 let cursors_new_row = (Some(key) == cursor_key).then_some(row);
                 Some((self.row_with(key).or(cursors_new_row)?, line))
             });
-            if let Some((row, line)) = place {
-                let is_held = self.hold_row(row, line);
+            let is_held = at_work
+                .map(|(row, line)| self.scroll_row_to(row, line))
+                .or_else(|| other_place.map(|(row, line)| self.hold_row(row, line)));
+            if let Some(is_held) = is_held {
                 self.carry_coast();
                 if is_held && !has_jumped {
                     self.keep_rest();
