@@ -122,6 +122,8 @@ What each slot means to a user is the table in
   `Shades::risen` mixes the text that far out of its ground.
 - **A jump:** the view and the cursor glide for `GLIDES`. `glided` says how far they have
   gone at a given age, on the menu's curve.
+- **A scroll to the agent's work:** the view glides for `AGENT_SCROLLS`, on a jump's
+  curve.
 - **A scroll:** each turn of the wheel adds its row to what is left to show, which shrinks
   to about a third every `COASTS`. `coasted` says how much is left after a given time.
   Only whole rows are drawn, so a turn on its own shows at once.

@@ -10,6 +10,7 @@ Each release has a section here, which becomes its GitHub release notes.
 - **Suggests code in a review comment.** Press `s` on a line or a selection, or Ctrl-G while you type a comment, and change the code to what it should be. The agent gets it as the code to put there.
 - **Comments straight from a file.** Press `c` on a line of a file's page, or on a changed file in the tree, and the review opens there with the box ready. `r` also opens the review on the file or line you were on.
 - **Opens the file you are on with `e`, wherever you are.** It now works on the file of a call in the activity, on that call's page and on a match of a text search, and opens at the line. In Rex, the keys on screen name it for every file. On a deleted file it opens nothing and says `this file is gone`.
+- **Scrolls to the files the agent works on** when its newest ones are all off screen, so you can watch it work without scrolling yourself. The tree stays there until a second after the last file on screen stops shimmering, then goes on to the agent's newest files. Your cursor stays where you left it. Once you press a key, click or scroll, the tree stays where you took it until you leave the pane or press `f`. While the agent works on a file you can see, that file keeps its place as folders open above it, and your cursor's row can move instead.
 
 ### Changed
 

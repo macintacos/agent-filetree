@@ -225,19 +225,21 @@ impl App {
     /// Scrolls so that the row of the folder the cursor's row is in shows too, when both fit.
     pub(super) fn show_folder(&mut self) {
         let cursor = self.view.cursor();
-        let Some(row) = self.rows.get(cursor) else {
-            return;
-        };
-
-        let folder = self.rows[..cursor]
-            .iter()
-            .rposition(|above| above.depth < row.depth);
         let lines = self.tree_lines();
-        if let Some(folder) = folder
+        if let Some(folder) = self.folder_row(cursor)
             && lines.end_of(cursor) - lines.line_of(folder) <= self.view.height().get()
         {
             self.view.lead_with(folder, lines);
         }
+    }
+
+    /// The row of the folder that `row` is in; `None` in the root, which has no row.
+    pub(super) fn folder_row(&self, row: usize) -> Option<usize> {
+        let depth = self.rows.get(row)?.depth;
+
+        self.rows[..row]
+            .iter()
+            .rposition(|above| above.depth < depth)
     }
 
     /// Goes back from a page, or folds the peek under the cursor's file, or collapses the expanded
@@ -333,6 +335,7 @@ impl App {
         // Their ids name nodes of the old tree.
         self.rows.clear();
         self.selection = Selection::default();
+        self.agent_scroll.forget_rows();
         self.repo = None;
         self.watcher_health = WatcherHealth::default();
         self.request_git();
@@ -472,7 +475,7 @@ mod tests {
         let fs = tall_fs();
         let mut app = tall_app_with_big_open(&fs);
 
-        agent_edits(&mut app, &fs, "big/f07");
+        touch(&mut app, ended_edit_of("big/f07", NOW_MS));
         feed(&mut app, "f", &fs);
         app.advance(test_fs::now(), &fs);
 

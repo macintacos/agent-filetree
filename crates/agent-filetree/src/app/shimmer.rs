@@ -21,9 +21,9 @@ use super::row_lines::LineAt;
 use super::{App, Cause, Flow, Notice, ShownTouches, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer, whether a changed file's row moves, whether
-/// a row's menu grows open, whether the tree glides to where a jump goes, whether a fast scroll
-/// slows to its rest, whether a folder's rows come out of it, and whether the tree's rows fade in on
-/// a new root.
+/// a row's menu grows open, whether the tree glides to where a jump or the agent's work takes it,
+/// whether a fast scroll slows to its rest, whether a folder's rows come out of it, and whether the
+/// tree's rows fade in on a new root.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shimmer {
@@ -131,7 +131,7 @@ pub(super) fn is_followed(touch: &Touch, now: SystemTime) -> bool {
 
 /// How long from `now` until `delay` past `at`, an epoch-milliseconds stamp; zero once that
 /// has passed.
-fn due_in(at: u64, delay: Duration, now: SystemTime) -> Duration {
+pub(super) fn due_in(at: u64, delay: Duration, now: SystemTime) -> Duration {
     Duration::from_millis(at)
         .saturating_add(delay)
         .saturating_sub(now.duration_since(UNIX_EPOCH).unwrap_or_default())
@@ -281,8 +281,8 @@ impl App {
 
     /// Brings the tree up to `now` before a frame: cuts one that shows only touched files to those
     /// touched by now, reveals the files the user's newest prompt named and those the agent
-    /// touches, and closes each folder that activity opened `delay_seconds` after the last call
-    /// below it ends.
+    /// touches, closes each folder that activity opened `delay_seconds` after the last call below it
+    /// ends, and scrolls to the agent's work.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         self.end_hover(now);
         // First, because each step below asks what git ignores.
@@ -292,6 +292,8 @@ impl App {
         self.light_on_disk(now, fs);
         self.follow_agent(now, fs);
         self.collapse_due(now);
+        // Before the lights, which start only on rows in view.
+        self.scroll_to_work(now);
         self.note_cascades(now);
         self.note_tallies(now);
         self.note_shift(now);

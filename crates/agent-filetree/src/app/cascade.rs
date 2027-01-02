@@ -1129,6 +1129,7 @@ mod tests {
             ..test_fs::activity(&format!("call_{index}"), Kind::Read, Phase::Started)
         };
         touch(&mut app, read(0, NOW_MS - 600_000));
+        app.give_to_user();
 
         hear(&mut app, read(25, NOW_MS));
         app.advance(at(0), &fs);

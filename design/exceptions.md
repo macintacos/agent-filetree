@@ -29,6 +29,11 @@ reviewer read the departure as intended.
 - **Motion: a touched name glows for eight seconds after its call.** The default gives a
   routine state change 150–300 ms. Nothing moves during the glow. It only fades, at four
   frames a second, so that the files of the last few calls show together.
+- **Arriving data: the agent's work scrolls the tree.** The default keeps the scroll still
+  when data arrives by itself. The user watches the tree from the agent's pane, and a
+  light off screen shows them nothing. The tree scrolls only while the user leaves it
+  alone, only when none of the newest work shows, and a second after the last light on
+  screen at the earliest. The cursor never moves.
 - **Contrast: what is new in the corner comes up from under the floor.** The default gives
   text a floor of 4.5:1. New words and signs start at `ROW_ARRIVES_FROM` of their strength
   and reach their resting colours within 150 ms.

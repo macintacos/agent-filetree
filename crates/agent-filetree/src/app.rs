@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent_directory;
+mod agent_scroll;
 mod arrival;
 mod cascade;
 mod changed;
@@ -261,6 +262,7 @@ pub struct App {
     shimmer: shimmer::ShimmerState,
     cascades: Cascades,
     hands: hands::Hands,
+    agent_scroll: agent_scroll::AgentScroll,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     /// The files the tree was last cut down to; `None` while it shows every file.
@@ -448,6 +450,7 @@ impl App {
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             cascades: Cascades::default(),
             hands: hands::Hands::default(),
+            agent_scroll: agent_scroll::AgentScroll::default(),
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
@@ -827,11 +830,11 @@ impl App {
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// the tree's due move to the agent's directory, a folder that waits to open, the next frame of
-    /// rows that cool, the end of a resting pointer's hover, the end of a tap's wait for a second, a
-    /// change in what the corner or a running call's row says, or a page saying that it is loading;
-    /// `None` while none waits, and off screen, where all of them wait for the pane to show again or
-    /// for an event.
+    /// the tree's due move to the agent's directory, a folder that waits to open, the view's due
+    /// scroll to the agent's work, the next frame of rows that cool, the end of a resting pointer's
+    /// hover, the end of a tap's wait for a second, a change in what the corner or a running call's
+    /// row says, or a page saying that it is loading; `None` while none waits, and off screen, where
+    /// all of them wait for the pane to show again or for an event.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         if !self.is_shown() {
             return None;
@@ -841,6 +844,7 @@ impl App {
             self.next_collapse(now),
             self.next_agent_move(now),
             self.next_reveal(now),
+            self.next_scroll(now),
             self.next_cooling(now),
             self.next_hover_end(now),
             self.next_tap_end(now),
@@ -975,9 +979,11 @@ impl App {
     /// Refreshes `rows` from the tree and the shown family's deleted files whose badges
     /// `[activity]` shows, and puts the cursor where `cause` says, or on its nearest visible
     /// ancestor. A cursor sent to another node scrolls into view. When it stays on what the user
-    /// selected, one row holds its line of the screen: the one under the pointer after a change of
-    /// the user's, and after any other the cursor's, or the pointer's while the cursor is off
-    /// screen. With neither, a view the wheel scrolled stays where it is.
+    /// selected, one row holds its line of the screen. After a change of the user's, that is the one
+    /// under the pointer. After any other, it is the first of these that was on screen and still has
+    /// a row: those the agent works on while the tree is the agent's, the cursor's, the pointer's,
+    /// and the view's first unless it starts at the top. With none, a view that left the cursor
+    /// stays where it is.
     fn refresh_rows(&mut self, cause: Cause) {
         self.note_selection();
         let (selected, goes_to) = match cause {
@@ -986,17 +992,33 @@ impl App {
         };
         let has_jumped = self.has_jumped();
         let lines = self.drawn_lines();
+        let top = match cause {
+            Cause::User(_) => self.drawn_offset(),
+            // A glide goes on to its end, so the row holds the line it is on then.
+            Cause::Agent => self.offset_after_glide(),
+        };
         let place_on_screen = |row: usize| {
-            let line = lines.line_of(row).checked_sub(self.drawn_offset())?;
+            let line = lines.line_of(row).checked_sub(top)?;
             let is_shown = line < self.view.height().get();
             is_shown.then_some((self.rows.get(row)?.key(), line))
         };
-        let cursor = Some(self.view.cursor());
-        let anchor = cursor
-            .filter(|&row| cause == Cause::Agent && place_on_screen(row).is_some())
-            .or_else(|| self.row_under_pointer());
-        let held = anchor.and_then(place_on_screen);
-        let holds_cursor = anchor == cursor;
+        let is_agents_change = cause == Cause::Agent;
+        let places_at_work: Vec<_> = self
+            .rows_to_keep()
+            .filter(|_| is_agents_change)
+            .filter_map(place_on_screen)
+            .collect();
+        let other_places: Vec<_> = [
+            is_agents_change.then(|| self.view.cursor()),
+            self.row_under_pointer(),
+            // A view at the very top stays there, so that a new first row shows.
+            (is_agents_change && top > 0).then(|| lines.row_from(top)),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(place_on_screen)
+        .collect();
+        let cursor_key = self.rows.get(self.view.cursor()).map(Row::key);
 
         let deleted: Vec<&Path> = self
             .store
@@ -1030,10 +1052,17 @@ impl App {
             self.view.move_to(row, lines);
         } else {
             self.view.keep(row, lines);
-            if let Some((key, line)) = held
-                && let Some(row) = self.row_with(key).or(holds_cursor.then_some(row))
-            {
-                let is_held = self.hold_row(row, line);
+            let at_work = places_at_work
+                .into_iter()
+                .find_map(|(key, line)| Some((self.row_with(key)?, line)));
+            let other_place = other_places.into_iter().find_map(|(key, line)| {
+                let cursors_new_row = (Some(key) == cursor_key).then_some(row);
+                Some((self.row_with(key).or(cursors_new_row)?, line))
+            });
+            let is_held = at_work
+                .map(|(row, line)| self.scroll_row_to(row, line))
+                .or_else(|| other_place.map(|(row, line)| self.hold_row(row, line)));
+            if let Some(is_held) = is_held {
                 self.carry_coast();
                 if is_held && !has_jumped {
                     self.keep_rest();

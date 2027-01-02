@@ -516,6 +516,7 @@ mod tests {
         for followed in read_of("docs/d3") {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs());
         }
+        app.give_to_user();
         let frames = frames(&mut app);
 
         let cursor = app.view.cursor();

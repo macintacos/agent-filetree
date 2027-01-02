@@ -1215,10 +1215,14 @@ fn ease_out(age: Duration, takes: Duration) -> u64 {
 /// change.
 pub const GLIDES: Duration = Duration::from_millis(150);
 
-/// How much of its way a glide has gone at `age`, in thousandths.
+/// How long the tree takes to scroll to the agent's work. Longer than a jump, because the user
+/// didn't ask for it and has to follow it with their eyes.
+pub const AGENT_SCROLLS: Duration = Duration::from_millis(240);
+
+/// How much of its way a glide that takes `takes` has gone at `age`, in thousandths.
 #[must_use]
-pub fn glided(age: Duration) -> u64 {
-    ease_out(age, GLIDES)
+pub fn glided(age: Duration, takes: Duration) -> u64 {
+    ease_out(age, takes)
 }
 
 /// How long what a fast scroll has yet to show takes to shrink to about a third. The view rests
@@ -1256,7 +1260,7 @@ pub fn row_arrived(age: Duration, row: u16, rows: u16) -> u16 {
 /// How far up what is new in the corner has come `age` after it first drew, in percent.
 #[must_use]
 pub fn come_up(age: Duration) -> u16 {
-    risen_to(glided(age))
+    risen_to(glided(age, GLIDES))
 }
 
 /// How long the rows of a folder that opens take to unfold from under it.

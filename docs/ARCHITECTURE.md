@@ -546,6 +546,19 @@ the same of a move to another directory, which also needs the tree to be the age
 `App::agent_pointer` names the file off screen that `src/ui/pointer.rs` words for the
 footer's corner.
 
+`src/app/agent_scroll.rs` scrolls the tree to the agent's work. `App::scroll_to_work`,
+called in `App::advance` before the lights start, moves the view and never the cursor. It
+does so when `App::work_out_of_view` finds none of the newest touches on screen, no light
+has moved there for `QUIET` (1 s), other than on what git ignores, and
+`App::agent_turn_in` and `App::has_users_view` leave the tree to the agent, with no page
+or review over it. Without `App::is_shimmer_on`, a touch counts as lit until `FOLLOW_FOR`
+after its call ends. When `f` lands on a file, `AgentScroll::note_asked` starts `QUIET`
+anew and leaves out the touches that had ended by then. `App::center_on` frames the newest
+touch with its folder's row and as many of the others off screen as fit, even where that
+cuts off the cursor's peek. `App::next_scroll` says how long until the next such scroll is
+due, and `App::next_wake` wakes the loop for it. Both run every frame, so until a scroll
+is due they look for the newest touches on the rows on screen alone.
+
 `src/app/step.rs` moves the cursor through a set of files in row order and opens the
 folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` in
 `src/app/changed.rs`. `src/app/menu.rs` holds the row's menu: its items name the actions
@@ -583,9 +596,12 @@ only brings up their text. `Unfold::opening` says how strongly the folder above 
 lit, which `TreeView::draw_opening` draws in the colour of the newest call at work inside
 it.
 
-A jump runs on a clock, over `theme::GLIDES`. These start no glide: a finger's swipe, a
-single step, a row held in place as others come or go, a change of the tree's height, and
-anything without `App::is_shimmer_on`.
+A jump runs on a clock, over `theme::GLIDES`, and a scroll to the agent's work over
+`theme::AGENT_SCROLLS`, which `App::glide_from` starts. Rows that come or go above a glide
+leave it to finish, because `App::refresh_rows` with `Cause::Agent` holds a row at
+`App::offset_after_glide`. These start no glide: a finger's swipe, a single step, a row
+held in place as others come or go, a change of the tree's height, and anything without
+`App::is_shimmer_on`.
 
 A scroll has no clock, because the next turn can come at any time. `Coast` keeps how many
 rows are left to show, adds each turn to them, and has `theme::coasted` shrink them by the
@@ -608,14 +624,16 @@ drawn.
 before every frame. While folders may open, `App::follow_agent` reveals each file of the
 shown family whose touch `Touch::reveals`, until `FOLLOW_FOR` (3 s) after its call ends.
 `Tree::sift` opens the folders above it to that file alone, and `App::refresh_rows` with
-`Cause::Agent` keeps the cursor on its line of the screen and on `App::selection`, what
-the user last put it on. Only while the cursor is off screen does the row under the
-pointer keep its line instead. So a cursor on `crates` whose row becomes `crates/core` is
-on `crates` again once the row splits. A call that creates a file is heard before the
-watcher lists the file, so a touch counts as revealed only once its row is there. Every
-jump to a file, `f`'s and those of the modules below, ends with `App::show_folder`, which
-scrolls the folder's row onto the screen when both fit. `src/app/on_disk.rs` gives the
-files the watcher sees change while a command runs to that command's call, through
+`Cause::Agent` keeps the cursor on `App::selection`, what the user last put it on, and one
+row on its line of the screen. That is the first of these that was on screen and still has
+a row after the refresh: each of `App::rows_to_keep`, which the agent works on while the
+tree is its own, the cursor's, the one under the pointer, and the view's first row unless
+the view is at the top. So a cursor on `crates` whose row becomes `crates/core` is on
+`crates` again once the row splits. A call that creates a file is heard before the watcher
+lists the file, so a touch counts as revealed only once its row is there. Every jump to a
+file, `f`'s and those of the modules below, ends with `App::show_folder`, which scrolls
+the folder's row onto the screen when both fit. `src/app/on_disk.rs` gives the files the
+watcher sees change while a command runs to that command's call, through
 `Store::files_changed`, which leaves no badge and reveals each. It lists the folders they
 changed in, or none when there are more than `FOUND_LIMIT` (200). `Store::changed_below`
 lights the row of a file that git ignores, or of the first closed folder on the way down
@@ -634,10 +652,11 @@ or a menu, a new root's tree or a change in the corner still on its way in the f
 screen, so the frame that clears them is always drawn. A name that only glows after its
 call draws every `COOLING_FRAME` (250 ms) instead. One sleep wakes the loop at
 `App::next_wake(now)`, the soonest of the next auto-collapse, the next second a row counts
-for a running call while the shimmer is off, a due move to the agent's directory, a folder
-waiting to open and the end of a tap's wait for a second. A faster tick runs in its place
-only while `App::is_gliding()` or `App::is_stroking(drawn_at)`, so nothing runs while
-nothing is lit, moving, opening, gliding or waiting.
+for a running call while the shimmer is off, a due move to the agent's directory, a due
+scroll to its work, a folder waiting to open and the end of a tap's wait for a second. A
+faster tick runs in its place only while `App::is_gliding()` or
+`App::is_stroking(drawn_at)`, so nothing runs while nothing is lit, moving, opening,
+gliding or waiting.
 
 `src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
 cell's place: `Shimmer::look` says how far a cell's text and ground have gone, and
@@ -902,15 +921,15 @@ arm in `App::click_target`. A left press records its target and what the row or 
 shows, a path or a call, and the release clicks that when it is over the same cells,
 because the rows can change in between. After a user's change that leaves the cursor on
 its node, `App::refresh_rows` holds the pointed row on its line with `View::hold`. After
-any other cause it holds the cursor's row while that is on screen, so rows can slide under
-the pointer. `App::note_shift`, at the end of `App::advance`, clears the hover when
-another row or feed line has slid there. A press within `SHIFT_GRACE` of that goes to the
-one that was there before. The wheel scrolls the tree with `View::wheel`, which leaves the
-cursor behind until something moves it. `App::reachable_at` leaves out the targets a
-palette or the menu covers, for a press and for a hover alike, so nothing lights that a
-click cannot use. `Mouse::spent` remembers the last clicked key, list item or corner's
-words for a call until the pointer moves, so what its click uncovers neither lights nor
-takes the second click of a double-click.
+any other cause it holds the row the agent works on or the cursor's while one is on
+screen, so rows can slide under the pointer. `App::note_shift`, at the end of
+`App::advance`, clears the hover when another row or feed line has slid there. A press
+within `SHIFT_GRACE` of that goes to the one that was there before. The wheel scrolls the
+tree with `View::wheel`, which leaves the cursor behind until something moves it.
+`App::reachable_at` leaves out the targets a palette or the menu covers, for a press and
+for a hover alike, so nothing lights that a click cannot use. `Mouse::spent` remembers the
+last clicked key, list item or corner's words for a call until the pointer moves, so what
+its click uncovers neither lights nor takes the second click of a double-click.
 
 What a click, a drag of the rule and the wheel do to the feed is in `src/app/feed.rs`. The
 rule is the one control that acts on the press. A feed that doesn't hold the keys stays on

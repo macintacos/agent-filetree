@@ -1,11 +1,11 @@
-//! The tree's scroll and its cursor gliding to where a jump sent them, and the tree or a page
-//! slowing to where the wheel sent it.
+//! The tree's scroll and its cursor gliding to where a jump or the agent's work sent them, and the
+//! tree or a page slowing to where the wheel sent it.
 
 use std::num::NonZeroUsize;
 use std::ops::Add;
 use std::time::{Duration, SystemTime};
 
-use agent_filetree::theme::{self, GLIDES};
+use agent_filetree::theme::{self, AGENT_SCROLLS, GLIDES};
 use agent_filetree::tree::RowKey;
 
 use super::App;
@@ -25,6 +25,8 @@ pub(super) struct Glide {
     /// How far from its rest it set out.
     from: Distance,
     clock: FrameClock,
+    /// How long it takes.
+    takes: Duration,
     /// How far from its rest the frame being drawn shows it.
     to_go: Distance,
     /// The wheel's part of that. A page keeps its own `Coast`.
@@ -128,9 +130,9 @@ impl Add for Distance {
 impl Glide {
     fn to_go_at(&self, now: SystemTime) -> Distance {
         self.clock
-            .age(now, GLIDES)
+            .age(now, self.takes)
             .map_or(Distance::default(), |age| {
-                self.from.after(theme::glided(age))
+                self.from.after(theme::glided(age, self.takes))
             })
     }
 }
@@ -143,12 +145,11 @@ impl App {
         let to_go = self.glide.to_go_at(now) + self.tree_coast();
         if let Some(moved) = self.distance_since_last_frame() {
             let height = self.view.height().get().cast_signed();
-            self.glide.clock = FrameClock::started_at(now - HEAD_START);
-            self.glide.from = Distance {
+            let from = Distance {
                 scroll: (to_go.scroll + moved.scroll).clamp(-height, height),
                 cursor: (to_go.cursor + moved.cursor).clamp(-height, height),
             };
-            self.glide.coast_of_tree = Coast::default();
+            self.start_glide(from, GLIDES, now);
         }
 
         self.coast(now);
@@ -159,6 +160,32 @@ impl App {
         if self.glide.coast_of_tree.rows_to_go() != last_to_go {
             self.rest_pointer();
         }
+    }
+
+    /// Glides from where the view is drawn to where it rests now, after the agent's work scrolled it
+    /// from `rested_at`. The cursor stays on its row all the way.
+    pub(super) fn glide_from(&mut self, rested_at: usize, now: SystemTime) {
+        if self.glide.rest.is_none() || !self.is_shimmer_on() {
+            return;
+        }
+
+        let to_go = self.glide.to_go_at(now) + self.tree_coast();
+        let moved = rested_at.cast_signed() - self.offset().cast_signed();
+        let height = self.view.height().get().cast_signed();
+        let scroll = (to_go.scroll + moved).clamp(-height, height);
+        let from = Distance {
+            scroll,
+            cursor: -scroll,
+        };
+        self.start_glide(from, AGENT_SCROLLS, now);
+        self.keep_rest();
+    }
+
+    fn start_glide(&mut self, from: Distance, takes: Duration, now: SystemTime) {
+        self.glide.clock = FrameClock::started_at(now - HEAD_START);
+        self.glide.from = from;
+        self.glide.takes = takes;
+        self.glide.coast_of_tree = Coast::default();
     }
 
     /// Works out how far from their rests the wheel has the frame at `now` draw the tree and the
@@ -235,11 +262,33 @@ impl App {
         lines.line_of(row) == self.offset() + line
     }
 
+    /// [`App::hold_row`] for a row that goes before the cursor's, which it leaves where that puts it,
+    /// with its peek cut off or off screen.
+    pub(super) fn scroll_row_to(&mut self, row: usize, line: usize) -> bool {
+        let lines = self.tree_lines();
+        let (from, to) = (self.offset(), lines.line_of(row).saturating_sub(line));
+        let direction = if to < from {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
+        self.view.wheel(direction, to.abs_diff(from), lines);
+
+        lines.line_of(row) == self.offset() + line
+    }
+
     /// The first of [`App::drawn_lines`] that the frame being drawn shows.
     pub fn drawn_offset(&self) -> usize {
         self.offset()
             .saturating_add_signed(self.glide.to_go.scroll)
             .saturating_sub(self.lines_to_unfold_above())
+    }
+
+    /// [`App::drawn_offset`] as it will be once a glide under way has ended.
+    pub(super) fn offset_after_glide(&self) -> usize {
+        let to_glide = self.glide.to_go.scroll - self.glide.coast_of_tree.rows_to_go();
+
+        self.drawn_offset().saturating_add_signed(-to_glide)
     }
 
     /// The row the frame being drawn has the cursor on.

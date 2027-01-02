@@ -17,9 +17,13 @@ folder. It changes root when you switch sessions, and when the agent moves to
 
 ### Following the agent's files
 
-The tree opens closed folders to the files the agent works on, and lights them. It never
-moves your cursor. The cursor stays on the row where you left it, and that row stays on
-the same line of the screen while folders open around it.
+The tree opens closed folders to the files the agent works on, lights them, and
+[scrolls to them](#scrolling-to-the-agents-files) when none of the newest is on screen. It
+never moves your cursor. The cursor stays on the row where you left it. As folders open,
+one row stays on the same line of the screen: a file there that the agent is working on,
+or else the cursor's row. Once you
+[press a key, click or scroll](#scrolling-to-the-agents-files), the cursor's row comes
+first.
 
 - **What opens a folder:** a call that reads, changes or commits a file opens the folders
   above it, even when the call fails. So does a file that
@@ -58,6 +62,34 @@ read when it has changed none. An open page follows along.
 `]c` and `[c` go through the changes in those files instead of the files. With neither a
 peek nor a page open, `]c` starts at the cursor's file when it has changes, and opens its
 peek there.
+
+### Scrolling to the agent's files
+
+When none of the files the agent is working on now, or else the last ones it worked on, is
+on screen, the tree scrolls to them in 0.24 seconds. The newest file comes into view with
+its folder, and with the agent's other files off screen that fit around it.
+
+The tree then stays while a call runs on a file there, and for a full second after the
+last [light](#shimmer) on screen goes out. The glow that a light leaves doesn't count.
+Work elsewhere doesn't move the tree sooner. If the agent's newest work is off screen by
+then, the tree scrolls to it. It doesn't go back to files it missed in between, which keep
+their signs and their lines in the feed.
+
+- **Once you press a key, click or turn the wheel,** the tree stays where you took it. It
+  scrolls to the agent's files again under the same conditions as it
+  [moves to another directory](#following-the-agents-directory), such as when you leave
+  the pane or press `f`.
+- **After you press `f`,** the tree stays on that file for at least a second. It doesn't
+  go to work that had ended before you pressed it.
+- **While a review is open,** the tree behind it doesn't scroll.
+- **While the pointer moves over the tree,** and for two seconds after, it doesn't scroll.
+- **Your cursor can end up off screen.** The next key that moves it scrolls back to it.
+- **Files that git ignores** neither make the tree scroll nor keep it where it is, unless
+  you [show activity on them](config.md#config-keys).
+- **With `[shimmer] enabled = false`,** the tree goes there in one step, and stays until
+  four seconds after the last call on a file on screen ends. No setting stops the
+  scrolling itself.
+- **In a root you picked yourself,** the tree still scrolls to the agent's files there.
 
 ### Following the agent's directory
 
@@ -1455,11 +1487,12 @@ In tmux, and wherever the backgrounds end at a whole column, the corners are squ
 background reaches past its rows.
 
 When you change the rows without moving the cursor, the row under the pointer keeps its
-line of the screen. When the agent, git or the disk changes them, the cursor's row keeps
-its line instead, so other rows can move under the pointer. The row under the pointer
-keeps its line then only while the cursor is off screen. When something moves the rows
-under the pointer, or a new call moves the feed's lines, the highlight goes until you move
-the pointer, and a press within 200 ms still goes to the row or line that was there.
+line of the screen. When the agent, git or the disk changes them,
+[the agent's file or the cursor's row](#following-the-agents-files) keeps its line
+instead, so other rows can move under the pointer. The row under the pointer keeps its
+line then only while neither of those is on screen. When something moves the rows under
+the pointer, or a new call moves the feed's lines, the highlight goes until you move the
+pointer, and a press within 200 ms still goes to the row or line that was there.
 
 ### A finger
 
