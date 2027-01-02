@@ -2,22 +2,31 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
-## Unreleased
+## 0.4.0
+
+agent-filetree 0.4.0 lets you comment on a line of any changed file from the file's own page, give each comment a type and suggest the code you want instead. It also shows all that the branch changed in a file's diff, and scrolls the tree to the files the agent works on.
 
 ### Added
 
 - **Gives each review comment a type.** In the box you type a comment in, press Tab to pick `Feedback`, `Issue`, `Question` or `Nit`, or click one. The agent's prompt names it.
-- **Suggests code in a review comment.** Press `s` on a line or a selection, or Ctrl-G while you type a comment, and change the code to what it should be. The agent gets it as the code to put there.
+- **Suggests code in a review comment.** Press `s` on a line or a selection, or Ctrl-G while you type a comment, and change the code to what it should be. The agent gets it as the code to put there. To suggest deleting the lines, empty the code and press Backspace once more.
 - **Comments straight from a file.** Press `c` on a line of a file's page, or on a changed file in the tree, and the review opens there with the box ready. `r` also opens the review on the file or line you were on.
 - **Opens the file you are on with `e`, wherever you are.** It now works on the file of a call in the activity, on that call's page and on a match of a text search, and opens at the line. In Rex, the keys on screen name it for every file. On a deleted file it opens nothing and says `this file is gone`.
-- **Scrolls to the files the agent works on** when its newest ones are all off screen, so you can watch it work without scrolling yourself. The tree stays there until a second after the last file on screen stops shimmering, then goes on to the agent's newest files. Your cursor stays where you left it. Once you press a key, click or scroll, the tree stays where you took it until you leave the pane or press `f`. While the agent works on a file you can see, that file keeps its place as folders open above it, and your cursor's row can move instead.
+- **Scrolls to the files the agent works on** when its newest ones are all off screen, so you can watch it work without scrolling yourself. The tree stays there until a second after the last file on screen stops shimmering, then goes on to the agent's newest files. Your cursor stays where you left it. Once you press a key, click or scroll, the tree stays where you took it until you leave the pane or press `f`. While the agent works on a file you can see, that file keeps its place as folders open above it, and your cursor's row can move instead. No setting turns the scrolling off, but with `enabled = false` under `[shimmer]` the tree gets there in one step.
 
 ### Changed
 
 - **Uses your `$EDITOR`** when you press `e`, and `nvim` without one. It used to be `nvim` unless you set `command` under `[editor]`, which still comes first.
-- **Compares a file with the start of the branch.** A file's peek and page, and the page of a call, now show all that the branch changed, committed or not. They used to show only what changed since the last commit.
+- **Compares a file with the start of the branch.** A file's peek and page, and the page of a call, now show all that the branch changed, committed or not. They used to show only what changed since the last commit. The counts on the tree's rows are still of uncommitted lines only, so they can be lower.
 - **Takes the key `c`** in the tree and on a page, and `s` in a review. If your `[keymap]` already gives `c` to another action, the tree doesn't start until you change that. The error names both actions.
 - Names each file in a review's prompt by its path from the folder the agent's session started in, such as `src/app.rs:L52`. It used to be the whole path from the top of your disk.
+
+### Fixed
+
+- Shows the diff of a moved file on the page of the call that moved it. The page used to look at the file's old path, where nothing is left.
+- Puts the cursor on the line a comment was about when you press `S` with the cursor on that comment. The cursor used to be left on nothing.
+
+**Full Changelog**: https://github.com/macintacos/agent-filetree/compare/v0.3.0...v0.4.0
 
 ## 0.3.0
 
