@@ -138,7 +138,7 @@ impl PeekView<'_> {
             }
             PeekRow::Line(index) => kind = self.draw_code(index, indent, area, buf),
             PeekRow::Notice => {
-                if let Some(notice) = page::notice(self.content, text.width, glyphs) {
+                if let Some(notice) = page::notice(self.app, self.content, text.width) {
                     let notice = Line::styled(notice, quiet);
                     buf.set_line(text.x, text.y, &notice, text.width);
                 }
@@ -255,17 +255,22 @@ fn place_forms(place: Place, glyphs: &Glyphs) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
+    use std::path::Path;
     use std::sync::Arc;
 
+    use agent_filetree::follow::Followed;
     use agent_filetree::preview::{Patch, PreviewDone};
     use agent_filetree::rex::Request;
     use agent_filetree::theme::{GlyphSet, Shades};
+    use agent_filetree_core::{Kind, Phase};
     use crossterm::event::Event;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
 
     use super::*;
+    use crate::app::look::tests::place_in_rex;
+    use crate::app::touch::tests::touch_at;
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs::{self, patch_line as line};
     use crate::ui::tests::{
@@ -291,6 +296,7 @@ mod tests {
                     line(LineKind::Hunk, 90, ""),
                     line(LineKind::Added, 90, "// end"),
                 ],
+                ..Patch::default()
             },
             truncated: false,
         }
@@ -423,7 +429,11 @@ mod tests {
 
     /// The last row of the peek, and where it is.
     fn last_row(app: &mut App, width: u16) -> (u16, String) {
-        let terminal = render_sized(app, width, 30);
+        last_row_in(app, (width, 30))
+    }
+
+    fn last_row_in(app: &mut App, (width, height): (u16, u16)) -> (u16, String) {
+        let terminal = render_sized(app, width, height);
         peek_rows(app, &terminal).pop().unwrap()
     }
 
@@ -508,16 +518,58 @@ mod tests {
     #[test]
     fn a_click_on_a_key_under_the_peek_does_what_the_key_does() {
         let mut app = peeking(edited());
+        place_in_rex(&mut app);
         let (y, keys) = last_row(&mut app, 34);
-        assert_eq!(keys.trim_end(), "` enter page  h close");
+        assert_eq!(keys.trim_end(), "` enter page  e edit  h close");
 
-        click_at(&mut app, (14, y), 0);
+        click_at(&mut app, (22, y), 0);
         assert!(app.peek().is_none());
 
         let mut app = peeking(edited());
         last_row(&mut app, 34);
         click_at(&mut app, (3, y), 0);
         assert!(app.is_page_covering());
+    }
+
+    #[test]
+    fn a_peeks_keys_are_for_its_file_while_the_feed_or_another_row_has_the_cursor() {
+        let fs = test_fs::fixture_fs();
+        let readme = Path::new(test_fs::ROOT).join("README.md");
+        // A call that names no file, so that only the peek's can be named or edited.
+        let nameless = test_fs::activity("2", Kind::Shell, Phase::Succeeded);
+        // A fingertip on the row below means the key above it.
+        let presses = [
+            (click_at as fn(&mut _, _, _) -> _, 0),
+            (touch_at, 0),
+            (touch_at, 1),
+        ];
+        for (keys, (press_at, below)) in ["<C-w>j", "gg"]
+            .into_iter()
+            .flat_map(|keys| presses.map(|it| (keys, it)))
+        {
+            let mut app = peeking(edited());
+            let called = Followed::Activity(vec![nameless.clone()]);
+            flow_for_event(&mut app, AppEvent::Followed(called), &fs);
+            place_in_rex(&mut app);
+            press(&mut app, keys);
+            // The open feed leaves the peek room for its keys.
+            let pane = (34, 50);
+
+            let (y, row) = last_row_in(&mut app, pane);
+            assert_eq!(row.trim_end(), "` enter page  e edit  h close", "{keys}");
+            press_at(&mut app, (15, y + below), 0);
+            let requests = app.take_rex_requests();
+            let [Request::Float(float)] = &requests[..] else {
+                panic!("expected an edit, got {requests:?}");
+            };
+            assert_eq!(float.command.last().map(Path::new), Some(&*readme));
+            assert!(!app.is_feed_active(), "{keys}");
+
+            press(&mut app, keys);
+            let (y, _) = last_row_in(&mut app, pane);
+            press_at(&mut app, (22, y + below), 1000);
+            assert!(app.peek_row().is_none(), "{keys}");
+        }
     }
 
     #[test]

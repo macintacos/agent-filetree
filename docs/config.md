@@ -62,6 +62,7 @@ toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
 review = ["r"]
 comment = ["c"]
+suggest = ["s"]
 comment_on_file = ["C"]
 delete_comment = ["d"]
 next_comment = ["]r"]
@@ -143,7 +144,7 @@ header = ""
 footer = ""
 
 [editor]
-command = "nvim"
+# command = "nvim" # when unset: $EDITOR, or else nvim
 ```
 
 ## Config keys
@@ -173,7 +174,7 @@ command = "nvim"
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](behaviour.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
 | `review.header` | `""` | text that goes above the comments a [review](behaviour.md#handing-the-comments-over) hands to the agent, with a blank line between, such as `"Fix these, then run the tests."`; a blank one adds nothing | `src/review.rs` |
 | `review.footer` | `""` | the same, below the comments | `src/review.rs` |
-| `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
+| `editor.command` | `$EDITOR`, or else `"nvim"` | a program's name or path, never blank, passed as one argument and never split, so put its arguments in a wrapper script; `$EDITOR`, as it was when the companion started, can hold arguments, such as `emacs -nw`; either runs as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; the program must run in a terminal and take a line as `+12`; Rex starts it with your login shell's environment, so it must be on that `PATH` | `src/launch.rs` |
 
 `theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
 boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8, or where
@@ -285,7 +286,7 @@ Keys are written in vim's notation, one string per key sequence:
   Neither may equal or start the other. While the feed holds the keys, these two take
   their sequences and the other action's keys don't fire, so `inspect = ["qq"]` stops `q`
   leaving the feed. Elsewhere the other action's keys work as usual. The same goes for the
-  actions that work only in a [review](reference.md#review), from `comment` to
+  actions that work only in a [review](reference.md#review), from `suggest` to
   `copy_comments` in the defaults above. While a review is open, they take their sequences
   and the other action's keys don't fire. So `d` deletes a comment there, and switches a
   page's view elsewhere.

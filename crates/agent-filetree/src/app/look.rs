@@ -661,7 +661,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::rex::{Device, ReportedState, Visibility, Window};
     use crossterm::event::Event;
@@ -700,6 +700,15 @@ pub(super) mod tests {
             share: Some(share),
             visibility: Visibility::Shown,
         }
+    }
+
+    /// Has Rex say it holds the pane, in a window with no room for a look.
+    pub(crate) fn place_in_rex(app: &mut App) {
+        let place = Place {
+            share: None,
+            ..place(RIGHT)
+        };
+        hear(app, News::Place(Some(place)));
     }
 
     /// Has Rex say the pane sits beside the agent's.

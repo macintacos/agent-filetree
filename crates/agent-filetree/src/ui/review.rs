@@ -20,7 +20,7 @@ use ratatui::widgets::Block;
 use super::tree_view::counts_text;
 use super::{MARGIN, footer, keys, look, printable};
 use crate::app::{
-    App, BESIDE_MIN_WIDTH, Hint, LookAreas, Review, ReviewPart, ReviewRoom, Standing,
+    App, BESIDE_MIN_WIDTH, Hint, LookAreas, QUIT, Review, ReviewPart, ReviewRoom, Standing,
 };
 
 /// The columns of the list beside the diff in a wide pane, margins included.
@@ -142,8 +142,11 @@ fn draw_alone(frame: &mut Frame, app: &mut App, pane: Rect) -> Rect {
 /// The hints that fit a line `width` cells wide beside what the agent does, from its right end: the
 /// way back, then the rest with the most useful last, so that it comes first on screen.
 fn hints_from_right(app: &App, width: u16) -> Vec<Hint> {
-    let mut hints = app.review_hints();
-    let Some(back) = hints.pop() else {
+    let (back, hints): (Vec<Hint>, Vec<Hint>) = app
+        .review_hints()
+        .into_iter()
+        .partition(|hint| hint.action == &QUIT);
+    let [back] = back[..] else {
         return Vec::new();
     };
 
@@ -242,7 +245,7 @@ fn lines_words(anchor: Option<&Anchor>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::review::{ReviewFile, ReviewNews};
+    use agent_filetree::review::{CommentKind, ReviewFile, ReviewNews};
     use agent_filetree::rex::{Device, News};
     use agent_filetree::theme::Ground;
     use crossterm::event::{MouseButton, MouseEventKind};
@@ -253,7 +256,7 @@ mod tests {
     use super::*;
     use crate::app::review::tests::{SPLIT, file, reviewing};
     use crate::app::touch::tests::{swipe, tap_at};
-    use crate::app::{AppEvent, SideRow, flow_for_event};
+    use crate::app::{AppEvent, Editor, SideRow, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
         click_at, mouse_at, press, render_sized, row_text, typed, van_helsing_shades,
@@ -364,10 +367,131 @@ mod tests {
 
         insta::assert_snapshot!(terminal.backend());
         let row = row_with(&terminal, "once.");
-        let start = row_text(&terminal, row).chars().position(|it| it == 'o');
-        let end = u16::try_from(start.unwrap() + "once.".len()).unwrap();
+        let text = row_text(&terminal, row);
+        let before = text[..text.find("once.").unwrap()].chars().count();
+        let end = u16::try_from(before + "once.".len()).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
         assert_eq!((cursor.x, cursor.y), (end, row));
+    }
+
+    #[test]
+    fn draws_what_a_comment_suggests() {
+        let mut app = reviewing(files(), SPLIT);
+        press(
+            &mut app,
+            "js<BS>.unwrap();<Up>It<Space>can<Space>fail.<Tab>",
+        );
+        insta::assert_snapshot!("suggestion_typed", draw(&mut app, WIDE).backend());
+
+        press(&mut app, "<C-s>");
+        insta::assert_snapshot!("suggestion_kept", draw(&mut app, NARROW).backend());
+    }
+
+    #[test]
+    fn code_left_empty_is_one_blank_line_until_it_deletes_the_lines() {
+        let mut app = reviewing(vec![file("a.rs", "@1 \n+let a;")], SPLIT);
+        press(&mut app, "s<C-u>");
+        let terminal = draw(&mut app, WIDE);
+        let suggests = row_with(&terminal, "suggests");
+        assert!(!row_text(&terminal, suggests).contains("no lines"));
+        assert_eq!(row_with(&terminal, "^s save"), suggests + 2);
+
+        press(&mut app, "<BS>");
+        let mut terminal = draw(&mut app, WIDE);
+        let suggests = row_with(&terminal, "suggests no lines here");
+        assert_eq!(row_with(&terminal, "^s save"), suggests + 1);
+        assert_eq!(terminal.get_cursor_position().unwrap().y, suggests);
+
+        // A press there gets the caret back from the words.
+        press(&mut app, "<Up>");
+        let text = row_text(&terminal, suggests);
+        let x = text[..text.find("suggests").unwrap()].chars().count();
+        click_at(&mut app, (u16::try_from(x).unwrap(), suggests), 0);
+        press(&mut app, "x");
+        assert_eq!(app.review().editor().unwrap().code(), Some("x"));
+    }
+
+    #[test]
+    fn the_list_names_a_comment_without_words_by_its_code() {
+        for (keys, words) in [
+            ("js!<C-s>", "sessions.rs:47  suggests let guar"),
+            ("js<C-u><BS><C-s>", "sessions.rs:47  suggests no lines"),
+        ] {
+            let mut app = reviewing(files(), SPLIT);
+            press(&mut app, keys);
+            row_with(&draw(&mut app, WIDE), words);
+        }
+    }
+
+    #[test]
+    fn a_press_in_the_box_puts_the_caret_there() {
+        for is_by_finger in [false, true] {
+            let mut app = reviewing(files(), SPLIT);
+            if is_by_finger {
+                let found = AppEvent::Rex(News::Device(Device::Touchscreen));
+                flow_for_event(&mut app, found, &test_fs::fixture_fs());
+            }
+            draw(&mut app, WIDE);
+            press(&mut app, "jcWhy?<C-g>");
+
+            // The words, the row that says it suggests code, and the code.
+            for (below_title, words) in [(2, "hy?"), (3, "gests"), (4, "guard")] {
+                let terminal = draw(&mut app, WIDE);
+                let row = row_with(&terminal, "Comment on line 47") + below_title;
+                let text = row_text(&terminal, row);
+                let x = text[..text.find(words).unwrap()].chars().count();
+                let x = u16::try_from(x).unwrap();
+                let millis = u64::from(below_title) * 1_000;
+                if is_by_finger {
+                    tap_at(&mut app, (x + MARGIN.horizontal, row), millis);
+                } else {
+                    click_at(&mut app, (x, row), millis);
+                }
+                let is_open = app.review().editor().is_some();
+                assert!(is_open, "{words:?}, by finger: {is_by_finger}");
+                press(&mut app, "_");
+            }
+
+            let editor = app.review().editor().unwrap();
+            assert_eq!(editor.text(), "W__hy?");
+            let code = "        let _guard = self.lock.read();";
+            assert_eq!(editor.code(), Some(code));
+        }
+    }
+
+    #[test]
+    fn suggested_code_lies_on_the_tint_of_new_lines() {
+        let shades = van_helsing_shades();
+        for (keys, rest) in [("js!", Ground::Open), ("js!<C-s>j", Ground::Hover)] {
+            let mut app = reviewing(files(), SPLIT);
+            app.set_shades(&shades);
+            press(&mut app, keys);
+            let terminal = draw(&mut app, WIDE);
+
+            let row = row_with(&terminal, "read();!");
+            let ground = terminal.backend().buffer()[(60, row)].bg;
+            let tint = shades.over(Ground::Added, rest, Color::Reset).unwrap();
+            assert_eq!(Some(ground), tint.bg, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_type_picks_it() {
+        // A narrow box shows the one it has, where a click takes the next.
+        for (size, words) in [(WIDE, "Issue"), ((26, 16), "Feedback")] {
+            let mut app = reviewing(files(), SPLIT);
+            draw(&mut app, size);
+            press(&mut app, "]cc");
+            let terminal = draw(&mut app, size);
+            let row = row_with(&terminal, "tab type");
+            let text = row_text(&terminal, row);
+            let x = text[..text.find(words).unwrap()].chars().count();
+
+            click_at(&mut app, (u16::try_from(x).unwrap(), row), 0);
+
+            let kind = app.review().editor().map(Editor::kind);
+            assert_eq!(kind, Some(CommentKind::Issue), "{words}");
+        }
     }
 
     #[test]

@@ -191,13 +191,17 @@ fn hook() -> ExitCode {
 fn run(cli: &Cli) -> anyhow::Result<End> {
     let root = resolve_root(&cli.root)?;
 
-    let sections = load_config_file(
+    let mut sections = load_config_file(
         config::path(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME")).as_deref(),
     )?;
 
     let state_home = agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
         .context("set XDG_STATE_HOME or HOME so agent-filetree has somewhere to write its log")?;
     let _log_guard = logging::init(&logging::log_dir(&state_home), cli.log_level)?;
+
+    sections.editor = sections
+        .editor
+        .or_from_env(env::var("EDITOR").ok().as_deref());
     let sources = Sources {
         zoxide: "zoxide".into(),
         history: recent::history_file(&state_home),
@@ -882,6 +886,7 @@ mod tests {
         ("Space", "inspect"),
         ("r", "review"),
         ("c", "comment"),
+        ("s", "suggest"),
         ("C", "comment_on_file"),
         ("x", "viewed"),
         ("S", "submit_review"),

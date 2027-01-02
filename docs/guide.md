@@ -46,7 +46,8 @@ This setup works well:
   34 columns are enough, which is about 100 columns shared between the two. To give it a
   different share, set the plugin's [`ratio`](config.md#plugin-options).
 - **A Nerd Font**, so the icons draw. If you see boxes instead, set `glyphs` as below.
-- **Your own editor**, for when you open a file from the tree. The default is `nvim`.
+- **Your own editor**, for when you open a file from the tree. The companion uses
+  `$EDITOR`, or `nvim` without one.
 - **Two optional tools**, which the tree uses when it finds them:
   - [ripgrep](https://github.com/BurntSushi/ripgrep) searches file contents.
   - [zoxide](https://github.com/ajeetdsouza/zoxide) ranks the folders you can jump to.
@@ -56,7 +57,7 @@ Most people need these two at most:
 
 ```toml
 [editor]
-command = "vim"
+command = "vim" # only for another than $EDITOR
 
 [theme]
 glyphs = "plain" # only for a terminal without a Nerd Font
@@ -108,8 +109,8 @@ These keys are enough to start with:
 - <kbd>?</kbd> lists every key. Press one there to run it, or <kbd>/</kbd> to filter.
 
 You don't have to remember them. The row above the bottom one names the most useful keys
-for where you are, such as `l peek  ↵ page  space fullscreen` on a file, and it changes as
-you move. You can click them too.
+for where you are, such as `l peek  ↵ page  e edit  space fullscreen` on a file, and it
+changes as you move. You can click them too.
 
 When a key here has two characters, such as <kbd>]c</kbd>, press one after the other. A
 capital letter, such as <kbd>A</kbd>, is Shift and that letter.
@@ -162,7 +163,8 @@ Press it again to close it.
    file, so this one key walks through everything the agent changed. <kbd>[c</kbd> goes
    back.
 4. Press <kbd>l</kbd> again for the file's page, which fills the tree's pane. <kbd>d</kbd>
-   switches between the diff and the whole file, on the same line.
+   switches between the diff and the whole file, on the same line. The diff holds all that
+   the branch changed in the file, including what the agent has already committed.
 5. Press <kbd>Space</kbd> for `fullscreen`: the file takes the whole Rex window, with the
    tree still beside it. Press <kbd>Space</kbd> again to put everything back.
 
@@ -176,25 +178,36 @@ Do this when the agent has finished something and you want to read all of it, th
 back what should change.
 
 1. Press <kbd>r</kbd>. Beside an agent in Rex, the review takes the whole window: a list
-   of the changed files, and next to it one diff that holds them all. In a narrow pane you
-   see the list first: press <kbd>l</kbd> for the diff.
+   of the changed files, and next to it one diff that holds them all. It starts at the
+   file your cursor was on. In a narrow pane where you see the list first, press
+   <kbd>l</kbd> for the diff.
 2. Press <kbd>]c</kbd> to go from change to change. After a file's last change it goes on
    to the next file.
 3. Press <kbd>c</kbd> on a line to comment on it. A box opens under the line. Type what
-   you want changed, then press `Ctrl-s` to save it. `Esc` keeps it as a draft instead,
-   which step 6 leaves out.
+   you want changed. `Tab` picks what kind of comment it is: `Feedback`, `Issue`,
+   `Question` or `Nit`. Then press `Ctrl-s` to save it. `Esc` keeps it as a draft instead,
+   which step 7 leaves out.
 4. To comment on several lines, press <kbd>v</kbd> on the first, <kbd>j</kbd> down to the
    last, then <kbd>c</kbd>. <kbd>C</kbd> comments on the whole file.
-5. Press <kbd>x</kbd> when you are done with a file. It closes, and the cursor goes to the
+5. To show the agent the code you want, press <kbd>s</kbd> instead of <kbd>c</kbd>. The
+   box opens with the line, or the lines you selected, for you to edit. In a box that is
+   open already, `Ctrl-g` adds them. Press the up arrow to go from the code to your words
+   above it. In the code `Tab` indents, so use `Shift-Tab` there to change the type.
+6. Press <kbd>x</kbd> when you are done with a file. It closes, and the cursor goes to the
    next file you haven't viewed.
-6. Press <kbd>S</kbd>. Your saved comments appear in the agent's prompt, each with its
-   file and lines, and the keyboard goes there too. Add anything you like, then send it.
+7. Press <kbd>S</kbd>. Your saved comments appear in the agent's prompt, each with its
+   file, lines and type, and the keyboard goes there too. Add anything you like, then send
+   it.
 
-You can stop halfway: <kbd>q</kbd> goes back to the tree, and <kbd>r</kbd> returns to the
-line you were on. Your comments are still there after you close the tree. In a review,
-<kbd>?</kbd> lists every key, and <kbd>/</kbd> finds text in the diff.
-[The review](behaviour.md#the-review) says how it picks what to compare with, and what
-happens to a comment whose lines change.
+You don't have to open the review first. Press <kbd>T</kbd> in the tree to list only the
+files the agent touched, and open one with <kbd>Enter</kbd>. To comment on a line that
+changed, or one near it, press <kbd>c</kbd> there: the review opens with the box ready.
+
+You can stop halfway: <kbd>q</kbd> goes back to where you were, and pressing <kbd>r</kbd>
+again from there returns to the line you left. Your comments are still there after you
+close the tree. In a review, <kbd>?</kbd> lists every key, and <kbd>/</kbd> finds text in
+the diff. [The review](behaviour.md#the-review) says how it picks what to compare with,
+and what happens to a comment whose lines change.
 
 ## Find out what went wrong
 
@@ -251,8 +264,10 @@ It works the other way round too:
 
 ## Edit a file yourself
 
-- <kbd>e</kbd> opens the file in your editor, in a pane that floats over the window. From
-  a peek or a page it opens at the line you were looking at. Quit the editor to come back.
+- <kbd>e</kbd> opens the file you are on in your editor, in a pane that floats over the
+  window. It works in the tree, on a page, in the review, in the activity and on a match
+  of a search for text, and opens at the line you were looking at. Quit the editor to come
+  back.
 - <kbd>t</kbd> opens a shell below the tree, in the file's folder.
 - <kbd>y</kbd> copies the file's path.
 

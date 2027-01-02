@@ -1021,20 +1021,29 @@ timer, so no typed key can meet a reply. The terminal's own notice of a colour-s
 change (mode 2031) stays off, because crossterm 0.29 can't read its report and swallows
 the keys typed after it.
 
-Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
-`PreviewKind::opening` decides from that status alone, with no git call of its own. The
-snapshot marks a wholly untracked folder but not the files in it, so a node with no status
-whose nearest folder with one is untracked, with no changed path under that folder, counts
-as untracked (`Tree::in_untracked_folder`). `d` switches the file on screen between its
-diff and its lines, and a folder has only its diff. `src/git_diff.rs` reads the diff with
-plumbing only, `diff-index` and `ls-files --others`, through `commits::run_git`; it never
-runs porcelain `git diff`, which rewrites the index and would set the watcher off. The
-`Previewer` thread runs diff jobs beside file jobs but reads each diff again, since a diff
-changes when the index or HEAD moves. `src/preview/diff.rs` styles the result into a
-`Patch` (`src/preview/patch.rs`), whose lines each know their kind and their number in the
-new file, and a git read of the root reloads a shown diff. That refresh always waits out
-the pause, since the diff it replaces is on screen. `git_diff::list` sets the file order,
-and `DiffConfig` carries `[preview] diff_groups` to the `Previewer` thread.
+Diffs: a node that changed since the branch started opens in its git diff against that
+commit. The `GitReader` finds it with each read of the root's status:
+`git_status/since.rs` asks the review's `find_base` and counts the lines changed since.
+Its `BranchStart` keeps the base and the counts of the committed files until a ref moves,
+and counts the uncommitted ones on each read. `App::opening_kind` decides from that read,
+and from what the agent changed since, with no git call of its own. A `PreviewJob` carries
+the base to the `Previewer`. A file in another work tree under the root is diffed against
+the start of that work tree's own branch instead.
+
+The snapshot marks a wholly untracked folder but not the files in it, so a node with no
+status whose nearest folder with one is untracked, with no changed path under that folder,
+counts as untracked (`Tree::in_untracked_folder`). `d` switches the file on screen between
+its diff and its lines, and a folder has only its diff.
+
+`src/git_diff.rs` reads the diff with plumbing only, `diff-index` and `ls-files --others`,
+through `commits::run_git`; it never runs porcelain `git diff`, which rewrites the index
+and would set the watcher off. The `Previewer` thread runs diff jobs beside file jobs but
+reads each diff again, since a diff changes when the index or HEAD moves.
+`src/preview/diff.rs` styles the result into a `Patch` (`src/preview/patch.rs`), whose
+lines each know their kind and their number in the new file, and a git read of the root
+reloads a shown diff. That refresh always waits out the pause, since the diff it replaces
+is on screen. `git_diff::list` sets the file order, and `DiffConfig` carries
+`[preview] diff_groups` to the `Previewer` thread.
 
 No external program draws a diff: `preview::load_diff` is the one way to read one for the
 screen, for a file and for the page of a feed line. A review reads its own, below, into
@@ -1050,7 +1059,11 @@ tracked files and `ls-files` for the untracked ones. A file that left the index 
 the disk, or whose name git quotes, takes one more. `section.rs` puts each file in its
 group, `comment.rs` finds a comment's lines again in a newer diff, `notes.rs` keeps the
 comments and the viewed marks in one JSON file for each work tree and branch, and
-`text.rs` writes what the agent gets.
+`text.rs` writes what the agent gets. A `Comment`'s `remark` holds its kind, its `body`
+and, apart from that, its `suggestion`: the code to put in place of its lines, or that
+they should go. Only `text.rs` fences the code, as a `suggestion` block like GitHub's. The
+code has to be exactly what the file should hold, so a `PatchLine` whose `text` shows a
+line otherwise, such as with spaces for a tab, keeps the file's own in `source`.
 
 One `Reviewer` thread (`worker.rs`) does all the reading and writing. It sends the whole
 diff in plain text first, as a `Snapshot`, then each file in its syntax colours. A file
@@ -1071,7 +1084,9 @@ then a stand-in for each other file that has comments. A `Snapshot`'s notes coun
 when it is of another review than the one held, so a read never replaces comments written
 since it was asked for. One of another review that comes without notes is dropped and read
 again. A read that fails while files show leaves them up, and the footer says so through
-`Notice::ReviewNotRead`. With no files, the screen itself says why.
+`Notice::ReviewNotRead`. With no files, the screen itself says why. `arrival.rs` takes the
+file and line of the tree or the page into the review. A file it can't place yet waits for
+the read, and the keys typed meanwhile wait with it for the comment's box.
 
 `src/ui/review.rs` and `src/ui/review/` draw it: across the look that
 `App::ask_for_review_look` asks for, or in the pane. `App::lay_out_review` fits the rows
@@ -1218,9 +1233,11 @@ upstream's name when the `upstream` key is on, and the header's hint draws it af
 branch. The name shows whole or not at all, and gets a narrow row's room before the git
 call does.
 
-Launching: `app/launch.rs` binds `e`, `t`, `gx` and `gq`. `e` asks `rex::Link`, below, for
-a floating pane that `launch::editor_float` describes; the others store a `Launch` for the
-node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
+Launching: `app/launch.rs` binds `e`, `t`, `gx` and `gq`. `App::to_edit` says what the
+keys are on, for `e` and for the key hints that name it, and `App::is_peek_on_file`
+answers for an open peek's own hints. `e` asks `rex::Link`, below, for a floating pane
+that `launch::editor_float` describes; the others store a `Launch` for the node under the
+cursor. Before the next draw, `Workers::submit` hands it to the library's
 `launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split
 below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. The companion's
 own block is a `rex::OwnBlock` (`src/rex.rs`), which `main.rs` builds from `REX_BLOCK`;

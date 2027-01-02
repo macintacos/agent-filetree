@@ -11,6 +11,7 @@ use agent_filetree::tree::{CancelToken, Fs};
 use agent_filetree_core::Badge;
 use crossterm::event::{KeyCode, KeyEvent};
 
+use super::launch::EDIT;
 use super::palette::{Lines, List, Pressed};
 use super::prompt::{self, Edit, Prompt, Query};
 use super::view::View;
@@ -72,6 +73,12 @@ impl Grep {
 
     pub fn list(&self) -> Option<&HitList> {
         self.list.as_ref()
+    }
+
+    /// The hit under the cursor, while the hits have the keys.
+    pub(super) fn hit(&self) -> Option<&Hit> {
+        let list = self.list.as_ref().filter(|_| !self.prompt.is_open())?;
+        list.hit_at(list.cursor())
     }
 
     /// Whether a query has run; the prompt can still hold the keys.
@@ -260,8 +267,8 @@ fn apply(app: &mut App, edit: &Edit) -> Flow {
     Flow::Redraw
 }
 
-/// Opens the hit under the cursor on `<CR>`, moves the cursor, returns to the query, starts over
-/// on `grep`'s keys or closes the palette; every other action does nothing.
+/// Opens the hit under the cursor on `<CR>`, edits its file, moves the cursor, returns to the query,
+/// starts over on `grep`'s keys or closes the palette; every other action does nothing.
 fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if key.code == KeyCode::Enter {
         app.pending = Pending::default();
@@ -279,6 +286,7 @@ fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         Pressed::Moved => {}
         Pressed::Filter => app.grep.prompt.open(),
         Pressed::Close => app.clear_grep(),
+        Pressed::Fired(fired) if fired.action == &EDIT => app.edit(),
         Pressed::Fired(fired) => return perform(app, fired.action).unwrap_or(Flow::Continue),
         Pressed::Ignored => return Flow::Continue,
     }
@@ -402,7 +410,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::app) mod tests {
     use std::io;
     use std::num::NonZeroUsize;
     use std::path::PathBuf;
@@ -422,7 +430,7 @@ mod tests {
     use crate::app::{AppEvent, Notice, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
 
-    fn hit(relative: &str, line: usize) -> Hit {
+    pub(in crate::app) fn hit(relative: &str, line: usize) -> Hit {
         Hit {
             path: Path::new(ROOT).join(relative),
             line: NonZeroUsize::new(line).unwrap(),
@@ -466,7 +474,7 @@ mod tests {
     }
 
     /// An app whose palette lists `hits` after `g/config<CR>`.
-    fn app_with_hits(fs: &test_fs::MemFs, hits: Vec<Hit>) -> App {
+    pub(in crate::app) fn app_with_hits(fs: &test_fs::MemFs, hits: Vec<Hit>) -> App {
         let mut app = app();
         feed(&mut app, "g/config<CR>", fs);
         let job = app.take_grep_job().unwrap();
@@ -890,7 +898,7 @@ mod tests {
     #[test]
     fn other_keys_do_nothing_over_the_hits() {
         let fs = test_fs::fixture_fs();
-        for keys in ["l", "h", "P", "e", "y", "v", "<Tab>", "zi"] {
+        for keys in ["l", "h", "P", "y", "v", "<Tab>", "zi"] {
             let mut app = app_with_config_hit(&fs);
             feed(&mut app, "j", &fs);
             let before = summary(&app, &Flow::Continue);
@@ -900,6 +908,19 @@ mod tests {
             assert_eq!(summary(&app, &flow), before, "{keys}");
             assert_eq!(picked(&app).path, Path::new(ROOT).join("README.md"));
         }
+    }
+
+    #[test]
+    fn e_edits_the_file_at_the_hit_and_keeps_the_hits() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config_hit(&fs);
+
+        feed(&mut app, "e", &fs);
+
+        let line = NonZeroUsize::new(50);
+        let config = Path::new(ROOT).join("docs/config.md");
+        assert_eq!(launched_edit(&mut app), (config, line));
+        assert!(app.grep().is_list_open());
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime};
 
 use super::{Content, DiffConfig, Highlighter, PreviewKind, Start, load_diff, picture, read_start};
+use crate::git_diff::{DiffScope, TreeBase};
 use crate::tree::CancelToken;
 use crate::worker::Worker;
 
@@ -31,6 +32,8 @@ pub enum Reading {
 pub struct PreviewJob {
     pub path: PathBuf,
     pub kind: PreviewKind,
+    /// As [`DiffScope::known`].
+    pub base: Option<TreeBase>,
     pub reading: Reading,
     pub cancel: CancelToken,
 }
@@ -194,8 +197,8 @@ fn preview(
     Some(content)
 }
 
-/// The diff of the job's path against HEAD, read again for every job: it changes when the
-/// index or HEAD moves without the file changing. `None` when cancelled.
+/// The diff of the job's path, read again for every job: it changes when the index or HEAD moves
+/// without the file changing. `None` when cancelled.
 fn diff(
     job: &PreviewJob,
     diff_config: DiffConfig,
@@ -204,7 +207,13 @@ fn diff(
 ) -> Option<Arc<Content>> {
     let stop = || job.cancel.is_cancelled() || shutdown.is_cancelled();
 
-    load_diff(&job.path, diff_config, highlighter, &stop).map(Arc::new)
+    let scope = DiffScope {
+        path: &job.path,
+        known: job.base.as_ref(),
+        groups: diff_config.groups,
+    };
+
+    load_diff(scope, diff_config.git, highlighter, &stop).map(Arc::new)
 }
 
 /// Reads and highlights the file at `path`, or decodes it when it is a PNG or JPEG, opening
@@ -378,6 +387,7 @@ mod tests {
         let job = PreviewJob {
             path: file.clone(),
             kind: PreviewKind::File,
+            base: None,
             reading: Reading::Open,
             cancel: CancelToken::new(),
         };

@@ -104,6 +104,7 @@ const SHEET: &[Group] = &[
             One("toggle_preview", "keep a peek open"),
             One("look", "fullscreen"),
             One("review", "review the branch"),
+            One("comment", "comment on it"),
             One("quick_look", "Quick Look"),
         ],
     },
@@ -300,6 +301,7 @@ const REVIEW_SHEET: &[Group] = &[
         name: "Comment",
         rows: &[
             One("comment", "on line, selection"),
+            One("suggest", "suggest code"),
             Many(
                 "select lines",
                 &[("mark", "select lines"), ("mark_range", "select lines")],

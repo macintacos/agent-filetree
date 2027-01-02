@@ -1,4 +1,4 @@
-//! Opening the node under the cursor outside the companion: in the editor, floating over the
+//! Opening a file or folder outside the companion: in the editor, floating over the
 //! Rex window, in a shell in a Rex split below, with the default app, or in Quick Look. Also
 //! opening a link, and the `[editor]` config section.
 
@@ -14,28 +14,44 @@ use serde::Deserialize;
 
 use crate::config::Section;
 use crate::rex::{Float, OwnBlock};
+use crate::shell::split_words;
 
-/// `[editor]`: the program the edit key runs in a floating pane, as `<command> [+<line>] <file>`.
+/// `[editor]`: the program the edit key runs in a floating pane, as `<command> [+<line>] <file>`;
+/// `nvim` when nothing names one.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Editor {
-    pub command: Program,
+    command: Option<Program>,
+}
+
+impl Editor {
+    /// This one, or the one in `from_env`, the value of `$EDITOR`, when the config names none. Logs a
+    /// value that can't be split into words, which names none either.
+    #[must_use]
+    pub fn or_from_env(self, from_env: Option<&str>) -> Self {
+        if self.command.is_some() {
+            return self;
+        }
+        let Some(words) = split_words(from_env.unwrap_or_default()) else {
+            tracing::warn!("can't split $EDITOR into words, so the editor is nvim");
+            return self;
+        };
+
+        Self {
+            command: (!words.is_empty()).then_some(Program(words)),
+        }
+    }
 }
 
 impl Section for Editor {
     const NAME: &'static str = "editor";
 }
 
-/// A program's name or path, never blank, passed as one argument and never split.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// A program's name or path, never blank, then its arguments. One read from the config is a name
+/// alone, never split.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub struct Program(String);
-
-impl Default for Program {
-    fn default() -> Self {
-        Self("nvim".to_owned())
-    }
-}
+struct Program(Vec<String>);
 
 impl TryFrom<String> for Program {
     type Error = &'static str;
@@ -46,7 +62,7 @@ impl TryFrom<String> for Program {
             return Err("the editor command can't be blank; set a program such as \"nvim\"");
         }
 
-        Ok(Self(name.to_owned()))
+        Ok(Self(vec![name.to_owned()]))
     }
 }
 
@@ -55,12 +71,15 @@ impl TryFrom<String> for Program {
 /// command. `None` when the path is not UTF-8, which Rex's API can't carry.
 #[must_use]
 pub fn editor_float(
-    editor: &Program,
+    editor: &Editor,
     path: &Path,
     line: Option<NonZeroUsize>,
     directory: &Path,
 ) -> Option<Float> {
-    let mut command = vec![editor.0.clone()];
+    let mut command = match &editor.command {
+        Some(Program(words)) => words.clone(),
+        None => vec!["nvim".to_owned()],
+    };
     command.extend(line.map(|line| format!("+{line}")));
     command.push(path.to_str()?.to_owned());
 
@@ -318,7 +337,7 @@ mod tests {
         ] {
             let line = line.and_then(NonZeroUsize::new);
             assert_eq!(
-                editor_float(&editor.command, path, line, Path::new("/r")),
+                editor_float(&editor, path, line, Path::new("/r")),
                 Some(Float {
                     label: "ünï code.md".into(),
                     command: command.into_iter().map(str::to_owned).collect(),
@@ -333,7 +352,7 @@ mod tests {
         let path = Path::new(OsStr::from_bytes(b"/r/\xff.rs"));
 
         assert_eq!(
-            editor_float(&Program::default(), path, None, Path::new("/r")),
+            editor_float(&Editor::default(), path, None, Path::new("/r")),
             None
         );
     }
@@ -452,28 +471,39 @@ mod tests {
         assert!(Unavailable::NeedsMacOs.to_string().contains("macOS"));
     }
 
-    #[test]
-    fn reads_the_editor() {
-        assert_eq!(
-            Config::new("[editor]\ncommand = \"hx\"\n")
-                .section::<Editor>()
-                .unwrap(),
-            Editor {
-                command: Program("hx".to_owned())
-            }
-        );
-        let default = Config::new("").section::<Editor>().unwrap();
-        assert_eq!(default, Editor::default());
-        assert_eq!(default.command, Program("nvim".to_owned()));
+    /// What `editor` runs before the path of a file.
+    fn runs(editor: &Editor) -> Vec<String> {
+        let float = editor_float(editor, Path::new("/r/a"), None, Path::new("/r")).unwrap();
+        let (path, command) = float.command.split_last().unwrap();
+        assert_eq!(path, "/r/a");
+
+        command.to_vec()
     }
 
     #[test]
-    fn trims_the_editor() {
-        let editor = Config::new("[editor]\ncommand = \" hx \"\n")
-            .section::<Editor>()
-            .unwrap();
+    fn the_editor_is_the_configs_or_else_the_environments_or_else_nvim() {
+        for (config, from_env, expected) in [
+            ("command = \" hx \"", Some("vim"), &["hx"][..]),
+            ("command = \"My Editor\"", None, &["My Editor"]),
+            ("", Some("vim"), &["vim"]),
+            ("", Some("emacs -nw"), &["emacs", "-nw"]),
+            (
+                "",
+                Some("'/opt/My Editors/hx' --log \"a b\""),
+                &["/opt/My Editors/hx", "--log", "a b"],
+            ),
+            ("", Some("FOO=1 vim"), &["FOO=1", "vim"]),
+            ("", Some("vim 'left open"), &["nvim"]),
+            ("", Some("  "), &["nvim"]),
+            ("", None, &["nvim"]),
+        ] {
+            let editor = Config::new(&format!("[editor]\n{config}\n"))
+                .section::<Editor>()
+                .unwrap()
+                .or_from_env(from_env);
 
-        assert_eq!(editor.command, Program("hx".to_owned()));
+            assert_eq!(runs(&editor), expected, "{config:?} {from_env:?}");
+        }
     }
 
     #[test]

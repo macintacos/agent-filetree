@@ -57,6 +57,15 @@ pub fn find_base(root: &Path, branch: Option<&str>, git: GitRunner) -> Option<Ba
     Some(parent_fork.or(default_fork).map_or(last_commit, base))
 }
 
+impl Base {
+    /// Where the branch checked out in the work tree that holds `dir` started; `None` when its repo
+    /// has no commit yet.
+    pub(crate) fn of_work_tree(dir: &Path, git: GitRunner) -> Option<Base> {
+        let branch = ask(git, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+        find_base(dir, branch.as_deref(), git)
+    }
+}
+
 /// Asks git about the repo at `root`.
 struct Repo<'a> {
     root: &'a Path,

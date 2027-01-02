@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::{fs, io, thread};
 
+use agent_filetree::git_diff::DiffScope;
 use agent_filetree::preview::{
     Content, DiffConfig, DiffGroups, Highlighter, MAX_BYTES, MAX_PICTURE_BYTES, Oversize,
     PreviewDone, PreviewJob, PreviewKind, Previewer, Reading, load, load_diff,
@@ -35,6 +36,7 @@ fn job(path: &Path) -> PreviewJob {
     PreviewJob {
         path: path.to_path_buf(),
         kind: PreviewKind::File,
+        base: None,
         reading: Reading::Open,
         cancel: CancelToken::new(),
     }
@@ -324,7 +326,14 @@ fn a_changed_binarys_diff_is_its_length() {
     let data = repo.path().join("data.bin");
     fs::write(&data, b"a\0b").unwrap();
 
-    let read = |path| load_diff(path, DIFFS, &HIGHLIGHTER, &|| false).unwrap();
+    let read = |path| {
+        let scope = DiffScope {
+            path,
+            known: None,
+            groups: DiffGroups::Off,
+        };
+        load_diff(scope, isolated_git, &HIGHLIGHTER, &|| false).unwrap()
+    };
     assert_eq!(read(&data), Content::Binary { len: 3 });
     assert_matches!(read(repo.path()), Content::Diff { .. });
 }

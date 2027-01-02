@@ -4,13 +4,13 @@
 
 use std::mem;
 use std::num::{NonZeroU16, NonZeroUsize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::tree::Fs;
-use agent_filetree_core::{Activity, FeedLine};
+use agent_filetree_core::{Activity, FeedLine, WriteKind};
 use ratatui::layout::{Position, Rect};
 use serde::Deserialize;
 
@@ -262,6 +262,17 @@ pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     }
 }
 
+/// The file or folder `line`'s call is about: the first it names, or for a move where that went.
+pub(super) fn subject_path<'a>(line: &'a FeedLine, root: &'a Path) -> Option<&'a Path> {
+    let mut paths = shown_paths(line, root);
+    let path = match line.write_kind {
+        Some(WriteKind::Moved) => paths.last(),
+        _ => paths.next(),
+    };
+
+    path.map(PathBuf::as_path)
+}
+
 impl App {
     pub fn is_feed_shown(&self) -> bool {
         self.feed.mode != Mode::Hidden
@@ -295,7 +306,7 @@ impl App {
     }
 
     /// The line under the feed's cursor; `None` when the feed shows none.
-    fn feed_line(&self) -> Option<&FeedLine> {
+    pub(super) fn feed_line(&self) -> Option<&FeedLine> {
         self.feed_lines().nth(self.feed_cursor())
     }
 

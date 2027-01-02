@@ -51,31 +51,6 @@ pub(super) fn details(
     fields.rows(width)
 }
 
-/// What the diff under a call's details is, whatever the call did, in `width` cells where the pane
-/// has room for the words at all.
-pub(super) fn diff_heading(width: u16) -> &'static str {
-    let whole = "changes since the last commit";
-
-    if usize::from(width) < whole.len() {
-        "changes since last commit"
-    } else {
-        whole
-    }
-}
-
-/// What a page or a peek with `width` columns for it says in place of an empty diff.
-pub(super) fn unchanged(width: u16) -> &'static str {
-    let forms = [
-        "unchanged since the last commit",
-        "unchanged since last commit",
-    ];
-
-    forms
-        .into_iter()
-        .find(|form| form.len() <= usize::from(width))
-        .unwrap_or("unchanged")
-}
-
 /// What the details say of a call.
 struct Fields<'a> {
     line: &'a FeedLine,

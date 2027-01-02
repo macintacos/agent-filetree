@@ -15,8 +15,97 @@ pub struct Comment {
     pub path: String,
     /// The lines it is about; `None` for the whole file.
     pub anchor: Option<Anchor>,
-    pub body: String,
+    #[serde(flatten)]
+    pub remark: Remark,
     pub stage: Stage,
+}
+
+/// What a comment says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remark {
+    #[serde(default)]
+    pub kind: CommentKind,
+    /// Its words, which may be none when it suggests code.
+    pub body: String,
+    #[serde(default)]
+    pub suggestion: Option<Suggestion>,
+}
+
+impl Remark {
+    /// Whether it has neither words nor a suggestion.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.body.is_empty() && self.suggestion.is_none()
+    }
+}
+
+/// What a comment would do with its lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Suggestion {
+    /// Put this code in their place, as the file should have it, with no newline at its end: one blank
+    /// line when it is empty.
+    Replace(String),
+    Delete,
+}
+
+impl Suggestion {
+    /// The code to put in place of the lines; `None` to delete them.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Replace(code) => Some(code),
+            Self::Delete => None,
+        }
+    }
+}
+
+/// What a comment asks of the agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommentKind {
+    #[default]
+    Feedback,
+    /// Something is wrong.
+    Issue,
+    /// An answer, and no change.
+    Question,
+    /// A small thing that could stay.
+    Nit,
+}
+
+impl CommentKind {
+    /// In the order they are offered in.
+    pub const ALL: [CommentKind; 4] = [Self::Feedback, Self::Issue, Self::Question, Self::Nit];
+
+    /// The one offered after it, the first after the last.
+    #[must_use]
+    pub fn next(self) -> Self {
+        self.past(1)
+    }
+
+    #[must_use]
+    pub fn previous(self) -> Self {
+        self.past(Self::ALL.len() - 1)
+    }
+
+    fn past(self, count: usize) -> Self {
+        let at = Self::ALL.iter().position(|it| *it == self);
+        let at = at.expect("ALL should hold every type");
+
+        Self::ALL[(at + count) % Self::ALL.len()]
+    }
+
+    /// What both the user and the agent read.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Feedback => "Feedback",
+            Self::Issue => "Issue",
+            Self::Question => "Question",
+            Self::Nit => "Nit",
+        }
+    }
 }
 
 /// Whether a comment goes out with the next submission.
@@ -44,6 +133,7 @@ pub struct AnchorLine {
     pub side: Side,
     /// The line's number in the file as it was then; for a removed line, that of the line after it.
     pub number: usize,
+    /// As the file has it. Notes from 0.3.0 have it as the diff shows it, until it is found again.
     pub text: String,
 }
 
@@ -83,16 +173,46 @@ impl Anchor {
         })
     }
 
+    /// `line` alone; `None` when it is not one of code.
+    #[must_use]
+    pub fn of_line(line: &PatchLine) -> Option<Anchor> {
+        Some(Anchor {
+            lines: vec![AnchorLine::new(line)?],
+            is_outdated: false,
+        })
+    }
+
+    /// The lines its numbers count: those the file still had, or those it removed when there are no
+    /// others.
+    fn numbered(&self) -> impl DoubleEndedIterator<Item = &AnchorLine> {
+        let is_removed = self.is_removed();
+        let lines = self.lines.iter();
+        lines.filter(move |line| is_removed || line.side == Side::Now)
+    }
+
+    /// The code a suggestion takes the place of; `None` when the change removed all of it, or when the
+    /// diff leaves out lines between its lines, which would go too.
+    #[must_use]
+    pub fn replaced_code(&self) -> Option<String> {
+        if self.is_removed() {
+            return None;
+        }
+        let (numbers, code): (Vec<_>, Vec<_>) = self
+            .numbered()
+            .map(|line| (line.number, &*line.text))
+            .unzip();
+
+        numbers
+            .array_windows()
+            .all(|[above, below]| *below == above + 1)
+            .then(|| code.join("\n"))
+    }
+
     /// The numbers of its first and last line that the file still had; of those it removed when it
     /// has no others.
     #[must_use]
     pub fn numbers(&self) -> (usize, usize) {
-        let is_removed = self.is_removed();
-        let mut numbers = self
-            .lines
-            .iter()
-            .filter(|line| is_removed || line.side == Side::Now)
-            .map(|line| line.number);
+        let mut numbers = self.numbered().map(|line| line.number);
         let first = numbers.next().unwrap_or_default();
 
         (first, numbers.next_back().unwrap_or(first))
@@ -156,7 +276,7 @@ impl AnchorLine {
         Some(AnchorLine {
             side: Side::of(line)?,
             number: number_of(line),
-            text: line.text.to_string(),
+            text: line.source.clone().unwrap_or_else(|| line.text.to_string()),
         })
     }
 }
@@ -176,8 +296,11 @@ fn number_of(line: &PatchLine) -> usize {
     line.number.map_or(0, usize::from)
 }
 
-/// Whether the spans of `line` together say `text`.
+/// Whether the file has `text` on `line`, or its spans together say that.
 fn reads(line: &PatchLine, text: &str) -> bool {
+    if line.source.as_deref() == Some(text) {
+        return true;
+    }
     let rest = line
         .text
         .iter()
@@ -201,10 +324,12 @@ mod tests {
             kind,
             number: NonZeroUsize::new(number),
             text: Line::from(text.to_owned()),
+            source: None,
         });
 
         Patch {
             lines: lines.collect(),
+            ..Patch::default()
         }
     }
 
@@ -225,6 +350,52 @@ mod tests {
 
         assert_eq!(anchor.numbers(), (4, 6));
         assert!(!anchor.is_removed());
+    }
+
+    #[test]
+    fn a_suggestion_replaces_the_lines_the_file_has_when_none_are_left_out() {
+        let replaced = |patch: &Patch, range| Anchor::new(patch, range).unwrap().replaced_code();
+        assert_eq!(
+            replaced(&close(), 1..5).as_deref(),
+            Some("fn close() {\n    end();\n}")
+        );
+        assert_eq!(replaced(&close(), 2..3), None, "the file has it no more");
+
+        let two_hunks = patch(&[
+            HUNK,
+            (LineKind::Context, 4, "}"),
+            HUNK,
+            (LineKind::Context, 40, "}"),
+        ]);
+        assert_eq!(replaced(&two_hunks, 0..4), None);
+    }
+
+    #[test]
+    fn holds_its_lines_as_the_file_has_them_however_they_were_kept() {
+        let mut tabbed = patch(&[HUNK, (LineKind::Added, 5, "    end();")]);
+        tabbed.lines[1].source = Some("\tend();".into());
+        let found = Anchor::new(&tabbed, 1..2).unwrap();
+        assert_eq!(found.replaced_code().as_deref(), Some("\tend();"));
+        assert_eq!(found.find(&tabbed), Place::Lines(1..2));
+
+        let mut kept_as_shown = Anchor::new(&close(), 3..4).unwrap();
+        assert_eq!(kept_as_shown.follow(&tabbed), Place::Lines(1..2));
+        assert_eq!(kept_as_shown, found);
+    }
+
+    #[test]
+    fn steps_through_every_type_both_ways() {
+        let mut kind = CommentKind::default();
+        for expected in [
+            CommentKind::Issue,
+            CommentKind::Question,
+            CommentKind::Nit,
+            CommentKind::Feedback,
+        ] {
+            assert_eq!(kind.next(), expected);
+            assert_eq!(expected.previous(), kind);
+            kind = expected;
+        }
     }
 
     #[test]
@@ -282,7 +453,9 @@ mod tests {
                 kind: LineKind::Added,
                 number: NonZeroUsize::new(5),
                 text: Line::from_iter(spans.iter().copied()),
+                source: None,
             }],
+            ..Patch::default()
         };
 
         let same = coloured(&["    ", "end", "();"]);

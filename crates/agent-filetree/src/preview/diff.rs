@@ -18,19 +18,16 @@ pub struct DiffConfig {
     pub groups: DiffGroups,
 }
 
-/// The diff of `path` against HEAD, highlighted; `None` once `stop` returns true.
+/// The diff of `scope`, highlighted; `None` once `stop` returns true.
 #[must_use]
 pub fn load_diff(
-    path: &Path,
-    config: DiffConfig,
+    scope: DiffScope<'_>,
+    git: GitRunner,
     highlighter: &Highlighter,
     stop: &dyn Fn() -> bool,
 ) -> Option<Content> {
-    let scope = DiffScope {
-        path,
-        groups: config.groups,
-    };
-    let diff = match git_diff::read(scope, config.git, stop) {
+    let path = scope.path;
+    let diff = match git_diff::read(scope, git, stop) {
         Ok(diff) => diff?,
         Err(error) => {
             tracing::warn!(error = %format_args!("{error:#}"), path = %path.display(), "reading the diff");
@@ -41,10 +38,17 @@ pub fn load_diff(
     Some(match diff {
         RepoDiff::NotARepo => Content::NotARepo,
         RepoDiff::NoCommits => Content::NoCommits,
-        RepoDiff::Files { files, truncated } => match binary_len(path, &files) {
+        RepoDiff::Files {
+            files,
+            truncated,
+            base,
+        } => match binary_len(path, &files) {
             Some(len) => Content::Binary { len },
             None => Content::Diff {
-                patch: Patch::new(&files, highlighter, stop)?,
+                patch: Patch {
+                    base,
+                    ..Patch::new(&files, highlighter, stop)?
+                },
                 truncated,
             },
         },

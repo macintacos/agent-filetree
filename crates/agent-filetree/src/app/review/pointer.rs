@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use agent_filetree::review::Stage;
+use agent_filetree::review::CommentKind;
 
 use super::document::Spot;
 use super::{Card, DocRowKind, Review, ReviewPart, SideRow};
@@ -21,12 +21,16 @@ pub enum ReviewTarget {
     Editor(EditorKey),
 }
 
-/// The keys that end typing a comment.
+/// The keys of the box a comment is typed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorKey {
     Save,
     /// Keeps it as a draft.
     Leave,
+    /// Puts the lines it is about in it, as code to change.
+    Suggest,
+    /// Makes it a comment of this type.
+    Kind(CommentKind),
 }
 
 /// What a click on a line does to the selection there is.
@@ -40,6 +44,16 @@ pub(in crate::app) enum Reach {
     OnIfSelecting,
 }
 
+/// A click on a review.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::app) struct Clicked {
+    pub(in crate::app) target: ReviewTarget,
+    /// The column of the target's cells it is at.
+    pub(in crate::app) column: usize,
+    pub(in crate::app) reach: Reach,
+    pub(in crate::app) now: SystemTime,
+}
+
 /// The last click on the diff, which a second one within `DOUBLE_CLICK` pairs with.
 #[derive(Debug)]
 pub(super) struct LastClick {
@@ -48,14 +62,24 @@ pub(super) struct LastClick {
 }
 
 impl Review {
-    pub(in crate::app) fn click(&mut self, target: ReviewTarget, reach: Reach, now: SystemTime) {
-        self.landing = None;
+    /// Does what the click does where it is.
+    pub(in crate::app) fn click(&mut self, clicked: Clicked) {
+        let Clicked {
+            target,
+            column,
+            reach,
+            now,
+        } = clicked;
+        self.stay();
         match target {
-            ReviewTarget::Editor(EditorKey::Save) => self.finish_editor(Stage::Saved),
-            ReviewTarget::Editor(EditorKey::Leave) => self.leave_editor(),
+            ReviewTarget::Editor(key) => self.press_editor(key),
             ReviewTarget::Part(_) if self.editor.is_some() => {}
             ReviewTarget::Part(part) => self.chosen = Some(part),
-            ReviewTarget::Row(row) => self.click_row(row, reach, now),
+            ReviewTarget::Row(row) => {
+                if !self.put_caret(row, column) {
+                    self.click_row(row, reach, now);
+                }
+            }
             ReviewTarget::ListRow(row) => {
                 if let Some(&row) = self.sidebar.rows.get(row) {
                     self.click_list_row(row);
@@ -101,6 +125,8 @@ impl Review {
         }
         match spot {
             Spot::Name(file) => self.fold(file, self.file_fold(file).flipped()),
+            // The box on its way has the keys, so this one would get none.
+            Spot::Line { .. } | Spot::Comment(_) if self.is_box_coming() => {}
             Spot::Line { .. } | Spot::Comment(_) => self.comment_on(spot),
         }
     }
@@ -136,7 +162,7 @@ impl Review {
             return false;
         }
 
-        self.landing = None;
+        self.stay();
         self.chosen = Some(ReviewPart::Diff);
         self.selected_from = Some(from);
         self.point_diff_at(to);

@@ -13,9 +13,12 @@ use crate::watch::git_dir;
 use crate::worker::Worker;
 
 mod pace;
+mod since;
 
 pub use pace::Attention;
 use pace::Pace;
+use since::WorkTree;
+pub use since::{BranchStart, Since};
 
 /// The most untracked files a read counts the lines of; past it none is counted, since part of
 /// a folder's sum would read as the whole.
@@ -38,6 +41,9 @@ pub struct Repo {
     /// Root-relative files changed against HEAD, an untracked one with every line added, and
     /// each folder above them with their sum. Binary files are left out.
     pub line_counts: HashMap<PathBuf, LineCounts>,
+    /// What changed since the branch started; `None` before the repo's first commit, or when git
+    /// can't say.
+    pub since: Option<Since>,
     /// Root-relative files that git tracks although its rules ignore them. [`read`] leaves it empty,
     /// and [`GitReader`] fills it.
     pub tracked_ignored: HashSet<PathBuf>,
@@ -64,7 +70,7 @@ pub enum Head {
     Detached(String),
 }
 
-/// Lines a file, or every file in a folder, adds and deletes against HEAD.
+/// Lines a file, or every file in a folder, adds and deletes against a commit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LineCounts {
     pub added: u64,
@@ -75,6 +81,8 @@ pub struct LineCounts {
 #[derive(Debug)]
 pub struct Status {
     pub branch: Branch,
+    /// HEAD's full hash; `None` before the repo's first commit.
+    pub commit: Option<String>,
     pub entries: Vec<(PathBuf, GitStatus)>,
     /// Where each renamed entry was.
     pub renamed_from: Vec<PathBuf>,
@@ -83,7 +91,7 @@ pub struct Status {
 /// Parses `git status --porcelain=v2 -z --branch` output.
 #[must_use]
 pub fn parse_status(porcelain: &[u8]) -> Status {
-    let (mut oid, mut branch_name) = (String::new(), None);
+    let (mut commit, mut branch_name) = (None, None);
     let (mut upstream, mut ahead_behind) = (None, None);
     let mut entries = Vec::new();
     let mut renamed_from = Vec::new();
@@ -94,7 +102,7 @@ pub fn parse_status(porcelain: &[u8]) -> Status {
         if let Some(header) = record.strip_prefix(b"# ") {
             let header = String::from_utf8_lossy(header);
             if let Some(value) = header.strip_prefix("branch.oid ") {
-                oid = value.chars().take(7).collect();
+                commit = Some(value.to_owned()).filter(|value| value != "(initial)");
             } else if let Some(value) = header.strip_prefix("branch.head ") {
                 branch_name = Some(value.to_owned());
             } else if let Some(value) = header.strip_prefix("branch.upstream ") {
@@ -130,7 +138,7 @@ pub fn parse_status(porcelain: &[u8]) -> Status {
 
     let head = match branch_name {
         Some(branch_name) if branch_name != "(detached)" => Head::Branch(branch_name),
-        _ => Head::Detached(oid),
+        _ => Head::Detached(commit.iter().flat_map(|it| it.chars()).take(7).collect()),
     };
 
     Status {
@@ -140,16 +148,40 @@ pub fn parse_status(porcelain: &[u8]) -> Status {
             ahead_behind,
             dirty,
         },
+        commit,
         entries,
         renamed_from,
     }
+}
+
+/// One file that differs, repo-relative.
+#[derive(Debug, Clone)]
+struct Counted {
+    path: PathBuf,
+    /// Where a renamed file was.
+    from: Option<PathBuf>,
+    /// Zero for a binary file, one that only moved, or one whose mode alone changed.
+    counts: LineCounts,
 }
 
 /// `git diff --numstat -z` output, repo-relative; a rename keys by its new path, and
 /// binary or zero/zero lines (a pure rename or mode change) are left out.
 #[must_use]
 pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
-    let mut counts = Vec::new();
+    with_lines(&parse_counts(numstat)).collect()
+}
+
+/// The `files` with lines to count.
+fn with_lines(files: &[Counted]) -> impl Iterator<Item = (PathBuf, LineCounts)> {
+    files
+        .iter()
+        .filter(|file| file.counts != LineCounts::default())
+        .map(|file| (file.path.clone(), file.counts))
+}
+
+/// Every file of `git diff --numstat -z` output.
+fn parse_counts(numstat: &[u8]) -> Vec<Counted> {
+    let mut files = Vec::new();
 
     let mut fields = numstat.split(|&b| b == 0);
     while let Some(line) = fields.next() {
@@ -158,21 +190,22 @@ pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
         else {
             continue;
         };
-        let path = if path.is_empty() {
-            // A rename: old path, then new.
-            fields.next();
-            fields.next().unwrap_or_default()
+        let (from, path) = if path.is_empty() {
+            (fields.next(), fields.next().unwrap_or_default())
         } else {
-            path
+            (None, path)
         };
-        if let (Some(added), Some(deleted)) = (parse_count(added), parse_count(deleted))
-            && (added, deleted) != (0, 0)
-        {
-            counts.push((path_from(path), LineCounts { added, deleted }));
-        }
+        let counts = parse_count(added)
+            .zip(parse_count(deleted))
+            .map_or_default(|(added, deleted)| LineCounts { added, deleted });
+        files.push(Counted {
+            path: path_from(path),
+            from: from.map(path_from),
+            counts,
+        });
     }
 
-    counts
+    files
 }
 
 /// The entries under `prefix`, made relative to it, with every ancestor folder given its
@@ -229,12 +262,13 @@ pub(crate) fn show_prefix(dir: &Path, git: GitRunner) -> Option<PathBuf> {
     Some(path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix)))
 }
 
-/// The repo holding `root`, seen from it; `Ok(None)` when `root` is in no work tree.
+/// The repo holding `root`, seen from it; `Ok(None)` when `root` is in no work tree. `start` keeps
+/// what the next read need not ask git for again.
 ///
 /// # Errors
 ///
 /// When `git status`, `git diff-index` or `git ls-files` fails inside a work tree.
-pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
+pub fn read(root: &Path, git: GitRunner, start: &mut BranchStart) -> anyhow::Result<Option<Repo>> {
     let Some(prefix) = show_prefix(root, git) else {
         return Ok(None);
     };
@@ -258,13 +292,11 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
     )?;
     let Status {
         branch,
+        commit,
         entries,
         renamed_from,
     } = parse_status(&porcelain);
 
-    let unborn = porcelain
-        .split(|&b| b == 0)
-        .any(|record| record == b"# branch.oid (initial)");
     let (untracked, tracked): (Vec<_>, Vec<_>) = entries
         .iter()
         .filter(|(_, status)| *status != GitStatus::Ignored)
@@ -275,15 +307,15 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
         .chain(&renamed_from)
         .map(PathBuf::as_path)
         .collect();
-    let numstat = if unborn || tracked.is_empty() {
+    let numstat = if commit.is_none() || tracked.is_empty() {
         Vec::new()
     } else {
         // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
         let command = ["diff-index", "--numstat", "-z", "-M", "HEAD", "--"];
         ask_about(root, &command, &tracked, git)?
     };
-    let mut line_counts: HashMap<PathBuf, LineCounts> = parse_numstat(&numstat)
-        .into_iter()
+    let tracked_counts = parse_counts(&numstat);
+    let mut line_counts: HashMap<PathBuf, LineCounts> = with_lines(&tracked_counts)
         .filter_map(|(path, counts)| Some((path.strip_prefix(&prefix).ok()?.to_path_buf(), counts)))
         .collect();
 
@@ -291,9 +323,27 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
         .into_iter()
         .filter_map(|(path, _)| path.strip_prefix(&prefix).ok())
         .collect();
-    line_counts.extend(untracked_counts(root, &prefix, &untracked, git)?);
+    let untracked = untracked_counts(root, &prefix, &untracked, git)?;
+    line_counts.extend(untracked.iter().cloned());
+
+    let since = commit.and_then(|commit| {
+        let tree = WorkTree {
+            root,
+            prefix: &prefix,
+            head: &branch.head,
+            commit: &commit,
+            dirty: &tracked,
+            dirty_counts: &tracked_counts,
+            untracked: &untracked,
+        };
+        start.since(&tree, git).unwrap_or_else(|error| {
+            tracing::warn!(error = format!("{error:#}"), root = %root.display(), "reading what the branch changed");
+            None
+        })
+    });
 
     Ok(Some(Repo {
+        since,
         branch,
         statuses: root_statuses(&prefix, entries),
         line_counts: with_folder_sums(&line_counts),
@@ -476,6 +526,7 @@ fn read_when_due(
     let mut is_asked = false;
     let mut last_sent: Option<Option<Repo>> = None;
     let mut tracked_ignored_cache = TrackedIgnored::default();
+    let mut branch_start = BranchStart::default();
     loop {
         let told = if root.is_some() {
             let due = pace.next_read(is_asked);
@@ -508,7 +559,7 @@ fn read_when_due(
         };
 
         let started = clock();
-        let found = read(root, git).map(|mut repo| {
+        let found = read(root, git, &mut branch_start).map(|mut repo| {
             if let Some(repo) = &mut repo {
                 repo.tracked_ignored = tracked_ignored_cache.list(root, git);
             }

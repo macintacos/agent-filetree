@@ -15,7 +15,7 @@ const GAP: u16 = 2;
 /// The blank cells between two buttons, whose grounds take one each.
 const BUTTON_GAP: u16 = 3;
 /// How many hints take short words before one of them is left out.
-const MAIN: usize = 3;
+const MAIN: usize = 4;
 /// The fewest rows a pane has for a row of keys.
 const LEAST_WITH_KEYS: u16 = 16;
 
@@ -96,6 +96,7 @@ pub(super) fn key(app: &App, action: &Action) -> Option<Span<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::look::tests::place_in_rex;
     use crate::test_fs;
     use crate::ui::tests::{app_with_an_edit, app_with_config, click_at, render_sized, row_text};
 
@@ -108,13 +109,15 @@ mod tests {
     #[test]
     fn a_narrower_pane_shortens_the_words_and_then_leaves_out_the_last_hints() {
         for (width, expected) in [
-            (34, "l peek  enter page  w next file"),
-            (28, "l peek  enter page  w next"),
+            (40, "l peek  enter page  e edit  w next file"),
+            (34, "l peek  enter page  e edit  w next"),
+            (28, "l peek  enter page  e edit"),
             (20, "l peek  enter page"),
             (8, "l peek"),
             (4, ""),
         ] {
             let mut app = app_with_an_edit("G2k");
+            place_in_rex(&mut app);
 
             assert_eq!(keys_row(&mut app, width, 24), expected, "{width}");
         }
@@ -138,7 +141,8 @@ mod tests {
     #[test]
     fn a_click_on_a_key_runs_it() {
         let mut app = app_with_an_edit("G");
-        assert_eq!(keys_row(&mut app, 34, 24), "l peek  enter page");
+        place_in_rex(&mut app);
+        assert_eq!(keys_row(&mut app, 34, 24), "l peek  enter page  e edit");
 
         click_at(&mut app, (9, 22), 0);
 

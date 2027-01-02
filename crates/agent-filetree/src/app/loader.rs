@@ -234,6 +234,7 @@ impl Loader {
         self.request = Some(PreviewJob {
             path,
             kind: self.kind,
+            base: None,
             reading,
             cancel: cancel.clone(),
         });

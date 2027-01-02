@@ -619,6 +619,7 @@ mod tests {
             },
             statuses: HashMap::new(),
             line_counts: HashMap::new(),
+            since: None,
             tracked_ignored: HashSet::new(),
         }
     }

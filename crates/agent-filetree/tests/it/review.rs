@@ -10,7 +10,8 @@ use agent_filetree::git_diff::{self, Body, Change, DiffLine, FileDiff};
 use agent_filetree::git_status::GitRunner;
 use agent_filetree::preview::MAX_BYTES;
 use agent_filetree::review::{
-    Base, Notes, ReviewError, ReviewNews, ReviewOf, Reviewer, Snapshot, Stage, find_base,
+    Base, CommentKind, Notes, Remark, ReviewError, ReviewNews, ReviewOf, Reviewer, Snapshot, Stage,
+    Suggestion, find_base,
 };
 
 use crate::support::{git, isolated_git};
@@ -551,7 +552,12 @@ fn notes_come_back_unless_the_reader_already_has_them() {
         branch: Some("feature".into()),
     };
     let mut notes = Notes::default();
-    notes.add("main.rs", None, "Say why.".into(), Stage::Draft);
+    let remark = Remark {
+        kind: CommentKind::Question,
+        body: "Why?".into(),
+        suggestion: Some(Suggestion::Delete),
+    };
+    notes.add("main.rs".into(), None, remark, Stage::Draft);
     let (worker, _) = reviewer(kept.path());
     worker.keep(held.clone(), notes.clone());
     drop(worker);

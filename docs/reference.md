@@ -66,7 +66,7 @@ A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
 | `gr` | go to a line the agent named | `references` |
-| `e` | edit over the window | `edit` |
+| `e` | edit the file you are on in your editor, over the window | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
 | `gq` | Quick Look | `quick_look` |
@@ -119,8 +119,9 @@ More: [A file's peek and page](behaviour.md#a-files-peek-and-page) and
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `r` | review the branch's changes, or go back | `review` |
-| `c` | in a review: comment on the line or the selection | `comment` |
+| `r` | review the branch's changes, starting at the file or line you are on, or go back | `review` |
+| `c` | comment on the line, the selection or the file, opening the review if it is closed | `comment` |
+| `s` | in a review: suggest code for the line or the selection | `suggest` |
 | `C` | in a review: comment on the whole file | `comment_on_file` |
 | `d` | in a review: delete the comment | `delete_comment` |
 | `]r` | in a review: next comment | `next_comment` |
@@ -149,13 +150,19 @@ nothing there.
 | give the window back, or take it again | `<Space>` |
 | go to the agent's pane | `ga` |
 | list the review's keys | `?` |
-| go back to the tree | `q` |
+| go back to the tree, or the file's page | `q` |
 
 While you type a comment:
 
 | To | Press |
 | --- | --- |
 | save it | `<C-s>` |
+| pick its type: feedback, issue, question or nit | `<Tab>` for the next, except in suggested code; `<S-Tab>` for the previous |
+| suggest code for the lines it is about, or go to the code it suggests | `<C-g>` |
+| go between the words and the suggested code | `<Up>` and `<Down>`, or `<Left>` and `<Right>`, past the end of one |
+| indent, in the suggested code | `<Tab>` |
+| suggest deleting the lines | `<BS>` once the code is empty |
+| take the suggestion away | `<BS>` once more |
 | keep it as a draft | `<Esc>` or `<C-c>` |
 | start a new line | `<CR>` |
 | go to the line's start or end | `<C-a>` or `<C-e>`, or `<Home>` or `<End>` |
@@ -277,7 +284,8 @@ somewhere else. A second click counts as one of a pair within 500 ms.
 | a line or a comment of a review's diff | click twice | type a comment, or edit the one there |
 | a file's name in a review's diff | click twice | open or close the file |
 | the lines of a review's diff | drag, or Shift-click the last one | select them |
-| the box you type a comment in | click `save`, or `keep as a draft` | do what it says |
+| the words or the suggested code in the box you type a comment in | click | move the caret there |
+| the box you type a comment in | click a type, `save`, `suggest code` or `keep as a draft` | do what it says; in a narrow box, a click on the type goes to the next |
 | the top row of a review's diff, in a narrow pane | click | go back to the list |
 | a row in the keys sheet, the `g/` hits or the jump picker | click | do what `<CR>` does there |
 | the version at the top of the keys sheet | click | open [its commit](behaviour.md#the-keys-sheet) on GitHub |
@@ -305,7 +313,7 @@ there you can tap anywhere. A single tap on the tree or in an open menu
 | the tree | tap twice, within 250 ms | open [the highlighted row's menu](behaviour.md#the-menu-for-a-row) |
 | the highlighted row's `⋮`, or up to five cells left of it | tap | open its menu |
 | the highlighted file's peek | tap | open the file's [page](behaviour.md#the-page) |
-| the last row of that peek | tap `page`, `fullscreen` or `close` | do what it says; `fullscreen` shows the file [across the window](behaviour.md#the-look) |
+| the last row of that peek | tap `page`, `edit`, `fullscreen` or `close` | do what it says; `fullscreen` shows the file [across the window](behaviour.md#the-look) |
 | the row above the footer | tap a word | do what it says |
 | the switch under the header | tap the side that is off, or the only one shown | switch between [all files and the touched ones](behaviour.md#only-the-touched-files) |
 | a page's header | tap the `⤢` | show the file [across the window](behaviour.md#the-look) |

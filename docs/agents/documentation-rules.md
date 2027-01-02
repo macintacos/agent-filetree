@@ -271,6 +271,7 @@ it matches. It gates:
   `docs/behaviour.md`
 - a file's peek and page, and its diff, how it's drawn, the order of a folder's files, and
   the notices drawn for it: `crates/agent-filetree/src/git_diff.rs`,
+  `crates/agent-filetree/src/git_status/since.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/preview/highlight.rs`,
   `crates/agent-filetree/src/preview/patch.rs`, `crates/agent-filetree/src/ui/code.rs`,

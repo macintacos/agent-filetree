@@ -161,6 +161,7 @@ mod tests {
             .map(|&path| (path, GitStatus::Ignored))
             .collect();
         let repo = Repo {
+            since: None,
             tracked_ignored: tracked.iter().map(PathBuf::from).collect(),
             ..repo_of(&statuses, &[])
         };

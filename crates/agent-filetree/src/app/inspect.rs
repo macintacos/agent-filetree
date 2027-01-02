@@ -1,15 +1,15 @@
-//! Keeping inspect's diff on the first file or folder the feed cursor's call names.
+//! Keeping inspect's diff on the file or folder the feed cursor's call is about.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agent_filetree::preview::{Content, PreviewKind};
 use agent_filetree_core::Outcome;
 
 use super::App;
+use super::feed::subject_path;
 use super::loader::Loader;
 use super::page::{Body, Page, PageRow, Shape};
 use super::view::Direction;
-use crate::ui::shown_paths;
 
 /// Inspect's own state; whether it is open is the feed's mode.
 #[derive(Debug)]
@@ -66,12 +66,12 @@ impl App {
         Some(body)
     }
 
-    /// The first file or folder the inspected call names; `None` for a denied call's.
+    /// The file or folder the inspected call is about; `None` for a denied call's.
     fn inspected_path(&self) -> Option<&Path> {
         let line = self
             .inspected()
             .filter(|line| !matches!(line.outcome, Outcome::Denied { .. }))?;
-        shown_paths(line, self.root()).next().map(PathBuf::as_path)
+        subject_path(line, self.root())
     }
 
     /// Whether git ignores the file or folder the page that shows is about.
@@ -197,6 +197,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::path::PathBuf;
 
     use agent_filetree::follow::Followed;
     use agent_filetree::git_status::GitRead;

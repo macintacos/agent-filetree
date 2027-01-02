@@ -496,6 +496,21 @@ pub(super) fn printable(text: &OsStr) -> String {
         .collect()
 }
 
+/// `verb` and what a diff is compared with, such as `unchanged since main`, in `room` columns, or
+/// `verb` alone; `base` is `None` for the last commit.
+fn since(verb: &str, base: Option<&str>, room: usize) -> String {
+    let bases = match base {
+        Some(base) => vec![printable(OsStr::new(base))],
+        None => vec!["the last commit".to_owned(), "last commit".to_owned()],
+    };
+
+    bases
+        .into_iter()
+        .map(|base| format!("{verb} since {base}"))
+        .find(|words| cells(words) <= room)
+        .unwrap_or_else(|| verb.to_owned())
+}
+
 fn saturate(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
@@ -796,6 +811,7 @@ pub(crate) mod tests {
             kind: LineKind::Added,
             number: NonZeroUsize::new(n),
             text: Line::from(format!("line {n}")),
+            source: None,
         });
         let done = PreviewDone {
             path: job.path,
@@ -803,6 +819,7 @@ pub(crate) mod tests {
             content: Arc::new(Content::Diff {
                 patch: Patch {
                     lines: lines.collect(),
+                    ..Patch::default()
                 },
                 truncated: false,
             }),
@@ -2047,6 +2064,7 @@ pub(crate) mod tests {
                         deleted: 3,
                     },
                 )]),
+                since: None,
                 tracked_ignored: HashSet::new(),
             }),
         };

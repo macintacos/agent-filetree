@@ -159,7 +159,7 @@ pub enum PageRow {
     DiffNow,
     /// Why there is no body.
     Notice,
-    /// Says when the agent committed the file, which is why its lines show and not a diff.
+    /// Says when the agent committed the file, above its lines or its diff.
     Committed,
     Line(Part),
     /// The next changed file, which a click goes to.
@@ -259,7 +259,7 @@ impl Rows {
         if shape.fields > 0 && matches!(body, Body::Patch(_)) {
             rows.rows.push(PageRow::DiffNow);
         }
-        if shape.is_committed && matches!(body, Body::Text(_)) {
+        if shape.is_committed && matches!(body, Body::Text(_) | Body::Patch(_)) {
             rows.rows.extend([PageRow::Committed, PageRow::Blank]);
         }
 
@@ -608,6 +608,17 @@ impl Page {
     /// The number of the cursor's line in the file, or of the nearest one above it that has one.
     pub(super) fn line_number(&self) -> Option<NonZeroUsize> {
         self.rows.number_at(self.view.cursor())
+    }
+
+    /// The index, in what the page is of, of the line under the cursor or the nearest above it.
+    pub(super) fn line_at_cursor(&self) -> Option<usize> {
+        let above = self.rows.rows.iter().take(self.view.cursor() + 1).rev();
+        let mut lines = above.filter_map(|row| match row {
+            PageRow::Line(part) => Some(part.line),
+            _ => None,
+        });
+
+        lines.next()
     }
 
     /// The rows of the line under the cursor.

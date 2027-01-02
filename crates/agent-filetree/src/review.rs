@@ -12,10 +12,12 @@ mod worker;
 use serde::Deserialize;
 
 pub use base::{Base, find_base};
-pub use comment::{Anchor, AnchorLine, Comment, Place, Side, Stage};
+pub use comment::{
+    Anchor, AnchorLine, Comment, CommentKind, Place, Remark, Side, Stage, Suggestion,
+};
 pub use notes::{Notes, NotesFile};
 pub use section::Section;
-pub use text::{Framing, reference, submission};
+pub use text::{Folders, Framing, reference, submission};
 pub use worker::{ReviewError, ReviewFile, ReviewNews, ReviewOf, Reviewer, Snapshot};
 
 use crate::config;

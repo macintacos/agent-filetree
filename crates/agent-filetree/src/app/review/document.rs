@@ -4,7 +4,9 @@
 use std::iter::Peekable;
 use std::ops::Range;
 
-use agent_filetree::preview::LineKind;
+use agent_filetree::preview::{LineKind, TAB_WIDTH};
+use ratatui::style::Style;
+use ratatui::text::Span;
 
 use crate::app::page::{PageRow, Part};
 use crate::app::wrap::wrap;
@@ -45,10 +47,24 @@ pub enum Card {
 pub enum CardPart {
     /// Says which lines it is about.
     Title,
-    /// These bytes of its text.
-    Text(Range<usize>),
+    /// The types the editor's comment can have.
+    Kinds,
+    /// These bytes of its words.
+    Words(Range<usize>),
+    /// Says that it suggests the code below.
+    Suggests,
+    /// These bytes of the code it suggests.
+    Code(Range<usize>),
     /// The editor's keys.
     Keys,
+}
+
+/// A text of the box a comment is typed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoxPart {
+    Words,
+    /// The code it suggests.
+    Code,
 }
 
 /// A card and where it goes in its file.
@@ -57,8 +73,10 @@ pub(super) struct PlacedCard {
     /// The patch's line it goes under; `None` for the row that names the file.
     pub(super) under: Option<usize>,
     pub(super) card: Card,
-    /// The byte ranges of its text's rows.
-    pub(super) text: Vec<Range<usize>>,
+    /// The byte ranges of its words' rows.
+    pub(super) words: Vec<Range<usize>>,
+    /// Those of the code it suggests, if it does; none to delete the lines.
+    pub(super) code: Option<Vec<Range<usize>>>,
 }
 
 /// What the diff shows of one file.
@@ -156,13 +174,19 @@ impl Document {
         cards: &mut Peekable<impl Iterator<Item = PlacedCard>>,
         under: Option<usize>,
     ) {
-        while let Some(PlacedCard { card, text, .. }) =
-            cards.next_if(|placed| placed.under <= under)
+        while let Some(PlacedCard {
+            card, words, code, ..
+        }) = cards.next_if(|placed| placed.under <= under)
         {
-            let keys = (card == Card::Editor).then_some(CardPart::Keys);
+            let of_editor = |part| (card == Card::Editor).then_some(part);
+            let [kinds, keys] = [CardPart::Kinds, CardPart::Keys].map(of_editor);
+            let suggests = code.is_some().then_some(CardPart::Suggests);
             let parts = [CardPart::Title]
                 .into_iter()
-                .chain(text.into_iter().map(CardPart::Text))
+                .chain(kinds)
+                .chain(words.into_iter().map(CardPart::Words))
+                .chain(suggests)
+                .chain(code.into_iter().flatten().map(CardPart::Code))
                 .chain(keys);
             for part in parts {
                 self.push(file, DocRowKind::Card { card, part });
@@ -285,6 +309,22 @@ impl Document {
         Some(start..start + len)
     }
 
+    /// The first row of `part` of the box a comment is typed in, while it shows. Code that deletes the
+    /// lines has no row of its own, so it gets the one that says so.
+    pub(super) fn editor_row(&self, part: BoxPart) -> Option<usize> {
+        let first = |is_wanted: fn(&CardPart) -> bool| {
+            self.editor_rows()?.find(|&row| {
+                matches!(&self.rows[row].kind, DocRowKind::Card { part, .. } if is_wanted(part))
+            })
+        };
+
+        match part {
+            BoxPart::Words => first(|it| matches!(it, CardPart::Words(_))),
+            BoxPart::Code => first(|it| matches!(it, CardPart::Code(_)))
+                .or_else(|| first(|it| *it == CardPart::Suggests)),
+        }
+    }
+
     /// The first row of the line of `file` numbered `number`, or of the one nearest it.
     pub(super) fn row_numbered(&self, file: usize, number: usize) -> Option<usize> {
         self.rows_of(file)
@@ -308,17 +348,105 @@ pub(super) fn is_code(kind: LineKind) -> bool {
     )
 }
 
+/// A line of a text as it is drawn: a tab as spaces to its next stop, as the diff draws one, and any
+/// other control character as a sign.
+#[derive(Debug)]
+struct DrawnLine {
+    text: String,
+    /// For each byte of `text`, where in the line the character it draws starts; then the line's end.
+    sources: Vec<usize>,
+}
+
+impl DrawnLine {
+    fn new(line: &str) -> Self {
+        let mut text = String::with_capacity(line.len());
+        let mut sources = Vec::with_capacity(line.len() + 1);
+        let mut column = 0;
+
+        for (at, c) in line.char_indices() {
+            let width = match c {
+                '\t' => TAB_WIDTH - column % TAB_WIDTH,
+                _ => 1,
+            };
+            match c {
+                '\t' => text.extend(std::iter::repeat_n(' ', width)),
+                _ if c.is_control() => text.push(char::REPLACEMENT_CHARACTER),
+                _ => text.push(c),
+            }
+            column += width;
+            sources.resize(text.len(), at);
+        }
+        sources.push(line.len());
+
+        Self { text, sources }
+    }
+
+    /// Where `text` draws the character that starts at the byte `at` of the line.
+    fn drawn_at(&self, at: usize) -> usize {
+        self.sources.partition_point(|source| *source < at)
+    }
+}
+
 /// The byte ranges of the rows `text` takes in `width` columns, at least one.
 pub(super) fn text_rows(text: &str, width: usize) -> Vec<Range<usize>> {
     let mut start = 0;
     let mut rows = Vec::new();
     for paragraph in text.split('\n') {
-        let wrapped = wrap(paragraph, width, width).into_iter();
-        rows.extend(wrapped.map(|row| start + row.start..start + row.end));
+        let line = DrawnLine::new(paragraph);
+        let wrapped = wrap(&line.text, width, width).into_iter();
+        rows.extend(
+            wrapped.map(|row| start + line.sources[row.start]..start + line.sources[row.end]),
+        );
         start += paragraph.len() + 1;
     }
 
     rows
+}
+
+/// What the bytes of `text` in `row`, all of one line, draw.
+pub(super) fn drawn_row(text: &str, row: &Range<usize>) -> String {
+    let start = line_start(text, row.start);
+    let line = DrawnLine::new(&text[start..row.end]);
+
+    line.text[line.drawn_at(row.start - start)..].to_owned()
+}
+
+/// The byte of `text` that is drawn at `column` of `row`, or the row's end.
+pub(super) fn byte_at(text: &str, row: &Range<usize>, column: usize) -> usize {
+    let start = line_start(text, row.start);
+    let line = DrawnLine::new(&text[start..row.end]);
+    let drawn = line.drawn_at(row.start - start);
+
+    start + line.sources[drawn + bytes_before(&line.text[drawn..], column)]
+}
+
+/// Where the line of `text` that the byte `at` is in starts.
+pub(super) fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |newline| newline + 1)
+}
+
+/// How many bytes of `row` come before its `column`, or all of them.
+fn bytes_before(row: &str, column: usize) -> usize {
+    let mut len = 0;
+    for grapheme in graphemes(row) {
+        if Span::raw(&row[..len + grapheme]).width() > column {
+            break;
+        }
+        len += grapheme;
+    }
+
+    len
+}
+
+/// The lengths of the graphemes of `text`, less those that are control characters.
+pub(super) fn graphemes(text: &str) -> impl Iterator<Item = usize> {
+    let span = Span::raw(text);
+    let lengths: Vec<usize> = span
+        .styled_graphemes(Style::new())
+        .map(|grapheme| grapheme.symbol.len())
+        .collect();
+
+    lengths.into_iter()
 }
 
 #[cfg(test)]
@@ -345,7 +473,8 @@ mod tests {
         PlacedCard {
             under,
             card: Card::Comment(id),
-            text: vec![0..4, 5..9],
+            words: vec![0..4, 5..9],
+            code: None,
         }
     }
 
@@ -378,7 +507,10 @@ mod tests {
             },
             DocRowKind::Card { part, .. } => match part {
                 CardPart::Title => 'T',
-                CardPart::Text(_) => 't',
+                CardPart::Kinds => 'K',
+                CardPart::Words(_) => 't',
+                CardPart::Suggests => 's',
+                CardPart::Code(_) => 'c',
                 CardPart::Keys => 'k',
             },
         };
@@ -396,6 +528,23 @@ mod tests {
     fn a_comment_stands_under_its_last_line_or_the_files_name() {
         let cards = vec![comment(1, None), comment(2, Some(2)), comment(3, Some(5))];
         assert_eq!(drawn(&document(cards, false)), "NTtt. +Ttt.@- Ttt.N");
+    }
+
+    #[test]
+    fn a_card_has_its_words_above_the_code_it_suggests() {
+        let suggesting = |card| PlacedCard {
+            under: Some(2),
+            card,
+            words: text_rows("Why?", 8),
+            code: Some(text_rows("a;\nb;", 8)),
+        };
+        let at_rest = document(vec![suggesting(Card::Comment(7))], false);
+        assert_eq!(drawn(&at_rest), "N. +Ttscc.@- .N");
+
+        let typed = document(vec![suggesting(Card::Editor)], false);
+        assert_eq!(drawn(&typed), "N. +TKtscck.@- .N");
+        assert_eq!(typed.editor_row(BoxPart::Words), Some(6));
+        assert_eq!(typed.editor_row(BoxPart::Code), Some(8));
     }
 
     #[test]
@@ -476,5 +625,20 @@ mod tests {
             .map(|row| &text[row])
             .collect();
         assert_eq!(rows, ["keep the", "lock out", "", "of here"]);
+    }
+
+    #[test]
+    fn a_tab_takes_the_columns_to_its_next_stop() {
+        let text = "x\n\tab\tc\x1b\td";
+        let drawn: Vec<_> = text_rows(text, 10)
+            .iter()
+            .map(|row| drawn_row(text, row))
+            .collect();
+        assert_eq!(drawn, ["x", "    ab  c\u{fffd}", "d"]);
+
+        let row = 2..6;
+        for (column, at) in [(0, 2), (3, 2), (4, 3), (6, 5), (7, 5), (8, 6), (99, 6)] {
+            assert_eq!(byte_at(text, &row, column), at, "column {column}");
+        }
     }
 }

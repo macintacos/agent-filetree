@@ -2,6 +2,7 @@
 //! its lines that go to the agent together. This is its state and what its keys do.
 
 mod actions;
+mod arrival;
 mod comments;
 mod document;
 mod files;
@@ -18,21 +19,22 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::review::{
-    Base, Comment, Notes, ReviewError, ReviewFile, ReviewNews, ReviewOf, Section,
+    Base, Comment, Notes, Remark, ReviewError, ReviewFile, ReviewNews, ReviewOf, Section,
 };
 
 pub(super) use self::actions::{
-    ACTIONS, COMMENT, DELETE_COMMENT, SUBMIT, VIEWED, perform, perform_open, type_key,
+    ACTIONS, COMMENT, DELETE_COMMENT, SUBMIT, SUGGEST, VIEWED, perform, perform_open, type_key,
 };
 pub use self::actions::{REVIEW, REVIEW_ONLY};
+pub use self::comments::Editor;
 pub(super) use self::comments::pasted;
 pub use self::document::{Card, CardPart, DocRow, DocRowKind};
-pub(super) use self::pointer::Reach;
+pub(super) use self::pointer::{Clicked, Reach};
 pub use self::pointer::{EditorKey, ReviewTarget};
 pub use self::sidebar::{Group, SideRow};
 
-use self::comments::Editor;
-use self::document::{Document, FileRows, PlacedCard, Spot, text_rows};
+use self::arrival::{Arrival, AtHand};
+use self::document::{Document, FileRows, PlacedCard, Spot, drawn_row, text_rows};
 use self::files::Files;
 use self::pointer::LastClick;
 use self::search::Search;
@@ -155,8 +157,12 @@ pub struct Review {
     sidebar: Sidebar,
     /// The part the user chose; until then the diff has the keys where both show.
     chosen: Option<ReviewPart>,
-    /// The file to open at, until a key, a click or the wheel says otherwise.
-    landing: Option<usize>,
+    /// What to open at, until a key, a click or the wheel says otherwise.
+    landing: Option<Spot>,
+    /// What the user last opened it on.
+    opened_on: Option<AtHand>,
+    /// What it is on its way to, until git's answer has that file.
+    arrival: Option<Arrival>,
     editor: Option<Editor>,
     search: Search,
     last_click: Option<LastClick>,
@@ -196,6 +202,8 @@ impl Default for Review {
             },
             chosen: None,
             landing: None,
+            opened_on: None,
+            arrival: None,
             editor: None,
             search: Search::default(),
             last_click: None,
@@ -267,6 +275,32 @@ impl Review {
 
     pub fn saved_count(&self) -> usize {
         self.notes.saved().count()
+    }
+
+    /// What `card` draws on its row `part`, when that is one of its words or of the code it suggests.
+    pub fn card_row(&self, card: Card, part: &CardPart) -> Option<String> {
+        let (text, row) = match part {
+            CardPart::Words(row) => (self.words(card)?, row),
+            CardPart::Code(row) => (self.code(card)?, row),
+            CardPart::Title | CardPart::Kinds | CardPart::Suggests | CardPart::Keys => return None,
+        };
+
+        Some(drawn_row(text, row))
+    }
+
+    fn words(&self, card: Card) -> Option<&str> {
+        match card {
+            Card::Editor => Some(self.editor()?.text()),
+            Card::Comment(id) => Some(&self.comment(id)?.remark.body),
+        }
+    }
+
+    /// The code `card` suggests; `None` when it suggests to delete the lines, or nothing.
+    pub fn code(&self, card: Card) -> Option<&str> {
+        match card {
+            Card::Editor => self.editor()?.code(),
+            Card::Comment(id) => self.comment(id)?.remark.suggestion.as_ref()?.code(),
+        }
     }
 
     pub fn gutter(&self) -> Gutter {
@@ -387,8 +421,8 @@ impl Review {
             .set_height(room.sidebar_height, self.sidebar.rows.len());
         if self.editor.is_some() {
             self.show_editor();
-        } else if is_new && let Some(file) = self.landing {
-            self.go_to_file(file);
+        } else if is_new && let Some(spot) = self.landing {
+            self.land_on(spot);
         }
     }
 
@@ -506,6 +540,7 @@ impl Review {
     /// The cards of each file, in the order they stand in.
     fn place_cards(&self) -> Vec<Vec<PlacedCard>> {
         let width = self.text_width();
+        let code_rows = |code: Option<&str>| code.map_or_default(|code| text_rows(code, width));
         let mut cards = vec![Vec::new(); self.files.all().len()];
 
         let edited = self.editor.as_ref().and_then(|editor| editor.id);
@@ -513,10 +548,18 @@ impl Review {
             if edited != Some(comment.id)
                 && let Some(file) = self.files.index_of(&comment.path)
             {
+                let Remark {
+                    body, suggestion, ..
+                } = &comment.remark;
+                let words = match body.as_str() {
+                    "" => Vec::new(),
+                    body => text_rows(body, width),
+                };
                 cards[file].push(PlacedCard {
                     under: self.line_above(comment.id),
                     card: Card::Comment(comment.id),
-                    text: text_rows(&comment.body, width),
+                    words,
+                    code: suggestion.as_ref().map(|it| code_rows(it.code())),
                 });
             }
         }
@@ -527,7 +570,8 @@ impl Review {
             cards[file].push(PlacedCard {
                 under: editor.under,
                 card: Card::Editor,
-                text: text_rows(editor.text_box.text(), width),
+                words: text_rows(editor.text(), width),
+                code: editor.is_suggesting().then(|| code_rows(editor.code())),
             });
         }
         for file_cards in &mut cards {
@@ -780,7 +824,7 @@ impl Review {
 
     /// Scrolls either part, leaving its cursor where it is.
     pub(super) fn wheel(&mut self, part: ReviewPart, direction: view::Direction, rows: usize) {
-        self.landing = None;
+        self.stay();
         match part {
             ReviewPart::Sidebar => {
                 let len = self.sidebar.rows.len();
@@ -814,7 +858,9 @@ pub(super) fn heard(app: &mut App, news: ReviewNews) -> Flow {
     let review = &mut app.review;
     let is_shown = match news {
         ReviewNews::Read(snapshot) => {
-            review.land(snapshot);
+            if let Some(notice) = review.land(snapshot) {
+                app.notice = Some(notice);
+            }
             true
         }
         ReviewNews::Coloured {
@@ -824,6 +870,7 @@ pub(super) fn heard(app: &mut App, news: ReviewNews) -> Flow {
         } => review.colour(&path, digest, patch),
         ReviewNews::Failed(error) => {
             review.standing = Standing::Failed(error);
+            review.call_off_untyped();
             // With no files, the screen itself says why.
             if review.is_open && review.current_file().is_some() {
                 app.notice = Some(Notice::ReviewNotRead);
@@ -902,6 +949,7 @@ impl App {
     pub(super) fn close_review(&mut self) {
         self.keep_review();
         self.review.is_open = false;
+        self.review.arrival = None;
         self.review.selected_from = None;
         if std::mem::take(&mut self.review.has_look) {
             self.close_look();
@@ -922,13 +970,14 @@ impl App {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::assert_matches;
     use std::hash::{DefaultHasher, Hash, Hasher};
     use std::sync::Arc;
 
     use agent_filetree::git_diff::Change;
     use agent_filetree::pane_paste::{PasteError, PasteKind, Pasted};
     use agent_filetree::preview::{LineKind, Patch, PatchLine};
-    use agent_filetree::review::{Anchor, Snapshot, Stage};
+    use agent_filetree::review::{Anchor, CommentKind, Snapshot, Stage, Suggestion};
     use agent_filetree::rex::Request;
 
     use super::*;
@@ -959,6 +1008,7 @@ pub(crate) mod tests {
 
         Patch {
             lines: lines.collect(),
+            ..Patch::default()
         }
     }
 
@@ -1000,7 +1050,7 @@ pub(crate) mod tests {
         ..SPLIT
     };
 
-    fn snapshot(files: Vec<ReviewFile>, notes: Option<Notes>) -> AppEvent {
+    pub(super) fn snapshot(files: Vec<ReviewFile>, notes: Option<Notes>) -> AppEvent {
         snapshot_of("topic", files, notes)
     }
 
@@ -1039,7 +1089,7 @@ pub(crate) mod tests {
         app
     }
 
-    fn type_in(app: &mut App, keys: &str) -> Flow {
+    pub(super) fn type_in(app: &mut App, keys: &str) -> Flow {
         let flow = feed(app, keys, &test_fs::fixture_fs());
         if app.is_reviewing() {
             app.lay_out_review(app.review.room);
@@ -1049,11 +1099,11 @@ pub(crate) mod tests {
     }
 
     /// What the diff's cursor is on: a file's path, a line with its sign, or a comment's words.
-    fn on(app: &App) -> String {
+    pub(super) fn on(app: &App) -> String {
         let review = app.review();
         match review.at {
             Spot::Name(file) => review.file(file).path.clone(),
-            Spot::Comment(id) => format!("# {}", review.comment(id).unwrap().body),
+            Spot::Comment(id) => format!("# {}", review.comment(id).unwrap().remark.body),
             Spot::Line { file, line } => {
                 let line = &review.file(file).patch.lines[line];
                 let sign = match line.kind {
@@ -1068,7 +1118,7 @@ pub(crate) mod tests {
 
     /// Each comment: its file, the numbers of its lines, its words, and whether it is a draft or
     /// outdated.
-    fn comments(app: &App) -> Vec<String> {
+    pub(super) fn comments(app: &App) -> Vec<String> {
         let comments = app.review().comments().iter();
         comments
             .map(|comment| {
@@ -1084,7 +1134,7 @@ pub(crate) mod tests {
                 } else {
                     ""
                 };
-                format!("{place} {}{draft}{outdated}", comment.body)
+                format!("{place} {}{draft}{outdated}", comment.remark.body)
             })
             .collect()
     }
@@ -1199,6 +1249,170 @@ pub(crate) mod tests {
         assert_eq!(comments(&app), Vec::<String>::new());
     }
 
+    /// Each comment's type and words.
+    fn said(app: &App) -> Vec<(CommentKind, &str)> {
+        let remarks = app.review().comments().iter().map(|it| &it.remark);
+        remarks.map(|it| (it.kind, it.body.as_str())).collect()
+    }
+
+    #[test]
+    fn tab_picks_the_type_a_comment_has() {
+        use CommentKind::{Feedback, Issue, Nit, Question};
+
+        for (keys, expected) in [
+            ("", Feedback),
+            ("<Tab>", Issue),
+            ("<Tab><Tab>", Question),
+            ("<Tab><Tab><Tab><Tab>", Feedback),
+            ("<S-Tab>", Nit),
+        ] {
+            let mut app = reviewing(files(), SPLIT);
+            type_in(&mut app, &format!("chi{keys}<C-s>"));
+            assert_eq!(said(&app), [(expected, "hi")], "{keys}");
+
+            type_in(&mut app, "c<Esc>");
+            assert_eq!(comments(&app), ["src/a.rs:L2 hi"], "{keys}: unchanged");
+            type_in(&mut app, "c<Tab><Esc>");
+            assert_eq!(said(&app), [(expected.next(), "hi")], "{keys}");
+            assert_eq!(comments(&app), ["src/a.rs:L2 hi draft"], "{keys}");
+        }
+    }
+
+    /// Each comment's words and the code it suggests.
+    fn suggested(app: &App) -> Vec<(&str, Option<&str>)> {
+        let remarks = app.review().comments().iter().map(|it| &it.remark);
+        remarks
+            .map(|it| {
+                let code = it.suggestion.as_ref().and_then(Suggestion::code);
+                (it.body.as_str(), code)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_suggestion_starts_as_the_lines_it_replaces() {
+        for (keys, words, code) in [
+            ("s!", "", "two!"),
+            ("cWhy?<C-g>!", "Why?", "two!"),
+            ("Ks!", "", "one!\ntwo"),
+            ("s<CR>```", "", "two\n```"),
+            ("s<C-u>", "", ""),
+            ("s<Home><Tab>", "", "    two"),
+        ] {
+            let mut app = reviewing(files(), SPLIT);
+            type_in(&mut app, &format!("{keys}<C-s>"));
+            assert_eq!(suggested(&app), [(words, Some(code))], "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_tab_in_suggested_code_indents_as_the_lines_it_replaces() {
+        let mut app = reviewing(vec![file("a.go", "@1 \n+\tx")], SPLIT);
+        type_in(&mut app, "s<Home><Tab><C-s>");
+        assert_eq!(suggested(&app), [("", Some("\t\tx"))]);
+    }
+
+    #[test]
+    fn the_caret_goes_between_the_words_and_the_code_but_nothing_joins_them() {
+        for (keys, words, code) in [
+            ("s!<Up>Why?", "Why?", "two!"),
+            ("s!<Home><Left>Why?", "Why?", "two!"),
+            ("s!<Up>Why?<Right>a", "Why?", "atwo!"),
+            // In the column it left.
+            ("cWhy?<C-g>!<Left><Left><Up>_", "Wh_y?", "two!"),
+            ("cWhy?<C-g>!<Up><Left><Down>_", "Why?", "two_!"),
+            ("cWhy?<C-g>!<Home><BS><C-w><C-u>", "Why?", "two!"),
+            ("cWhy?<C-g>!<Up><Del><C-k>", "Why?", "two!"),
+        ] {
+            let mut app = reviewing(files(), SPLIT);
+            type_in(&mut app, &format!("{keys}<C-s>"));
+            assert_eq!(suggested(&app), [(words, Some(code))], "{keys}");
+        }
+    }
+
+    #[test]
+    fn backspace_takes_away_a_suggestion_with_no_code() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "cWhy<C-g><C-u><BS><BS>?<C-s>");
+        assert_eq!(suggested(&app), [("Why?", None)]);
+    }
+
+    #[test]
+    fn a_suggestion_that_changes_nothing_goes() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "s<Esc>");
+        assert_eq!(comments(&app), Vec::<String>::new());
+
+        type_in(&mut app, "s<Up>Why?<C-s>");
+        assert_eq!(suggested(&app), [("Why?", None)]);
+    }
+
+    #[test]
+    fn a_blank_line_can_be_suggested_or_suggested_to_go() {
+        for (diff, keys, says) in [
+            ("+", "s<BS><C-s>", Some("Delete these lines.")),
+            ("+", "sx<BS><BS><Esc>c<C-s>", Some("Delete these lines.")),
+            ("+", "s<BS>x<C-s>", Some("```suggestion\nx\n```")),
+            ("+", "s<C-s>", None),
+            ("+", "s<BS><BS><C-s>", None),
+            ("+two", "s<C-u><C-s>", Some("```suggestion\n\n```")),
+            ("+two", "s<C-u><BS><C-s>", Some("Delete these lines.")),
+        ] {
+            let mut app = reviewing(vec![file("a.rs", &format!("@1 \n{diff}"))], SPLIT);
+            type_in(&mut app, &format!("{keys}Y"));
+
+            let text = app.take_clipboard();
+            let text = text.map(|text| String::from_utf8(text).unwrap());
+            let said = text
+                .as_deref()
+                .and_then(|text| text.split_once("Feedback:"));
+            assert_eq!(said.map(|(_, said)| said.trim()), says, "{diff} {keys}");
+        }
+    }
+
+    #[test]
+    fn the_caret_shows_while_the_box_suggests_no_lines() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "s<C-u><BS>");
+
+        let (row, column) = app.review().caret().unwrap();
+
+        assert_matches!(
+            app.review().rows()[row].kind,
+            DocRowKind::Card {
+                part: CardPart::Suggests,
+                ..
+            }
+        );
+        assert_eq!(column, 0);
+    }
+
+    #[test]
+    fn a_suggestion_is_edited_where_it_is() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "s!<C-s>");
+
+        type_in(&mut app, "cWhy?<C-s>");
+        assert_eq!(suggested(&app), [("Why?", Some("two!"))]);
+        type_in(&mut app, "s?<Esc>");
+        assert_eq!(suggested(&app), [("Why?", Some("two!?"))]);
+        assert_eq!(comments(&app), ["src/a.rs:L2 Why? draft"]);
+    }
+
+    #[test]
+    fn there_is_nothing_to_suggest_for_a_file_or_lines_that_are_gone_or_left_out() {
+        for keys in ["ggs", "vGs", "}s"] {
+            let mut app = reviewing(files(), SPLIT);
+            type_in(&mut app, keys);
+            assert_eq!(app.notice(), Some(Notice::NothingToReplace), "{keys}");
+            assert!(app.review().editor().is_none(), "{keys}");
+        }
+
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "ggchi<C-g><C-s>");
+        assert_eq!(comments(&app), ["src/a.rs hi"]);
+    }
+
     #[test]
     fn a_deleted_comment_comes_back() {
         let mut app = reviewing(files(), SPLIT);
@@ -1301,6 +1515,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_search_reads_the_code_a_comment_suggests() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "s_guarded<C-s>gg/guarded<CR>");
+
+        assert_eq!(app.review().match_count(), Some((1, 1)));
+    }
+
+    #[test]
     fn giving_up_a_search_goes_back_to_where_it_started() {
         let mut app = reviewing(files(), SPLIT);
         type_in(&mut app, "j/seven");
@@ -1383,6 +1605,17 @@ pub(crate) mod tests {
         assert_eq!(app.notice(), Some(Notice::Submitted(1)));
         assert!(!app.is_reviewing());
         assert_eq!(app.rex_requests.last(), Some(&Request::GoToAgent));
+    }
+
+    #[test]
+    fn a_submitted_comment_leaves_the_cursor_on_its_line() {
+        let mut app = reviewing(files(), SPLIT);
+        type_in(&mut app, "jcfix it<C-s>S");
+        assert_matches!(app.review().at, Spot::Comment(_));
+
+        flow_for_event(&mut app, pasted(Ok(())), &test_fs::fixture_fs());
+
+        assert_matches!(app.review().at, Spot::Line { file: 0, .. });
     }
 
     #[test]
@@ -1486,7 +1719,7 @@ pub(crate) mod tests {
         type_in(&mut app, "chalf");
         app.keep_review();
         let (_, notes) = app.take_review_notes().unwrap();
-        assert_eq!(notes.comments[0].body, "half");
+        assert_eq!(notes.comments[0].remark.body, "half");
         assert_eq!(notes.comments[0].stage, Stage::Draft);
     }
 
@@ -1540,7 +1773,11 @@ pub(crate) mod tests {
     fn notes_on_the_second_line() -> Notes {
         let mut notes = Notes::default();
         let anchor = Anchor::new(&patch(A), 2..3);
-        notes.add("src/a.rs", anchor, "theirs".into(), Stage::Saved);
+        let remark = Remark {
+            body: "theirs".into(),
+            ..Remark::default()
+        };
+        notes.add("src/a.rs".into(), anchor, remark, Stage::Saved);
 
         notes
     }
@@ -1559,7 +1796,7 @@ pub(crate) mod tests {
         );
 
         let kept: Vec<_> = std::iter::from_fn(|| app.take_review_notes())
-            .map(|(of, notes)| (of.branch.unwrap(), notes.comments[0].body.clone()))
+            .map(|(of, notes)| (of.branch.unwrap(), notes.comments[0].remark.body.clone()))
             .collect();
         let expected = [("topic", "half"), ("other", "theirs")];
         assert_eq!(kept, expected.map(|(of, body)| (of.into(), body.into())));

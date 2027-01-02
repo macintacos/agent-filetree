@@ -773,6 +773,7 @@ mod tests {
                 branch: branch.clone(),
                 statuses: HashMap::new(),
                 line_counts: HashMap::from([("README.md".into(), counts)]),
+                since: None,
                 tracked_ignored: [].into(),
             }),
         };

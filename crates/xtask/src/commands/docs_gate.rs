@@ -126,6 +126,7 @@ pub const USER_VISIBLE: &[Surface] = &[
         name: "a file's peek and page, and its diff: how it's drawn, the order of a folder's files, and the notices drawn for it",
         globs: &[
             "crates/agent-filetree/src/git_diff.rs",
+            "crates/agent-filetree/src/git_status/since.rs",
             "crates/agent-filetree/src/preview/diff.rs",
             "crates/agent-filetree/src/preview/highlight.rs",
             "crates/agent-filetree/src/preview/patch.rs",

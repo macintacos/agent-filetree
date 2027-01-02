@@ -16,7 +16,7 @@ use super::launch::EDIT;
 use super::menu::Opener;
 use super::navigate::CLOSE_NODE;
 use super::preview::Region;
-use super::review::Reach;
+use super::review::{Clicked, Reach};
 use super::view::Direction;
 use super::{
     App, Flow, LineAt, ReviewPart, ReviewTarget, TOGGLE_FEED, Toggle, clearing_notice, dispatch,
@@ -383,6 +383,9 @@ impl App {
     pub(super) fn nearest_control(&self, at: Position, reach: Margin) -> Option<Position> {
         let is_on_header = match self.mouse.target_at(at).map(|(target, _)| target) {
             Some(Target::PageHeader) => true,
+            Some(Target::Review(ReviewTarget::Row(row))) if self.review.is_box_text(row) => {
+                return None;
+            }
             None
             | Some(
                 Target::Tree
@@ -909,7 +912,15 @@ impl App {
         match target {
             Target::Toggle(toggle) => return self.click_key(toggle.action(self), fs),
             Target::Key(action) if self.is_help_open() => return self.run_from_sheet(action, fs),
-            Target::Key(action) => return self.click_key(action, fs),
+            Target::Key(action) => {
+                if self.is_pointer_on_peek()
+                    && let Some(row) = self.peeked_row()
+                {
+                    self.take_keys_to_tree();
+                    self.view.move_to(row, self.tree_lines());
+                }
+                return self.click_key(action, fs);
+            }
             Target::Item(index) => return self.click_item(index, fs),
             Target::Corner => return self.click_key(&TOGGLE_FEED, fs),
             Target::FeedLine(index) | Target::CornerCall(index) => {
@@ -937,7 +948,16 @@ impl App {
                 } else {
                     Reach::Here
                 };
-                self.review.click(target, reach, now);
+                let column = self.mouse.pointer.and_then(|at| {
+                    let (_, cells) = self.mouse.target_at(at)?;
+                    Some(usize::from(at.x - cells.x))
+                });
+                self.review.click(Clicked {
+                    target,
+                    column: column.unwrap_or_default(),
+                    reach,
+                    now,
+                });
             }
             Target::Expander => {
                 self.give_to_user();
@@ -982,6 +1002,14 @@ impl App {
         }
 
         Flow::Redraw
+    }
+
+    /// Whether the pointer is over the peek, its keys included.
+    fn is_pointer_on_peek(&self) -> bool {
+        self.mouse.pointer.is_some_and(|at| {
+            let mut targets = self.mouse.targets.iter();
+            targets.any(|(cells, target)| *target == Target::Peek && cells.contains(at))
+        })
     }
 
     /// Opens the peek of the cursor's file, or folds it.

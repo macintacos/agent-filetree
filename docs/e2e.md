@@ -109,8 +109,8 @@ naming one of them.
    lights on it, blue and then yellow, and a faint eye before its pencil.
 2. In the companion, press `<C-w>j`, move to the line for src/lib.rs with `j` and `k`, and
    press `<Space>`. Look for: a page over the tree with the call's details, the feed still
-   below it, no cursor on them, then `changes since the last commit` above the file's
-   current git diff.
+   below it, no cursor on them, then `changes since` and your default branch's name above
+   the file's current git diff.
 3. Press `j`. Look for: the cursor on the diff's first row. Press `<C-d>` until the diff
    ends, then scroll back up with the wheel. Look for: the details and the diff scrolling
    together, and the footer naming the line the cursor is on. Press `<Esc>`. Look for: the
@@ -233,9 +233,10 @@ command." Look for:
 1. Ask the agent to add a line to README.md without committing it, then press `l` on
    README.md. Look for: a peek under its row, with the glyph and age of each call on the
    file, the new line on a green ground, `1 change`, and a last row that names the keys
-   `↵ page`, `space fullscreen` and `h close`. `j` moves to the next file, past the peek.
-   Look for: the row above the footer naming other keys on a folder than on a file. On a
-   closed folder, click `open` there, then `close`. Look for: the folder doing each.
+   `↵ page`, `e edit`, `space fullscreen` and `h close`. `j` moves to the next file, past
+   the peek. Look for: the row above the footer naming other keys on a folder than on a
+   file. On a closed folder, click `open` there, then `close`. Look for: the folder doing
+   each.
 2. On README.md, with its peek open, press `l` again. Look for: the file over the whole
    pane but the footer, with its name, its line counts and its folder at the top. Press
    `d`. Look for: the whole file. Press `d` again for the diff. Press `m`, then `<Esc>`.
@@ -272,20 +273,27 @@ command." Look for:
    list, and code in the colours of your editor.
 2. Press `]c` until the cursor is in the second file. Press `v`, then `j` twice, then `c`.
    Look for: three lines marked as one block, and a box under them with a caret. Type two
-   lines, and press `<C-s>`. Look for: a card with your text under the lines, and a row
-   under `Comments` in the list.
-3. Press `c` on another line, type a word and press `<Esc>`. Look for: `draft` on that
-   card and on its row.
+   lines, press `<Tab>` until `Question` is bold, and press `<C-s>`. Look for: a card
+   under the lines that starts `Question on lines`, with your text, and a row under
+   `Comments` in the list.
+3. Press `s` on another line. Look for: a box that holds the line's code. Change it and
+   press `<Esc>`. Look for: `draft` on that card and on its row, and your code on a green
+   ground.
 4. Press `x`. Look for: the file closing, a check before its name in the list, and the
    cursor on the other file.
 5. Press `q`, then quit the companion and open it again. Press `r`. Look for: the comment,
    the draft and the check, all still there.
 6. Press `S`. Look for: the keyboard in the agent's prompt, which holds the saved comment
-   with its path and lines, not sent yet. Clear the prompt, go back to the companion and
-   press `r`. Look for: only the draft. Press `u`. Look for: the comment back on its
-   lines.
-7. On a phone, tap each of the words above the footer, such as `next change`. Look for:
-   each doing what it says. Press `q`, then run `git switch -` in the scratch repo.
+   with its path, its lines and `Question:`, not sent yet. Clear the prompt, go back to
+   the companion and press `r`. Look for: only the draft. Press `u`. Look for: the comment
+   back on its lines.
+7. Press `q`, then `T`. Open the file the agent committed with `<CR>`. Look for: its diff,
+   with `diff since` and your default branch's name on the frame of a wide page. Move to a
+   changed line, press `c` and type at once. Look for: the review, with what you typed in
+   a box under that same line.
+8. On a phone, tap the type in that box, then `save`, then each of the words above the
+   footer, such as `next change`. Look for: each doing what it says. Press `q`, then run
+   `git switch -` in the scratch repo.
 
 ## Open in nvim
 
@@ -295,6 +303,9 @@ command." Look for:
    diff. Press `j` to move to line 2, then press `e`. Look for: nvim opening at line 2.
 3. Quit nvim. Press `h` to return to the tree, then on src/main.rs press `t`. Look for: a
    shell in a split below, in the file's folder.
+4. In a review, put the cursor on a comment on line 2 and press `e`. Look for: nvim
+   opening at line 2. Quit nvim, then press `e` on a deleted file's row in the tree. Look
+   for: `this file is gone` in the footer, and no nvim.
 
 ## The mouse
 

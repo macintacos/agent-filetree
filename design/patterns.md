@@ -337,14 +337,19 @@ says which, the most useful first, for each place:
 - **On a peek's last row**, for its file.
 - **Under a look**, at the right end of its line.
 
-Name three or so, in one to three plain words that say where the key leads, not what it is
+Name four or so, in one to three plain words that say where the key leads, not what it is
 called: `next file`, `to the tree`. Leave out a key that would do nothing now. Leave out
 `]c next change` once the page has no change below its cursor, or the peek shows the
 file's last, because `]c` then goes to the next file, as `w` does. The words are the same
 as the keys sheet's and the menu's for the same thing, so a look is `fullscreen` in all
 three.
 
-What gives way: the hints after the third, then the long words for short ones, such as
+In Rex, wherever the keys are on a file, `e edit` is among the first four. In a review it
+is right before `back`, which a 34-column pane drops from the diff once a comment is
+saved. A peek's last row names the keys for its own file, whatever has the keys, and a
+click there takes the keys to that file first.
+
+What gives way: the hints after the fourth, then the long words for short ones, such as
 `full`, then the last hints. Under the pointer a hint takes `Hover`, as every control
 does, and a press runs its key.
 
@@ -508,15 +513,15 @@ because it costs 4 or 5 of 34 cells, and the hunks and the footer give the numbe
 
 A view always says why it is empty. A file or folder with nothing to draw says why in
 `Ink::Quiet` where its code would start: `empty file`, `binary · 10 KB`, `not on disk`,
-`ignored by git` or `unchanged since the last commit`. A tree with no rows says
-`empty folder` or `only hidden files`. A file whose changes the agent has committed opens
-on its lines, under `committed 2m ago`.
+`ignored by git` or `unchanged since main`. A tree with no rows says `empty folder` or
+`only hidden files`. A file whose changes the agent has committed says so above its diff,
+as in `committed 2m ago`.
 
 **Frame:** from 100 columns a page sits beside the tree, or below it with
 `preview.position = "below"`, in the rounded frame. Its title is the page's first row,
-`session.rs  +3 −5  3/6`, with a quiet `diff` at the top right and the cursor's line on
-the bottom border. The border is in the accent while the page has the keys. Without them,
-the page follows the tree's cursor.
+`session.rs  +3 −5  3/6`, with a quiet `diff since main` at the top right and the cursor's
+line on the bottom border. The border is in the accent while the page has the keys.
+Without them, the page follows the tree's cursor.
 
 ## A call's page
 
@@ -532,13 +537,12 @@ is quiet when the call succeeded or its end never arrived, cyan while it runs, a
 with its whole reason when it failed or was denied. `started` is a middle-dot meta string,
 such as `14:02:09 · 2m ago`.
 
-Under the fields, a quiet `changes since the last commit` heads the current git diff of
-the call's first file or folder. This heading and `unchanged since the last commit` drop
-their `the` in a narrow pane. The heading says so because the diff holds every change, not
-only this call's. A path without one reads `unchanged since the last commit`, and a denied
-call has neither line, because it changed nothing. The fields and the diff are one column
-and scroll together. The cursor's band shows on the diff alone, because no key acts on a
-field.
+Under the fields, a quiet `changes since main` heads the current git diff of the call's
+first file or folder, or of the one it moved a file to. The heading says so because the
+diff holds every change, not only this call's. A path without one reads
+`unchanged since main`, and a denied call has neither line, because it changed nothing.
+The fields and the diff are one column and scroll together. The cursor's band shows on the
+diff alone, because no key acts on a field.
 
 ## Look
 
@@ -566,7 +570,8 @@ window the hints furthest from `back` go first, then the status loses its end.
 `ui/review.rs` draws the review: the list, and beside it the diff in the rounded frame.
 Across a look, the list stands where the tree did, at the tree's width. In a pane of 100
 columns or more, it is at the left, in 40 columns. In a narrower one only the part with
-the keys shows, and the list comes first, because it says what there is to read.
+the keys shows. The list comes first, because it says what there is to read, except when
+the review opens on a file, or where the user left it in the diff.
 
 **List**, from `ui/review/sidebar.rs`: the header's row, then `1 of 10 viewed` with
 `since main` at its right end, both in `Ink::Quiet`. Under them stand the groups, each a
@@ -575,7 +580,7 @@ as the tree's do: the name, its folder in `Ink::Dim`, and at the right end what 
 did. `Glyphs::check` before the name says that the user viewed the file, and the whole row
 then recedes to `Ink::Dim`. `updated` in the warning colour takes the check's place in
 words when the file changed again. A comment's row has its sign, `sessions.rs:52`, and the
-start of what it says.
+start of what it says, or `suggests` and the first line of its code when it has no words.
 
 **Diff**, from `ui/review/diff.rs`: every file under a row with its name, folder, counts
 and place, such as `3 of 12`, and a faint rule to the edge. The lines are drawn by
@@ -585,14 +590,24 @@ cursor's band covers every row of a wrapped line, as on a page, because a line i
 least the user can select.
 
 **Comment**, from `ui/review/card.rs`: a card that starts where the code does, on `Hover`,
-right under the last line it is about. Its first row is quiet: the sign, the lines, and
-`draft` or `these lines have changed`, which the list's row shortens to `outdated` unless
-it says `draft`. `Glyphs::comment` is filled and `Glyphs::draft` hollow, so the two differ
-without colour. The text is at most 70 columns wide.
+right under the last line it is about. Its first row is quiet: the sign, the type and the
+lines, as in `Issue on line 15`, then `draft` or `these lines have changed`. A row too
+narrow for that leaves out the lines and says `outdated`, as the list's row does.
+`Glyphs::comment` is filled and `Glyphs::draft` hollow, so the two differ without colour.
+The text is at most 70 columns wide. Code it suggests stands below the words, under a
+quiet `suggests`, in one colour on the ground of added lines, because that is what it
+becomes. When it deletes the lines, that row says `suggests no lines here`. Empty words
+take no row.
 
 **Box**, in the same place and shape, one step brighter, on `Open`. Its title is in the
-accent, and its last row holds two buttons, `^s save` and `esc keep as a draft`, on
-`Menu`. The lines it is about stay marked while the user types.
+accent. The row under it names the four types, then their key: `tab type`, or
+`shift-tab type` while the caret is in suggested code, where Tab indents. The comment's
+own type is bold. It is also in the accent, unless it is `Feedback`, which every comment
+starts as. In a narrow pane only the comment's own shows. The last row holds the buttons:
+`^s save`, `^g suggest code` and `esc keep as a draft`, on `Menu`. A suggestion is drawn
+as it is at rest, and no row shows a backtick. The words keep one row even when empty, so
+the user can go up to them or tap them. The lines the box is about stay marked while the
+user types.
 
 The [hints](#hints) stand under the diff, or above the footer in a narrow pane, and change
 with what the cursor is on. `submit` joins them once there is a saved comment, because it

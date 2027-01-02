@@ -21,6 +21,15 @@ pub fn written_words(command: &str) -> Vec<String> {
     from_program(words)
 }
 
+/// Every word of `text`, split at blanks as a shell splits it, without its quotes; `None` when it is
+/// too long or leaves a quote open.
+#[must_use]
+pub fn split_words(text: &str) -> Option<Vec<String>> {
+    let words = words(&tokens(text)?);
+
+    Some(words.iter().map(|word| unquote_str(word)).collect())
+}
+
 /// The message that `command` holds when it is a `git commit`: in a heredoc, else in its first
 /// `-m`, which may end a cluster such as `-am`, or `--message`. `None` when it is another command
 /// or holds no message. One that can't be split gives only a heredoc's, with all that follows it.
@@ -61,7 +70,7 @@ fn is_commit(words: &[String]) -> bool {
     program == Some("git") && words.iter().any(|word| word == "commit")
 }
 
-/// The words of `tokens` before its first redirect. Tokens that touch, as in `f()`, are one.
+/// The words of `tokens` before its first redirect.
 fn before_redirect(tokens: &[Token]) -> Vec<String> {
     let redirect_at = tokens
         .iter()
@@ -79,7 +88,12 @@ fn before_redirect(tokens: &[Token]) -> Vec<String> {
         leading_tokens = before;
     }
 
-    leading_tokens
+    words(leading_tokens)
+}
+
+/// The words `tokens` make, quotes kept. Tokens that touch, as in `f()`, are one.
+fn words(tokens: &[Token]) -> Vec<String> {
+    tokens
         .split(|token| token.to_str() == "\n")
         .flat_map(|line| line.chunk_by(touch))
         .map(|word| word.iter().map(Token::to_str).collect())

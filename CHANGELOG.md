@@ -2,6 +2,22 @@
 
 Each release has a section here, which becomes its GitHub release notes.
 
+## Unreleased
+
+### Added
+
+- **Gives each review comment a type.** In the box you type a comment in, press Tab to pick `Feedback`, `Issue`, `Question` or `Nit`, or click one. The agent's prompt names it.
+- **Suggests code in a review comment.** Press `s` on a line or a selection, or Ctrl-G while you type a comment, and change the code to what it should be. The agent gets it as the code to put there.
+- **Comments straight from a file.** Press `c` on a line of a file's page, or on a changed file in the tree, and the review opens there with the box ready. `r` also opens the review on the file or line you were on.
+- **Opens the file you are on with `e`, wherever you are.** It now works on the file of a call in the activity, on that call's page and on a match of a text search, and opens at the line. In Rex, the keys on screen name it for every file. On a deleted file it opens nothing and says `this file is gone`.
+
+### Changed
+
+- **Uses your `$EDITOR`** when you press `e`, and `nvim` without one. It used to be `nvim` unless you set `command` under `[editor]`, which still comes first.
+- **Compares a file with the start of the branch.** A file's peek and page, and the page of a call, now show all that the branch changed, committed or not. They used to show only what changed since the last commit.
+- **Takes the key `c`** in the tree and on a page, and `s` in a review. If your `[keymap]` already gives `c` to another action, the tree doesn't start until you change that. The error names both actions.
+- Names each file in a review's prompt by its path from the folder the agent's session started in, such as `src/app.rs:L52`. It used to be the whole path from the top of your disk.
+
 ## 0.3.0
 
 agent-filetree 0.3.0 adds a review of everything a branch changed, which puts your comments in the agent's prompt, names the most useful keys on screen, and shows only the files the agent touched when you press `T`. After you upgrade, run `agent-filetree setup` again, because some of the new lights in Claude Code need this release's plugin.

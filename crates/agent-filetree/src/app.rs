@@ -28,7 +28,7 @@ mod jump;
 mod key_hints;
 mod launch;
 mod loader;
-mod look;
+pub(crate) mod look;
 mod marks;
 mod menu;
 pub(crate) mod mouse;
@@ -89,8 +89,8 @@ pub use peek::{PeekRow, Place};
 pub use preview::{BESIDE_MIN_WIDTH, Region};
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
 pub use review::{
-    Card, CardPart, DocRow, DocRowKind, EditorKey, Group, REVIEW, Review, ReviewPart, ReviewRoom,
-    ReviewTarget, SideRow, Standing,
+    Card, CardPart, DocRow, DocRowKind, Editor, EditorKey, Group, REVIEW, Review, ReviewPart,
+    ReviewRoom, ReviewTarget, SideRow, Standing,
 };
 pub use row_lines::{LineAt, RowLines};
 pub use search::{Search, is_searched};
@@ -1148,6 +1148,8 @@ pub enum Notice {
     NoAgentPane,
     /// Rex did not open the editor's floating pane.
     FloatFailed,
+    /// The edit key was pressed on a file that is no longer there.
+    FileIsGone,
     /// `zi` has no folder to offer.
     NoRecentFolders,
     /// `go` has no file to offer.
@@ -1164,6 +1166,12 @@ pub enum Notice {
     NothingToSubmit { has_drafts: bool },
     /// The agent waits for an answer, so the comments stayed.
     AgentIsAsking,
+    /// A suggestion was asked for where there are no lines to replace, or not all of them show.
+    NothingToReplace,
+    /// A comment was asked for on a file the branch did not change, or on none.
+    NothingToCommentOn,
+    /// A comment was asked for on a line that no change is near.
+    LineNotInDiff,
     /// The comments did not reach the agent's prompt.
     NotSubmitted(PasteError),
     /// This many comments came back.
@@ -2100,6 +2108,12 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 review rex=Locate",
         ),
         (
+            "comment",
+            "",
+            "c",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NothingToCommentOn",
+        ),
+        (
             "look",
             "5j",
             "<Space>",
@@ -2505,7 +2519,7 @@ mod tests {
         assert_eq!(
             flow_for_input(
                 &mut app,
-                &press(KeyCode::Char('c'), KeyModifiers::NONE),
+                &press(KeyCode::Char('x'), KeyModifiers::NONE),
                 &MemFs::default()
             ),
             Flow::Continue
